@@ -22,7 +22,7 @@ function piece(i) {
 self.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'load') setTimeout(() => postMessage({ type: 'ready', dtype: 'fake', ms: 300 }), 200);
-  else if (m.type === 'start') { heard = 0; done = 0; run++; keywords = m.keywords || ''; }
+  else if (m.type === 'start') { heard = 0; done = 0; run++; keywords = m.keywords || ''; self.dir = m.dir; }
   else if (m.type === 'keywords') keywords = m.keywords || '';
   else if (m.type === 'audio') {
     heard += m.samples.length;

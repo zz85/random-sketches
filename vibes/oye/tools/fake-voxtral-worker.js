@@ -7,13 +7,16 @@
 const WORDS = ('Buenas tardes a todos. Hoy vamos a hablar de la música popular de Chile, ' +
   'y de una artista que la recogió por todo el país. Violeta Parra nació en el sur, en una familia ' +
   'de músicos. ¿Quién no conoce sus canciones? Gracias a la vida, que me ha dado tanto.').split(' ');
+const ENGLISH = ('Good afternoon everyone. Today we are going to talk about the popular music of Chile, ' +
+  'and about an artist who collected it all over the country. Violeta Parra was born in the south.').split(' ');
+let words = WORDS;
 let heard = 0, said = 0, run = 0, ended = false;
 const SR = 16000;
 
 function speak(final) {
   const due = Math.floor(Math.max(0, heard / SR - 0.5) / 0.35);
-  while (said < Math.min(due, WORDS.length) || (final && said < WORDS.length && said < due + 2)) {
-    postMessage({ type: 'text', text: (said ? ' ' : '') + WORDS[said], t: said * 0.35 });
+  while (said < Math.min(due, words.length) || (final && said < words.length && said < due + 2)) {
+    postMessage({ type: 'text', text: (said ? ' ' : '') + words[said], t: said * 0.35 });
     said++;
   }
 }
@@ -28,7 +31,7 @@ self.onmessage = (e) => {
       postMessage({ type: 'progress', loaded, total, files: 3 });
       if (loaded >= total) { clearInterval(tick); postMessage({ type: 'ready', dtype: 'fake', ms: 400 }); }
     }, 100);
-  } else if (m.type === 'start') { heard = 0; said = 0; ended = false; run++; }
+  } else if (m.type === 'start') { heard = 0; said = 0; ended = false; run++; words = m.dir === 'en-es' ? ENGLISH : WORDS; }
   else if (m.type === 'audio') {
     heard += m.samples.length;
     speak(false);

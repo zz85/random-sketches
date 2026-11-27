@@ -3,7 +3,7 @@
  * each transcribed and translated to English by the speech model itself (granite.js).
  *
  * In:  { type: 'load' }               -> progress..., { type: 'ready', dtype, ms }
- *      { type: 'start', keywords }    a new run on fresh audio
+ *      { type: 'start', keywords, dir }  a new run on fresh audio; dir es-en or en-es
  *      { type: 'keywords', keywords } names and words to listen for, comma-separated
  *      { type: 'audio', samples } | { type: 'end' } | { type: 'stop' }   as voxtral-worker.js
  * Out: { type: 'line', key, en, es?, t, dur, ms }  a piece's English, then again with its Spanish
@@ -13,7 +13,7 @@ import { TRANSFORMERS_URL, MODELS } from './assets.js';
 import { AudioBuffer16k } from './voxtral.js';
 import { runGranite } from './granite.js';
 
-let T, model, processor, audio, stopping = false, running = null, keywords = '';
+let T, model, processor, audio, stopping = false, running = null, keywords = '', dir = 'es-en';
 
 async function load() {
   const t0 = performance.now();
@@ -43,7 +43,7 @@ function start() {
   audio = new AudioBuffer16k();
   stopping = false;
   running = runGranite({
-    model, processor, audio, shouldStop: () => stopping, keywords: () => keywords,
+    model, processor, audio, shouldStop: () => stopping, keywords: () => keywords, dir: () => dir,
     onLine: (l) => postMessage({ type: 'line', ...l }),
     onStatus: (e) => postMessage({ ...e, kind: e.type, type: 'status' }),
   }).then(() => postMessage({ type: 'done' }), (e) => postMessage({ type: 'error', message: String(e?.message || e) }))
@@ -54,7 +54,7 @@ self.onmessage = async (e) => {
   const m = e.data;
   try {
     if (m.type === 'load') await load();
-    else if (m.type === 'start') { keywords = m.keywords || ''; if (running) { stopping = true; await running; } start(); }
+    else if (m.type === 'start') { keywords = m.keywords || ''; dir = m.dir || 'es-en'; if (running) { stopping = true; await running; } start(); }
     else if (m.type === 'keywords') keywords = m.keywords || '';
     else if (m.type === 'audio') audio?.push(m.samples);
     else if (m.type === 'end') { if (audio) audio.ended = true; }

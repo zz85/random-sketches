@@ -16,10 +16,15 @@ const FRAME = 320;            // 20 ms
 const PAUSE_FRAMES = 15;      // 300 ms under the quiet level ends a piece
 const SILENT = 0.004;         // a piece quieter than this throughout is skipped
 
-export const PROMPTS = {
-  translate: 'translate the speech to English with proper punctuation and capitalization.',
-  transcribe: 'The speech is in Spanish. Transcribe it exactly; do not translate. transcribe the speech with proper punctuation and capitalization.',
-};
+const LANG = { es: 'Spanish', en: 'English' };
+/** The two prompts for a direction, es-en or en-es (IBM's preferred wording for each task). */
+export function prompts(dir = 'es-en') {
+  const [from, to] = dir.split('-').map((k) => LANG[k]);
+  return {
+    translate: `translate the speech to ${to} with proper punctuation and capitalization.`,
+    transcribe: `The speech is in ${from}. Transcribe it exactly; do not translate. transcribe the speech with proper punctuation and capitalization.`,
+  };
+}
 const withKeywords = (p, kw) => (kw ? `${p.replace(/\.$/, '')}. Keywords: ${kw}` : p);
 
 /** Cuts a growing AudioBuffer16k into pieces [a, b) of absolute samples. */
@@ -90,12 +95,13 @@ export async function runGranite(o) {
     audio.drop(p.b);
     const t0 = Date.now();
     const kw = o.keywords?.() || '';
+    const P = prompts(o.dir?.() || 'es-en');
     const key = p.a;
     // the English first, so it shows as soon as it can; the Spanish fills in after
-    const en = await ask(withKeywords(PROMPTS.translate, kw), samples);
+    const en = await ask(withKeywords(P.translate, kw), samples);
     const words = /[\p{L}\p{N}]/u.test(en);
     if (words) o.onLine({ key, en, t: p.a / SR, dur: (p.b - p.a) / SR, ms: Date.now() - t0 });
-    const es = await ask(withKeywords(PROMPTS.transcribe, kw), samples);
+    const es = await ask(withKeywords(P.transcribe, kw), samples);
     if (words || /[\p{L}\p{N}]/u.test(es)) o.onLine({ key, en, es, t: p.a / SR, dur: (p.b - p.a) / SR, ms: Date.now() - t0 });
     o.onStatus?.({ type: 'lag', lag: (audio.length - p.b) / SR });
   }

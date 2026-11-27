@@ -14,7 +14,7 @@
 </head>
 <body>
 <header id="bar">
-  <div class="brand"><span class="mark">¡</span>Oye <small>español → English</small></div>
+  <div class="brand"><span class="mark">¡</span>Oye <button id="dirBtn" class="dir" title="Which way to translate (d)">español → English</button></div>
   <div class="sources">
     <button id="micBtn" data-src="mic" disabled title="Listen to the microphone (m)">Mic</button>
     <button id="tabBtn" data-src="tab" disabled title="Listen to a tab's sound, such as a video (t)">Tab audio</button>
@@ -27,9 +27,17 @@
   </div>
   <div class="tools">
     <input id="keywords" type="text" hidden placeholder="Keywords for Granite: names, song words" title="Comma-separated words Granite listens for, such as names or words of the lyrics" spellcheck="false">
-    <label class="toggle" title="Show the Spanish under the English"><input id="showEs" type="checkbox" checked> ES</label>
+    <label class="toggle" title="Show what was said under the translation"><input id="showEs" type="checkbox" checked> <span id="srcLabel">ES</span></label>
     <button id="sizeBtn" title="Text size">Aa</button>
     <button id="clearBtn" title="Clear the captions">⌫</button>
+    <div class="menu">
+      <button id="moreBtn" title="Engines" aria-haspopup="true" aria-expanded="false">⋯</button>
+      <div id="moreMenu" class="popover" hidden>
+        <div class="head">Engines</div>
+        <div id="engines"></div>
+        <p class="small">Load a second engine to compare the two side by side on the same sound. Each downloads once and is kept on this device.</p>
+      </div>
+    </div>
     <button data-pwa-install style="display:none" title="Install the app">⤓</button>
   </div>
 </header>
@@ -38,21 +46,6 @@
 <div id="player" hidden></div>
 
 <main id="panes"></main>
-
-<section id="start">
-  <div class="card">
-    <div class="big mark">¡</div>
-    <h1>Oye</h1>
-    <p>Live English captions for Spanish: someone talking in the room, a video or a song in another tab, or a file. Load both engines to compare them side by side on the same sound.</p>
-    <div id="engines"></div>
-    <p class="small">Everything runs on this device with Transformers.js and WebGPU; no audio leaves it. The models download once and are kept for offline use. A desktop GPU with 4 GB of memory or more is best.</p>
-    <p id="noGpu" class="warn" hidden>This browser has no WebGPU. Use Chrome or Edge on a desktop, or Safari 26.</p>
-  </div>
-</section>
-
-<template id="engineTpl">
-  <label class="engine"><input type="checkbox"><span class="name"></span><span class="what"></span><span class="size"></span></label>
-</template>
 
 <script type="module" src="app.js"></script>
 </body>

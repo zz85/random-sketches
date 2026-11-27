@@ -1,5 +1,6 @@
 /*
- * app.js - Oye: the page. One source (microphone, a tab's sound, a file) feeds every engine that is
+ * app.js - Oye: the page. Voxtral loads as the page opens; Granite can be added from the ⋯ menu
+ * to compare. One source (microphone, a tab's sound, a file) feeds every engine that is
  * loaded, each in its own worker and its own column of captions, so engines can be compared on the
  * same audio as it plays.
  *
@@ -16,11 +17,11 @@ import { Segmenter } from './segment.js';
 
 const ENGINES = {
   voxtral: {
-    name: 'Voxtral Realtime + OPUS-MT', what: 'Streams words as they are spoken, about half a second behind; a small translator turns each line into English.',
+    name: 'Voxtral Realtime + OPUS-MT', what: 'The default. Streams words as they are spoken, about half a second behind; a small translator translates each line.',
     size: '2.9 GB', worker: './voxtral-worker.js', stream: true,
   },
   granite: {
-    name: 'Granite Speech 5.0', what: 'Reads a few seconds at a time and translates each piece itself: lines show 3 to 10 s after they are said. Takes keywords to listen for.',
+    name: 'Granite Speech 5.0', what: 'For comparison. Reads a few seconds at a time and translates each piece itself: lines show 3 to 10 s after they are said. Takes keywords to listen for.',
     size: '1.7 GB', worker: './granite-worker.js', stream: false,
   },
 };
@@ -32,6 +33,11 @@ const fmtTime = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padSt
 const fmtBytes = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${Math.round(b / 1e6)} MB`);
 const now = () => performance.now() / 1000;
 const params = new URLSearchParams(location.search);
+
+// es-en: Spanish heard, English shown; en-es the other way
+const LANGS = { es: { name: 'español', code: 'ES' }, en: { name: 'English', code: 'EN' } };
+let dir = ['es-en', 'en-es'].includes(params.get('dir')) ? params.get('dir') : (localStorage.getItem('oye-dir') === 'en-es' ? 'en-es' : 'es-en');
+const [fromLang, toLang] = [() => dir.split('-')[0], () => dir.split('-')[1]];
 
 let translator = null, translatorReady = null;
 const translations = new Map();   // job id -> callback
@@ -52,7 +58,7 @@ function loadTranslator() {
       else if (m.type === 'translation') { const cb = translations.get(m.id); translations.delete(m.id); cb?.(m.en, m); }
     };
   });
-  translator.postMessage({ type: 'load' });
+  translator.postMessage({ type: 'load', pair: dir });
   return translatorReady;
 }
 
@@ -200,7 +206,7 @@ async function start(kind, file) {
     p.lag = 0;
     p.meta.textContent = 'listening';
     p.byKey = new Map();
-    p.worker.postMessage({ type: 'start', keywords: $('#keywords').value });
+    p.worker.postMessage({ type: 'start', keywords: $('#keywords').value, dir });
     if (p.count) addDivider(p);
   }
   let el = null;
@@ -255,7 +261,28 @@ function addDivider(pane) {
   pane.lines.append(d);
 }
 
+function showDir() {
+  $('#dirBtn').textContent = `${LANGS[fromLang()].name} → ${LANGS[toLang()].name}`;
+  $('#srcLabel').textContent = LANGS[fromLang()].code;
+  document.documentElement.dataset.dir = dir;
+}
+
+/** Turns the translation round: the translator reloads for the other pair, Granite takes new prompts at its next start. */
+async function setDir(d) {
+  if (d === dir || source) return;
+  dir = d;
+  localStorage.setItem('oye-dir', dir);
+  showDir();
+  if (translator) {
+    translator.terminate(); translator = null; translatorReady = null;
+    say(`Loading the ${LANGS[fromLang()].name} to ${LANGS[toLang()].name} translator…`);
+    try { await loadTranslator(); say(''); } catch { /* said already */ }
+  }
+}
+
 function setRunning(on) {
+  $('#dirBtn').disabled = on;
+  setEngineToggles();
   for (const b of ['#micBtn', '#tabBtn']) $(b).hidden = on;
   $('#fileBtn').hidden = on;
   $('#stopBtn').hidden = !on;
@@ -317,42 +344,57 @@ function drawScope() {
 }
 requestAnimationFrame(drawScope);
 
-// ---------- start screen ----------
+// ---------- engines menu ----------
 
-function buildStart() {
+let wanted = new Set((params.get('engines') || localStorage.getItem('oye-engines') || 'voxtral').split(',').filter((k) => ENGINES[k]));
+function saveWanted() { localStorage.setItem('oye-engines', [...wanted].join(',')); }
+
+function buildMenu() {
   const box = $('#engines');
-  const keys = Object.keys(ENGINES);
-  for (const key of keys) {
-    const def = ENGINES[key];
-    const row = $('#engineTpl').content.firstElementChild.cloneNode(true);
+  for (const [key, def] of Object.entries(ENGINES)) {
+    const row = document.createElement('label');
+    row.className = 'engine';
+    row.innerHTML = '<input type="checkbox"><span class="name"></span><span class="size"></span><span class="what"></span>';
     const cb = row.querySelector('input');
     cb.value = key;
-    cb.checked = (params.get('engines') || localStorage.getItem('oye-engines') || keys[0]).split(',').includes(key);
+    cb.checked = wanted.has(key);
     row.querySelector('.name').textContent = def.name;
-    row.querySelector('.what').textContent = def.what;
     row.querySelector('.size').textContent = def.size;
-    if (keys.length === 1) cb.hidden = true;
+    row.querySelector('.what').textContent = def.what;
+    cb.addEventListener('change', () => {
+      if (cb.checked) { wanted.add(key); bringUp(key); } else { wanted.delete(key); dropEngine(key); }
+      saveWanted();
+    });
     box.append(row);
   }
-  const go = document.createElement('button');
-  go.className = 'primary';
-  go.textContent = 'Load';
-  box.append(go);
-  const noGpu = !navigator.gpu && !params.has('nogpucheck');
-  if (noGpu) { $('#noGpu').hidden = false; go.disabled = true; }
-  go.addEventListener('click', async () => {
-    const chosen = [...box.querySelectorAll('input:checked')].map((c) => c.value);
-    if (!chosen.length) return;
-    $('#start').hidden = true;
-    say('Downloading the models. The first time takes a while; after that they load from this device.');
-    const jobs = chosen.map((k) => loadEngine(k).then(enableSources));
-    if (chosen.some((k) => ENGINES[k].stream)) jobs.push(loadTranslator());
-    localStorage.setItem('oye-engines', chosen.join(','));
-    const res = await Promise.allSettled(jobs);
-    const failed = res.filter((r) => r.status === 'rejected');
-    if (failed.length < res.length) say(failed.length ? 'Some engines failed to load.' : 'Ready. Pick a source: the microphone, a tab playing a video or song, or a file.', failed.length ? 'error' : '');
-  });
 }
+
+function setMenuOpen(open) { $('#moreMenu').hidden = !open; $('#moreBtn').setAttribute('aria-expanded', String(open)); }
+$('#moreBtn').addEventListener('click', (e) => { e.stopPropagation(); setMenuOpen($('#moreMenu').hidden); });
+addEventListener('click', (e) => { if (!e.target.closest('.menu')) setMenuOpen(false); });
+
+async function bringUp(key) {
+  const jobs = [loadEngine(key).then(enableSources)];
+  if (ENGINES[key].stream) jobs.push(loadTranslator());
+  say(`Loading ${ENGINES[key].name}. The first time downloads ${ENGINES[key].size}; after that it loads from this device.`);
+  const res = await Promise.allSettled(jobs);
+  // 'Ready' once every engine asked for is up, so a comparison starts with both
+  const all = [...wanted].every((k) => panes.get(k)?.ready) && (!translator || await translatorReady.then(() => true, () => false));
+  if (res.every((r) => r.status === 'fulfilled') && all && !source) say('Ready. Pick a source: the microphone, a tab playing a video or song, or a file.');
+}
+
+function dropEngine(key) {
+  const p = panes.get(key);
+  if (!p) return;
+  p.worker?.terminate();
+  p.el.remove();
+  panes.delete(key);
+  updateLayout();
+  enableSources();
+  if (![...panes.values()].some((q) => ENGINES[q.key].stream) && translator) { translator.terminate(); translator = null; translatorReady = null; }
+}
+
+function setEngineToggles() { for (const cb of document.querySelectorAll('#engines input')) cb.disabled = !!source; }
 
 // ---------- controls ----------
 
@@ -360,6 +402,7 @@ $('#micBtn').addEventListener('click', () => start('mic'));
 $('#tabBtn').addEventListener('click', () => start('tab'));
 $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) start('file', f); });
 $('#stopBtn').addEventListener('click', stop);
+$('#dirBtn').addEventListener('click', () => setDir(dir === 'es-en' ? 'en-es' : 'es-en'));
 $('#keywords').addEventListener('change', (e) => { for (const p of panes.values()) if (p.key === 'granite' && p.ready) p.worker.postMessage({ type: 'keywords', keywords: e.target.value }); });
 $('#clearBtn').addEventListener('click', () => { for (const p of panes.values()) { p.lines.replaceChildren(); p.count = 0; } });
 $('#showEs').addEventListener('change', (e) => document.body.classList.toggle('no-es', !e.target.checked));
@@ -373,6 +416,8 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'm' && !$('#micBtn').disabled && !source) start('mic');
   else if (e.key === 't' && !$('#tabBtn').disabled && !source) start('tab');
   else if (e.key === 'f' && !$('#file').disabled && !source) $('#file').click();
+  else if (e.key === 'd' && !source) setDir(dir === 'es-en' ? 'en-es' : 'es-en');
+  else if (e.key === 'Escape') setMenuOpen(false);
 });
 
 // commit a line after a pause in the speech
@@ -384,8 +429,11 @@ setInterval(() => {
   }
 }, 200);
 
-buildStart();
+showDir();
+buildMenu();
+if (!navigator.gpu && !params.has('nogpucheck')) say('This browser has no WebGPU, which the speech models need. Use Chrome or Edge on a desktop, or Safari 26.', 'error');
+else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { panes, start, stop, peaks, get source() { return source; } };
+window.oye = { panes, start, stop, peaks, setDir, get dir() { return dir; }, get source() { return source; } };

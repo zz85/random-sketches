@@ -1,7 +1,7 @@
 // Runs the real models in Node on the CPU over a WAV file, through the same code the browser runs
 // (voxtral.js, segment.js), with the audio fed at `--speed` times real time (0 = as fast as it can).
 //   npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2
-//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite]
+//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir es-en|en-es]
 // TRANSFORMERS=/path/to/@huggingface/transformers overrides where the library is loaded from.
 // The WAV must be 16 kHz mono 16-bit (ffmpeg -i in -ac 1 -ar 16000 out.wav).
 import fs from 'fs';
@@ -18,6 +18,7 @@ const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] :
 const file = args.find((a) => a.endsWith('.wav'));
 const speed = Number(opt('--speed', '0'));
 const engine = opt('--engine', 'voxtral');
+const dir = opt('--dir', 'es-en');   // es-en or en-es
 const lib = process.env.TRANSFORMERS || '/tmp/oye-node/node_modules/@huggingface/transformers/dist/transformers.node.mjs';
 const T = await import(pathToFileURL(lib).href);
 T.env.cacheDir = process.env.HF_CACHE || '/tmp/oye-node/cache';
@@ -42,7 +43,7 @@ console.log(`${path.basename(file)}: ${(samples.length / SR).toFixed(1)} s, engi
 
 const t0 = Date.now();
 const now = () => (Date.now() - t0) / 1000;
-const translator = engine === 'voxtral' && await T.pipeline('translation', MODELS.marian.id, { revision: MODELS.marian.revision, dtype: 'q8', device: 'cpu' });
+const translator = engine === 'voxtral' && await T.pipeline('translation', MODELS.marian[dir].id, { revision: MODELS.marian[dir].revision, dtype: 'q8', device: 'cpu' });
 const lines = [];
 const seg = new Segmenter();
 async function commit(list) {
@@ -105,7 +106,7 @@ if (engine === 'granite') {
   const feedStart = feed(audio);
   let maxLag = 0;
   await runGranite({
-    model, processor, audio, shouldStop: () => false, keywords: () => opt('--keywords', ''),
+    model, processor, audio, shouldStop: () => false, keywords: () => opt('--keywords', ''), dir: () => dir,
     onLine: (l) => {
       if (l.es == null) return;
       lines.push({ text: l.es, en: l.en, t: l.t });

@@ -57,12 +57,9 @@ wav(mic, 30, 48000);
   try {
     const url = `http://127.0.0.1:${PORT}/oye/?nogpucheck&voxtralWorker=./tools/fake-voxtral-worker.js`;
     await b.send('Page.navigate', { url });
-    await waitFor(() => ev(`!!document.querySelector('#engines .primary')`), 10000);
-    await shot('start');
-    check('start card lists the engine', await ev(`document.querySelector('#engines .engine .name').textContent.includes('Voxtral')`));
+    await waitFor(() => ev(`!!document.querySelector('.pane')`), 10000);
+    check('no start prompt: Voxtral loads with the page', await ev(`!document.querySelector('#start') && document.querySelectorAll('.pane').length === 1 && document.querySelector('.pane .name').textContent.includes('Voxtral')`));
     check('sources are off until an engine is ready', await ev(`document.querySelector('#micBtn').disabled && document.querySelector('#file').disabled`));
-
-    await ev(`document.querySelector('#engines .primary').click()`);
     await waitFor(() => ev(`document.querySelector('#status').textContent.startsWith('Ready')`), 240000);
     check('engine and translator load', true, await ev(`document.querySelector('.pane .meta').textContent`));
 
@@ -121,9 +118,11 @@ wav(mic, 30, 48000);
 
     // both engines side by side on the same file
     await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/oye/?nogpucheck&voxtralWorker=./tools/fake-voxtral-worker.js&graniteWorker=./tools/fake-granite-worker.js&engines=voxtral,granite` });
-    await waitFor(() => ev(`!!document.querySelector('#engines .primary')`), 10000);
-    check('the engine choice comes from the last run or ?engines', await ev(`[...document.querySelectorAll('#engines input')].map((c) => c.checked).join() === 'true,true'`));
-    await ev(`document.querySelector('#engines .primary').click()`);
+    await waitFor(() => ev(`!!document.querySelector('.pane')`), 10000);
+    await ev(`document.querySelector('#moreBtn').click()`);
+    await shot('menu');
+    check('the engines menu lists Granite, ticked by ?engines', await ev(`!document.querySelector('#moreMenu').hidden && [...document.querySelectorAll('#engines input')].map((c) => c.checked).join() === 'true,true'`));
+    await ev(`document.body.click()`);
     await waitFor(() => ev(`document.querySelector('#status').textContent.startsWith('Ready')`), 120000);
     check('two columns', await ev(`document.querySelector('#panes').dataset.n === '2' && document.querySelectorAll('.pane').length === 2`));
     check('the keywords box shows with Granite', await ev(`!document.querySelector('#keywords').hidden`));
@@ -139,6 +138,26 @@ wav(mic, 30, 48000);
     check('Granite was given the keywords', both[1].some((l) => l.en.includes('(Violeta Parra)')), JSON.stringify(both[1].map((l) => l.en)));
     await shot('compare');
 
+    // Granite off from the menu: its column goes, and the next visit remembers
+    await ev(`(() => { const c = document.querySelectorAll('#engines input')[1]; c.click(); })()`);
+    check('unticking Granite removes its column', await ev(`document.querySelectorAll('.pane').length === 1 && document.querySelector('#keywords').hidden && localStorage.getItem('oye-engines') === 'voxtral'`));
+
+    // English to Spanish: the other translator, and Granite's prompts follow the direction
+    await ev(`document.querySelector('#dirBtn').click()`);
+    await waitFor(() => ev(`document.querySelector('#status').textContent === ''`), 240000);
+    check('the direction button turns the translation round', await ev(`window.oye.dir === 'en-es' && document.querySelector('#dirBtn').textContent === 'English → español' && document.querySelector('#srcLabel').textContent === 'EN'`));
+    await ev(`document.querySelector('#clearBtn').click()`);
+    const doc3 = await b.send('DOM.getDocument', {});
+    const input3 = await b.send('DOM.querySelector', { nodeId: doc3.result.root.nodeId, selector: '#file' });
+    await b.send('DOM.setFileInputFiles', { nodeId: input3.result.nodeId, files: [song] });
+    await waitFor(async () => (await ev(`!window.oye.source && ![...window.oye.panes.values()].some((p) => p.running)`)), 40000);
+    await waitFor(async () => (await lines()).length && (await lines()).every((l) => !l.pending), 30000);
+    const E = await lines();
+    check('English is translated to Spanish', /buenas tardes/i.test(E[0].en) && /m[uú]sica/i.test(E.map((l) => l.en).join(' ')), JSON.stringify(E.slice(0, 2)));
+    await shot('en-es');
+    await ev(`window.oye.setDir('es-en')`);
+    await waitFor(() => ev(`document.querySelector('#status').textContent === ''`), 60000);
+
     // offline: the shell from the service worker, the translator from Transformers.js' cache
     await waitFor(() => ev(`navigator.serviceWorker.controller ? true : (navigator.serviceWorker.ready.then(() => location.reload()), false)`), 15000);
     offline = true;
@@ -146,8 +165,7 @@ wav(mic, 30, 48000);
     await b.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await b.send('Page.reload', {});
     await sleep(1500);
-    await waitFor(() => ev(`!!document.querySelector('#engines .primary')`), 15000);
-    await ev(`document.querySelector('#engines .primary').click()`);
+    await waitFor(() => ev(`!!document.querySelector('.pane')`), 15000);
     await waitFor(() => ev(`document.querySelector('#status').textContent.startsWith('Ready')`), 60000);
     check('works offline after the first run', true);
 

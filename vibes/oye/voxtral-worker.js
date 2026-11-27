@@ -2,7 +2,7 @@
  * voxtral-worker.js - Voxtral Mini 4B Realtime on WebGPU, off the main thread.
  *
  * In:  { type: 'load' }                     -> progress..., { type: 'ready', dtype, ms }
- *      { type: 'start' }                    a new run on fresh audio
+ *      { type: 'start', dir }               a new run on fresh audio (Voxtral hears either language; dir is unused)
  *      { type: 'audio', samples }           16 kHz mono
  *      { type: 'end' }                      the source ended: flush, then 'done'
  *      { type: 'stop' }                     stop now (flushes what it has)

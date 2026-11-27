@@ -1,6 +1,6 @@
 # Oye
 
-Live English captions for Spanish speech and songs, from the microphone, a browser tab (a video or a
+Live English captions for Spanish speech and songs (or Spanish captions for English), from the microphone, a browser tab (a video or a
 song playing elsewhere) or a file. Everything runs in the browser with
 [Transformers.js](https://huggingface.co/docs/transformers.js) 4.3.2 on WebGPU, and two engines can
 run side by side on the same sound so you can compare them.
@@ -10,11 +10,17 @@ run side by side on the same sound so you can compare them.
 | **Voxtral Realtime + OPUS-MT** | [Voxtral Mini 4B Realtime](https://huggingface.co/onnx-community/Voxtral-Mini-4B-Realtime-2602-ONNX) streams the Spanish word by word; `segment.js` cuts it into lines (sentence ends, commas, 16 words, a 1.1 s pause) and [OPUS-MT es-en](https://huggingface.co/Xenova/opus-mt-es-en) translates each on WASM, plus a draft of the line still being heard | 2.8 GB + 110 MB | Spanish ~0.5 s, English about 1 s after a line ends |
 | **Granite Speech 5.0** | [Granite Speech 5.0 2B](https://huggingface.co/ibm-granite/granite-speech-5.0-2b-ONNX) reads pieces of 2.5 to 9 s (cut at a pause, or at the quietest moment in a song) and translates each to English itself, then transcribes it | 1.7 GB | 3 to 10 s |
 
-Granite takes keywords (the box in the bar): names, or words of the lyrics you know, which it listens for.
+Voxtral loads as the page opens. Granite is in the ⋯ menu: tick it to load it in a second column and
+compare the two on the same sound. It takes keywords (a box in the bar): names, or words of the lyrics
+you know, which it listens for.
+
+The direction button by the name (or `d`) switches to **English → español**: Voxtral hears either
+language as it is, OPUS-MT swaps to [en-es](https://huggingface.co/Xenova/opus-mt-en-es), and Granite
+gets the English prompts (it translates English to Spanish itself).
 
 ## Use
 
-Open `index.html` from a server (`npx serve ..` from `vibes/`), tick one or both engines and Load. Then:
+Open `index.html` from a server (`npx serve ..` from `vibes/`). Then pick a source:
 
 - **Mic**: the microphone, with the browser's echo cancelling, noise suppression and gain riding off (they eat music).
 - **Tab audio**: share a tab and turn on "Also share tab audio" (Chrome, Edge). Best for a song or a video on another site.
@@ -42,7 +48,7 @@ Needs WebGPU: Chrome or Edge on a desktop, or Safari 26. Voxtral uses `q4f16` wh
 ## Checks
 
 - `node --test oye.test.js`: the line cutter and the audio buffer.
-- `node smoke.js`: the page in headless Chrome over CDP (25 checks). There is no GPU there, so the speech models are `tools/fake-*-worker.js`, which send the real workers' messages; the worklet, line cutting, the real OPUS-MT translator, both columns, keywords, the phone layout and the offline reload are all real.
+- `node smoke.js`: the page in headless Chrome over CDP (29 checks). There is no GPU there, so the speech models are `tools/fake-*-worker.js`, which send the real workers' messages; the worklet, line cutting, the real OPUS-MT translator, both columns, keywords, the phone layout and the offline reload are all real.
 - `node tools/check_node.mjs file.wav [--engine voxtral|granite] [--speed 0.4] [--keywords "a, b"]`: the real models on the CPU in Node, through the same `voxtral.js` / `granite.js`, after `npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2`. `--speed` feeds the file at that multiple of real time, as a live source would.
 
 On a 64-core CPU, Voxtral `q4` ran at 0.6x real time and Granite at 1.1 to 1.7x. On three 90 s clips
