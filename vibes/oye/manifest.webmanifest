@@ -1,0 +1,17 @@
+{
+  "name": "Oye — live Spanish to English captions",
+  "short_name": "Oye",
+  "description": "Live English captions for Spanish speech and songs, from the microphone, a browser tab or a file. Runs on the device with WebGPU.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#101114",
+  "theme_color": "#101114",
+  "categories": ["education", "travel", "utilities"],
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

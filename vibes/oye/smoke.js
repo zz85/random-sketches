@@ -1,0 +1,158 @@
+// Headless end-to-end check over CDP (zero deps). Headless Chrome has no GPU, so the speech model is
+// tools/fake-voxtral-worker.js, which speaks the real worker's messages; everything else is real:
+// the page, the audio worklet (a file played through it, then Chrome's fake microphone), line
+// cutting, the OPUS-MT translator on WASM (downloaded from Hugging Face on the first run), the
+// layout, and an offline reload through the service worker.
+//   node smoke.js        (CHROME=/path/to/chrome to override)
+// Writes smoke_*.png.
+import http from 'http';
+import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import { fileURLToPath } from 'url';
+import { launch, sleep, waitFor } from './cdp.js';
+
+const DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.dirname(DIR);
+const PORT = 8817;
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.wav': 'audio/wav' };
+let offline = false;
+const server = http.createServer((req, res) => {
+  const u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const f = path.join(ROOT, u.endsWith('/') ? u + 'index.html' : u);
+  if (offline || !f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(offline ? 503 : 404); res.end(); return; }
+  res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+});
+
+let failed = 0;
+const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); if (!ok) failed++; };
+
+// a WAV of a warbling tone: what it says doesn't matter to the fake model, only how long it is
+function wav(file, seconds, sr = 44100) {
+  const n = Math.floor(seconds * sr), b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * (220 + 40 * Math.sin(i / sr * 3)) * i / sr)), 44 + i * 2);
+  fs.writeFileSync(file, b);
+}
+const song = path.join(os.tmpdir(), 'oye-smoke.wav');
+const mic = path.join(os.tmpdir(), 'oye-smoke-mic.wav');
+wav(song, 14);
+wav(mic, 30, 48000);
+
+(async () => {
+  await new Promise((r) => server.listen(PORT, r));
+  const b = await launch({ port: 9371, width: 1100, height: 760, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${mic}`] });
+  const errors = [];
+  const collect = () => {
+    for (const e of b.events.splice(0)) {
+      if (e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error') errors.push(e.params.args.map((a) => a.value || a.description).join(' '));
+      if (e.method === 'Runtime.exceptionThrown') errors.push(e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text);
+    }
+  };
+  const shot = async (name) => { const r = await b.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(DIR, `smoke_${name}.png`), Buffer.from(r.result.data, 'base64')); };
+  const ev = (js) => b.evaluate(js);
+  const lines = () => ev(`[...document.querySelectorAll('.pane .line')].map((l) => ({ en: l.querySelector('.en').textContent, es: l.querySelector('.es span').textContent, pending: l.querySelector('.en').classList.contains('pending') }))`);
+  try {
+    const url = `http://127.0.0.1:${PORT}/oye/?nogpucheck&voxtralWorker=./tools/fake-voxtral-worker.js`;
+    await b.send('Page.navigate', { url });
+    await waitFor(() => ev(`!!document.querySelector('#engines .primary')`), 10000);
+    await shot('start');
+    check('start card lists the engine', await ev(`document.querySelector('#engines .engine .name').textContent.includes('Voxtral')`));
+    check('sources are off until an engine is ready', await ev(`document.querySelector('#micBtn').disabled && document.querySelector('#file').disabled`));
+
+    await ev(`document.querySelector('#engines .primary').click()`);
+    await waitFor(() => ev(`document.querySelector('#status').textContent.startsWith('Ready')`), 240000);
+    check('engine and translator load', true, await ev(`document.querySelector('.pane .meta').textContent`));
+
+    // a file: played through the worklet; the fake model hears it and the lines get translated
+    const doc = await b.send('DOM.getDocument', {});
+    const input = await b.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#file' });
+    await b.send('DOM.setFileInputFiles', { nodeId: input.result.nodeId, files: [song] });
+    await waitFor(() => ev(`!!window.oye.source && window.oye.source.kind === 'file'`), 10000);
+    check('the file plays in the player bar', await ev(`!document.querySelector('#player').hidden && !document.querySelector('#player audio').paused`));
+    await waitFor(() => ev(`document.querySelector('.live .es').textContent.split(' ').length >= 4`), 15000);
+    await sleep(1500);
+    await shot('live');
+    const draft = await ev(`document.querySelector('.live .en').textContent`);
+    check('the line being heard shows, with a draft translation', draft.length > 0, JSON.stringify(draft));
+    await waitFor(async () => (await ev(`!window.oye.source && ![...window.oye.panes.values()].some((p) => p.running)`)), 30000);
+    await waitFor(async () => (await lines()).every((l) => !l.pending), 30000);
+    const L = await lines();
+    check('lines are cut at sentence ends', L.length >= 3 && L[0].es === 'Buenas tardes a todos.', JSON.stringify(L.map((l) => l.es)));
+    check('each line is translated', L.every((l) => l.en && !/…/.test(l.en)), JSON.stringify(L.map((l) => l.en)));
+    check('the translation is English', /good afternoon/i.test(L[0].en) && /music|Chile/i.test(L[1].en), L[0].en);
+    check('every word of the file was heard (the flush at the end)', L.map((l) => l.es).join(' ').includes('Violeta Parra'));
+    check('the player bar hides at the end', await ev(`document.querySelector('#player').hidden`));
+    await shot('file');
+
+    // the microphone (Chrome's fake capture plays a WAV)
+    const before = L.length;
+    await ev(`document.querySelector('#micBtn').click()`);
+    await waitFor(() => ev(`window.oye.source?.kind === 'mic'`), 10000);
+    check('the stop button replaces the sources', await ev(`!document.querySelector('#stopBtn').hidden && document.querySelector('#micBtn').hidden`));
+    await waitFor(async () => (await lines()).length >= before + 2, 30000);
+    await ev(`document.querySelector('#stopBtn').click()`);
+    await waitFor(async () => (await ev(`![...window.oye.panes.values()].some((p) => p.running)`)), 15000);
+    check('the microphone is heard, and Stop finishes it', (await lines()).length >= before + 2 && await ev(`!!document.querySelector('.divider')`));
+
+    // text size and the Spanish toggle
+    await ev(`document.querySelector('#sizeBtn').click()`);
+    check('text size steps up', await ev(`document.body.dataset.size === 'l'`));
+    await ev(`document.querySelector('#showEs').click()`);
+    check('the Spanish can be hidden', await ev(`getComputedStyle(document.querySelector('.line .es')).display === 'none'`));
+    await ev(`document.querySelector('#showEs').click(); document.querySelector('#sizeBtn').click(); document.querySelector('#sizeBtn').click(); document.querySelector('#sizeBtn').click()`);
+
+    // narrow screen
+    await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 2, mobile: true });
+    await sleep(300);
+    check('no sideways scroll on a phone', await ev(`document.documentElement.scrollWidth <= innerWidth + 1`));
+    await shot('phone');
+    await b.send('Emulation.clearDeviceMetricsOverride', {});
+
+    // both engines side by side on the same file
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/oye/?nogpucheck&voxtralWorker=./tools/fake-voxtral-worker.js&graniteWorker=./tools/fake-granite-worker.js&engines=voxtral,granite` });
+    await waitFor(() => ev(`!!document.querySelector('#engines .primary')`), 10000);
+    check('the engine choice comes from the last run or ?engines', await ev(`[...document.querySelectorAll('#engines input')].map((c) => c.checked).join() === 'true,true'`));
+    await ev(`document.querySelector('#engines .primary').click()`);
+    await waitFor(() => ev(`document.querySelector('#status').textContent.startsWith('Ready')`), 120000);
+    check('two columns', await ev(`document.querySelector('#panes').dataset.n === '2' && document.querySelectorAll('.pane').length === 2`));
+    check('the keywords box shows with Granite', await ev(`!document.querySelector('#keywords').hidden`));
+    await ev(`(() => { const k = document.querySelector('#keywords'); k.value = 'Violeta Parra'; k.dispatchEvent(new Event('change')); })()`);
+    const doc2 = await b.send('DOM.getDocument', {});
+    const input2 = await b.send('DOM.querySelector', { nodeId: doc2.result.root.nodeId, selector: '#file' });
+    await b.send('DOM.setFileInputFiles', { nodeId: input2.result.nodeId, files: [song] });
+    await waitFor(async () => (await ev(`!window.oye.source && ![...window.oye.panes.values()].some((p) => p.running)`)), 40000);
+    await sleep(600);
+    const both = await ev(`[...document.querySelectorAll('.pane')].map((p) => [...p.querySelectorAll('.line')].map((l) => ({ en: l.querySelector('.en').textContent, es: l.querySelector('.es span').textContent })))`);
+    check('both columns caption the same file', both[0].length >= 3 && both[1].length >= 3, `${both[0].length} and ${both[1].length} lines`);
+    check('Granite lines get their Spanish after their English', both[1].every((l) => l.es && l.es !== '…' && l.en));
+    check('Granite was given the keywords', both[1].some((l) => l.en.includes('(Violeta Parra)')), JSON.stringify(both[1].map((l) => l.en)));
+    await shot('compare');
+
+    // offline: the shell from the service worker, the translator from Transformers.js' cache
+    await waitFor(() => ev(`navigator.serviceWorker.controller ? true : (navigator.serviceWorker.ready.then(() => location.reload()), false)`), 15000);
+    offline = true;
+    await b.send('Network.enable', {});
+    await b.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await b.send('Page.reload', {});
+    await sleep(1500);
+    await waitFor(() => ev(`!!document.querySelector('#engines .primary')`), 15000);
+    await ev(`document.querySelector('#engines .primary').click()`);
+    await waitFor(() => ev(`document.querySelector('#status').textContent.startsWith('Ready')`), 60000);
+    check('works offline after the first run', true);
+
+    collect();
+    check('no errors in the console', errors.length === 0, errors.slice(0, 3).join(' | '));
+  } catch (e) {
+    collect();
+    check(`run: ${e.message}`, false, errors.slice(0, 3).join(' | '));
+    await shot('crash').catch(() => {});
+  } finally {
+    b.kill();
+    server.close();
+    console.log(failed ? `${failed} failed` : 'all passed');
+    process.exit(failed ? 1 : 0);
+  }
+})();

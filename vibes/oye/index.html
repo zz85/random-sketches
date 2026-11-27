@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Oye — live Spanish to English captions</title>
+<meta name="description" content="Live English captions for Spanish speech and songs, from the microphone, a browser tab or a file. Voxtral Realtime and OPUS-MT, or Granite Speech, run on this device with Transformers.js and WebGPU.">
+<meta name="theme-color" content="#101114">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script src="../pwa/install.js"></script>
+</head>
+<body>
+<header id="bar">
+  <div class="brand"><span class="mark">¡</span>Oye <small>español → English</small></div>
+  <div class="sources">
+    <button id="micBtn" data-src="mic" disabled title="Listen to the microphone (m)">Mic</button>
+    <button id="tabBtn" data-src="tab" disabled title="Listen to a tab's sound, such as a video (t)">Tab audio</button>
+    <label id="fileBtn" class="btn disabled" title="Play a song or recording from this device (f)">File<input id="file" type="file" accept="audio/*,video/*" hidden disabled></label>
+    <button id="stopBtn" class="stop" hidden title="Stop (space)">■ Stop</button>
+  </div>
+  <div class="tools">
+    <input id="keywords" type="text" hidden placeholder="Keywords for Granite: names, song words" title="Comma-separated words Granite listens for, such as names or words of the lyrics" spellcheck="false">
+    <label class="toggle" title="Show the Spanish under the English"><input id="showEs" type="checkbox" checked> ES</label>
+    <button id="sizeBtn" title="Text size">Aa</button>
+    <button id="clearBtn" title="Clear the captions">⌫</button>
+    <button data-pwa-install style="display:none" title="Install the app">⤓</button>
+  </div>
+</header>
+
+<div id="status" aria-live="polite"></div>
+<div id="player" hidden></div>
+
+<main id="panes"></main>
+
+<section id="start">
+  <div class="card">
+    <div class="big mark">¡</div>
+    <h1>Oye</h1>
+    <p>Live English captions for Spanish: someone talking in the room, a video or a song in another tab, or a file. Load both engines to compare them side by side on the same sound.</p>
+    <div id="engines"></div>
+    <p class="small">Everything runs on this device with Transformers.js and WebGPU; no audio leaves it. The models download once and are kept for offline use. A desktop GPU with 4 GB of memory or more is best.</p>
+    <p id="noGpu" class="warn" hidden>This browser has no WebGPU. Use Chrome or Edge on a desktop, or Safari 26.</p>
+  </div>
+</section>
+
+<template id="engineTpl">
+  <label class="engine"><input type="checkbox"><span class="name"></span><span class="what"></span><span class="size"></span></label>
+</template>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
