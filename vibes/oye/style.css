@@ -63,6 +63,13 @@ button.stop { background: var(--red); color: #200; border-color: var(--red); fon
 .line .es, .live .es { font-size: var(--es); color: var(--muted); margin-top: 3px; }
 .line .es time { font-variant-numeric: tabular-nums; font-size: 11px; opacity: 0.7; margin-right: 8px; }
 body.no-es .line .es, body.no-es .live .es { display: none; }
+body[data-align="center"] .line, body[data-align="center"] .live { text-align: center; }
+body[data-align="center"] .lines, body[data-align="center"] .live { padding-left: max(18px, calc(50% - 30em)); padding-right: max(18px, calc(50% - 30em)); }
+/* centred, the time sits after the words, out of the way, and shows on hover */
+body[data-align="center"] .line .es { display: flex; flex-direction: row-reverse; justify-content: center; gap: 8px; }
+body[data-align="center"] .line .es time { margin: 0; align-self: center; opacity: 0; transition: opacity 0.15s; }
+body[data-align="center"] .line:hover .es time { opacity: 0.7; }
+body.no-es[data-align="center"] .line .es { display: none; }
 .divider { height: 0; border-top: 1px dashed #3a3f4a; margin: 14px 0; }
 .live { padding: 8px 18px 14px; border-top: 1px solid var(--line); background: var(--panel); min-height: calc(var(--en) * 1.25 + var(--es) * 1.4 + 30px); }
 .pane:not(.running) .live { display: none; }

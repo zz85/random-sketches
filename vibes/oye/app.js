@@ -443,6 +443,19 @@ $('#keywords').addEventListener('change', (e) => { for (const p of panes.values(
 $('#saveBtn').addEventListener('click', downloadTranscript);
 $('#clearBtn').addEventListener('click', () => { for (const p of panes.values()) { p.lines.replaceChildren(); p.count = 0; } });
 $('#showEs').addEventListener('change', (e) => document.body.classList.toggle('no-es', !e.target.checked));
+// captions centred (the default, as subtitles are) or left-aligned (easier to read a long transcript)
+const ALIGN_ICON = {
+  center: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 10h10M4 14h16M8 18h8"/></svg>',
+  left: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 10h10M4 14h16M4 18h8"/></svg>',
+};
+function setAlign(a) {
+  document.body.dataset.align = a;
+  $('#alignBtn').innerHTML = ALIGN_ICON[a];
+  $('#alignBtn').title = a === 'center' ? 'Captions centred: click to left-align' : 'Captions left-aligned: click to centre';
+  localStorage.setItem('oye-align', a);
+}
+setAlign(params.get('align') || localStorage.getItem('oye-align') || 'center');
+$('#alignBtn').addEventListener('click', () => setAlign(document.body.dataset.align === 'center' ? 'left' : 'center'));
 const SIZES = ['s', 'm', 'l', 'xl'];
 let size = Math.max(0, SIZES.indexOf(localStorage.getItem('oye-size') || 'm'));
 document.body.dataset.size = SIZES[size];

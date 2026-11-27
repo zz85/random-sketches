@@ -109,6 +109,13 @@ wav(mic, 30, 48000);
     check('the Spanish can be hidden', await ev(`getComputedStyle(document.querySelector('.line .es')).display === 'none'`));
     await ev(`document.querySelector('#showEs').click(); document.querySelector('#sizeBtn').click(); document.querySelector('#sizeBtn').click(); document.querySelector('#sizeBtn').click()`);
 
+    // alignment: centred by default, left on click, kept
+    check('captions are centred by default', await ev(`document.body.dataset.align === 'center' && getComputedStyle(document.querySelector('.line .en')).textAlign === 'center'`));
+    await shot('center');
+    await ev(`document.querySelector('#alignBtn').click()`);
+    check('the alignment button left-aligns them, and it is kept', await ev(`getComputedStyle(document.querySelector('.line .en')).textAlign !== 'center' && localStorage.getItem('oye-align') === 'left'`));
+    await ev(`document.querySelector('#alignBtn').click()`);
+
     // narrow screen
     await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 2, mobile: true });
     await sleep(300);
