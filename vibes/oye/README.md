@@ -32,6 +32,8 @@ under the quiet line (the dashed one), amber is speech, red is clipping (turn th
 the peak in dBFS. The gain is kept between visits.
 
 Space stops, `m` / `t` / `f` start a source. Aa steps the text size, ES hides the Spanish.
+⇩ downloads the captions as a text file: each line's time, what was said and its translation, a
+section per engine when two are loaded, `----` between listening sessions.
 
 Needs WebGPU: Chrome or Edge on a desktop, or Safari 26. Voxtral uses `q4f16` where the GPU has
 `shader-f16`, otherwise `q4` (3.2 GB). Granite's ONNX build only ships fp16 weights, so it needs

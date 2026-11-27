@@ -94,6 +94,7 @@ function addLine(pane, es, t, en = null) {
   const atBottom = isAtBottom(pane);
   const row = document.createElement('div');
   row.className = 'line';
+  row.dataset.from = fromLang(); row.dataset.to = toLang();
   row.innerHTML = `<div class="en"></div><div class="es"><time></time><span></span></div>`;
   row.querySelector('time').textContent = fmtTime(t);
   row.querySelector('.es span').textContent = es;
@@ -263,6 +264,39 @@ function addDivider(pane) {
   pane.lines.append(d);
 }
 
+/** The captions as plain text: each line's time, what was said, and its translation, column by column. */
+function transcriptText() {
+  const now = new Date();
+  const out = [`Oye transcript, ${now.toLocaleString()}`];
+  for (const p of panes.values()) {
+    const rows = [...p.lines.children];
+    if (!rows.some((r) => r.classList.contains('line'))) continue;
+    if (panes.size > 1) out.push('', `== ${p.def.name} ==`);
+    out.push('');
+    for (const r of rows) {
+      if (r.classList.contains('divider')) { out.push('----', ''); continue; }
+      const t = r.querySelector('time').textContent;
+      const said = r.querySelector('.es span').textContent;
+      const en = r.querySelector('.en');
+      const tr = en.classList.contains('pending') ? '(not translated yet)' : en.textContent;
+      const pad = ' '.repeat(t.length + 3);
+      out.push(`[${t}] ${LANGS[r.dataset.from]?.code ?? ''}: ${said}`, `${pad}${LANGS[r.dataset.to]?.code ?? ''}: ${tr}`, '');
+    }
+  }
+  return out.length > 1 ? out.join('\n').replace(/\n----\n\n$/, '\n') : '';
+}
+
+function downloadTranscript() {
+  const text = transcriptText();
+  if (!text) { say('Nothing to download yet.'); return; }
+  const a = document.createElement('a');
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  a.download = `oye-transcript-${stamp}.txt`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 function showDir() {
   $('#dirBtn').textContent = `${LANGS[fromLang()].name} → ${LANGS[toLang()].name}`;
   $('#srcLabel').textContent = LANGS[fromLang()].code;
@@ -406,6 +440,7 @@ $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.ta
 $('#stopBtn').addEventListener('click', stop);
 $('#dirBtn').addEventListener('click', () => setDir(dir === 'es-en' ? 'en-es' : 'es-en'));
 $('#keywords').addEventListener('change', (e) => { for (const p of panes.values()) if (p.key === 'granite' && p.ready) p.worker.postMessage({ type: 'keywords', keywords: e.target.value }); });
+$('#saveBtn').addEventListener('click', downloadTranscript);
 $('#clearBtn').addEventListener('click', () => { for (const p of panes.values()) { p.lines.replaceChildren(); p.count = 0; } });
 $('#showEs').addEventListener('change', (e) => document.body.classList.toggle('no-es', !e.target.checked));
 const SIZES = ['s', 'm', 'l', 'xl'];
@@ -438,4 +473,4 @@ else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { panes, start, stop, peaks, setDir, get dir() { return dir; }, get source() { return source; } };
+window.oye = { panes, transcriptText, start, stop, peaks, setDir, get dir() { return dir; }, get source() { return source; } };

@@ -138,6 +138,18 @@ wav(mic, 30, 48000);
     check('Granite was given the keywords', both[1].some((l) => l.en.includes('(Violeta Parra)')), JSON.stringify(both[1].map((l) => l.en)));
     await shot('compare');
 
+    // the download: both columns, each line's time, Spanish and English, as a .txt
+    const dl = await ev(`(async () => {
+      let got = null;
+      const orig = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { got = { name: this.download, href: this.href }; };
+      document.querySelector('#saveBtn').click();
+      HTMLAnchorElement.prototype.click = orig;
+      return got && { name: got.name, text: await (await fetch(got.href)).text() };
+    })()`);
+    check('the download button saves the transcript and translation', dl && /^oye-transcript-.*\.txt$/.test(dl.name)
+      && /== Voxtral/.test(dl.text) && /== Granite/.test(dl.text) && /\[0:\d\d\] ES: Buenas tardes/.test(dl.text) && /EN: Good afternoon/.test(dl.text), dl && dl.text.slice(0, 300));
+
     // Granite off from the menu: its column goes, and the next visit remembers
     await ev(`(() => { const c = document.querySelectorAll('#engines input')[1]; c.click(); })()`);
     check('unticking Granite removes its column', await ev(`document.querySelectorAll('.pane').length === 1 && document.querySelector('#keywords').hidden && localStorage.getItem('oye-engines') === 'voxtral'`));
