@@ -36,7 +36,7 @@ const W = +(process.env.W || 1280), H = +(process.env.H || 800);
       }
       console.log('icons written'); return;
     }
-    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/depth-comp/?seed=3&pause&shot&target=30&disc=CWT` });
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/depth-comp/?level=full&seed=3&pause&shot&target=30&disc=CWT` });
     await waitFor(() => b.evaluate('!!window.__depthcomp'), 60000);
     await b.evaluate('__depthcomp.step(2)'); await sleep(200);
     let er = errors();
@@ -116,7 +116,7 @@ const W = +(process.env.W || 1280), H = +(process.env.H || 800);
     check('the blackout fade sits under the menu', Object.values(top).every(Boolean), JSON.stringify(top));
     await b.evaluate(`document.getElementById('fade').style.opacity = 0.85`); await sleep(100); await shot('blackout_menu'); await b.evaluate(`document.getElementById('fade').style.opacity = 0`);
     // free immersion: the rope
-    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/depth-comp/?seed=4&pause&shot&target=25&disc=FIM&demo` });
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/depth-comp/?level=full&seed=4&pause&shot&target=25&disc=FIM&demo` });
     await waitFor(() => b.evaluate('!!window.__depthcomp'), 60000);
     const fim = await b.evaluate(`(() => { const A = __depthcomp; A.until("d.phase === 'dive' && d.depth > 10", 300); A.step(10); return { pulls: A.dive.pulls, depth: A.dive.depth }; })()`);
     check('FIM: the bot pulls down the rope', fim.pulls > 3 && fim.depth > 10, JSON.stringify(fim));
@@ -127,7 +127,7 @@ const W = +(process.env.W || 1280), H = +(process.env.H || 800);
     check('FIM: hands on the rope, facing it', grip.n > 20 && grip.worst < 0.06 && grip.face < -0.05, JSON.stringify(grip));
     await sleep(150); await shot('fim');
     // deep, on a monofin, with a headlamp and a lit plate
-    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/depth-comp/?seed=5&pause&shot&target=60&disc=CWT&fins=mono&lamp=auto&demo` });
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/depth-comp/?level=full&seed=5&pause&shot&target=60&disc=CWT&fins=mono&lamp=auto&demo` });
     await waitFor(() => b.evaluate('!!window.__depthcomp'), 60000);
     const deep = await b.evaluate(`(() => { const A = __depthcomp; A.until("d.phase === 'dive' && d.depth > 8 && d.mono.down", 300); A.step(6);
       const shallow = { dolphins: A.dive.dolphins, legs: A.fig.legs.map(L => +L.hip.rotation.x.toFixed(2)), mono: A.fig.monoBlade.root.visible, bifin: A.fig.legs[0].blade.root.visible };
@@ -141,6 +141,25 @@ const W = +(process.env.W || 1280), H = +(process.env.H || 800);
       return { handToHead: +hand.distanceTo(head).toFixed(2), knee: +F.legs[0].knee.rotation.x.toFixed(2), pain: +d.pain.toFixed(2) }; })()`);
     check('pain shows: a hand to the ear, knees drawn up', hurt.handToHead < 0.35 && hurt.knee > 0.5, JSON.stringify(hurt));
     await sleep(150); await shot('pain');
+    // easy: the ears and balance buttons are gone and the game equalizes for you
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/depth-comp/?level=easy&seed=3&pause&shot&target=30&disc=CWT&fins=bi` });
+    await waitFor(() => b.evaluate('!!window.__depthcomp'), 60000);
+    const easy = await b.evaluate(`(() => { const A = __depthcomp; A.press('Space'); A.advance(5); A.release('Space'); A.press('Enter'); A.until("d.phase === 'dive'", 6);
+      let n = 0; for (let t = 0; t < 12; t += 1 / 30) { if (t >= n * 0.45) { A.press(n % 2 ? 'KeyX' : 'KeyZ'); A.release(n % 2 ? 'KeyX' : 'KeyZ'); n++; } A.step(1); }
+      const vis = (k) => { const e = document.querySelector('#controls [data-k="' + k + '"]'); return getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden'; };
+      return { frenzel: vis('KeyF'), pad: vis('PadLeft'), turn: vis('KeyT'), eq: A.dive.equalizes, ears: +A.dive.dP.toFixed(2), depth: +A.dive.depth.toFixed(1), stream: +A.dive.stream.toFixed(2) }; })()`);
+    check('easy: no ears or balance buttons, equalized and straight while you only kick', !easy.frenzel && !easy.pad && easy.turn && easy.eq > 4 && easy.ears < 0.15 && easy.depth > 8, JSON.stringify(easy));
+    await sleep(150); await shot('easy');
+    // the tutorial: a card stops the dive, the buttons it names light up, Continue goes on
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/depth-comp/?level=full&seed=3&pause&shot&target=30&disc=CWT&fins=bi&tutorial` });
+    await waitFor(() => b.evaluate('!!window.__depthcomp'), 60000);
+    const tu = await b.evaluate(`(() => { const A = __depthcomp, ids = []; let held = true;
+      for (let i = 0; i < 6000 && ids.length < 5; i++) { A.step(1);
+        if (A.tutStep) { const t0 = A.dive.t; A.step(5); held = held && A.dive.t === t0; ids.push(A.tutStep.id); if (ids.length < 5) A.nextStep(); } }
+      const card = document.getElementById('tut'), lit = [...document.querySelectorAll('button.bot')].map((b) => b.dataset.k);
+      return { ids, held, finite: [A.dive.f, A.dive.urge, A.dive.brain, A.dive.hr].every(Number.isFinite), shown: card.classList.contains('show'), lit, text: document.getElementById('tutText').textContent.slice(0, 40) }; })()`);
+    check('tutorial: cards in order, the dive holds still, the named buttons light up', tu.ids.join() === 'breathe,last,duck,kick,ears' && tu.held && tu.finite && tu.shown && tu.lit.includes('KeyF'), JSON.stringify(tu));
+    await sleep(150); await shot('tutorial');
     er = errors(); check('no errors through the dives', er.length === 0, er.slice(0, 3).join(' | ').slice(0, 600));
   } catch (e) { console.error(e); failed++; }
   finally { b.kill(); server.close(); console.log(failed ? `${failed} failed` : 'all passed'); process.exit(failed ? 1 : 0); }

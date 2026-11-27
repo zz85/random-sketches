@@ -10,6 +10,25 @@
 // the surface, `noMouthfill`, `kickTo` the depth it stops kicking at going down.
 import { BODY } from './sim.js';
 
+// the assists the easy levels use, and the bot itself:
+// ears: a Frenzel each time they press, and a mouthfill on the way to the Frenzel limit
+export function autoEars(d, mouthfill = true) {
+  if (d.phase !== 'dive' || d.blackout) return null;
+  const down = !d.turned && d.turnT === null;
+  if (mouthfill && down && !d.nm && d.lungV < d.frenzelLimit + 0.35 && d.depth > 8) return { act: 'mouthfill', r: d.mouthfill() };
+  if (d.dP > 0.1) { const r = d.frenzel(); if (r) return { act: 'frenzel', r }; }
+  return null;
+}
+// balance: the body along the way it should go, an arm's length (0.3 m) off the line. `extra`
+// is the player's own lean, added on top
+export function autoBalance(d, extra = 0) {
+  if (d.phase !== 'dive' || d.blackout || d.turnT !== null) return;
+  const down = !d.turned;
+  const want = (down ? Math.PI : 0) + (down ? 1 : -1) * -(0.4 * (d.x - 0.3) + 3 * d.vx);
+  const err = Math.atan2(Math.sin(d.th - want), Math.cos(d.th - want));   // the short way round
+  d.setLean(-2.5 * err - 1.2 * d.om + extra);
+}
+
 export class Bot {
   constructor(dive, o = {}) {
     this.d = dive;
@@ -31,17 +50,9 @@ export class Bot {
     if (d.phase !== 'dive' || d.blackout) return;
 
     const down = !d.turned && d.turnT === null;
-    // ears: a Frenzel each time they press; a mouthfill on the way to the Frenzel limit
-    if (!o.noEq && d.dP > 0.1) d.frenzel();
-    if (!o.noMouthfill && down && !d.nm && d.lungV < d.frenzelLimit + 0.35 && d.depth > 8) d.mouthfill();
+    if (!o.noEq) autoEars(d, !o.noMouthfill);
     if (down && (d.depth >= d.target - 0.6 || (d.dP > 0.2 && !d.canFrenzel))) d.turn();
-
-    // balance: the body along the way it should go, an arm's length (0.3 m) off the line
-    if (!o.noBalance && d.turnT === null) {
-      const want = (down ? Math.PI : 0) + (down ? 1 : -1) * -(0.4 * (d.x - 0.3) + 3 * d.vx);
-      const err = Math.atan2(Math.sin(d.th - want), Math.cos(d.th - want));   // the short way round
-      d.setLean(-2.5 * err - 1.2 * d.om);
-    }
+    if (!o.noBalance) autoBalance(d);
 
     if (this.release !== undefined && this.t >= this.release) { d.dolphin(false); this.release = undefined; }
     // work: down until freefall, up until the lift carries you

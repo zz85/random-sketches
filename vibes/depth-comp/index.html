@@ -66,6 +66,18 @@
   #bbreath i { position: absolute; left: 0; bottom: 0; top: 0; background: rgba(120, 210, 255, 0.28); width: 0; pointer-events: none; }
   #bbreath i.pack { background: rgba(255, 200, 87, 0.35); left: auto; }
 
+  /* a press the bot (or an assist) made, and the buttons a tutorial card is about */
+  button.bot { background: rgba(255, 210, 90, 0.45); border-color: #ffd36b; box-shadow: 0 0 14px 3px rgba(255, 210, 90, 0.55); }
+  /* the level hides what it does for you */
+  #controls[data-ears="auto"] [data-k="KeyF"], #controls[data-ears="auto"] [data-k="KeyM"], #controls[data-ears="auto"] [data-k="KeyV"] { display: none; }
+  #controls[data-balance="auto"] [data-k="PadLeft"], #controls[data-balance="auto"] [data-k="PadRight"] { visibility: hidden; }
+  #tut { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); width: min(460px, calc(100vw - 30px)); padding: 14px 16px; display: none; border-color: rgba(255, 211, 107, 0.6); }
+  #tut.show { display: block; }
+  #tut .n { display: inline-block; min-width: 22px; height: 22px; border-radius: 11px; background: #ffd36b; color: #10202c; text-align: center; font-weight: 700; margin-right: 8px; }
+  #tut p { margin: 8px 0 10px; font-size: 14px; line-height: 1.45; }
+  #tut kbd { font: 12px ui-monospace, monospace; background: rgba(255, 211, 107, 0.2); border: 1px solid rgba(255, 211, 107, 0.5); border-radius: 5px; padding: 1px 6px; }
+  #tut .row { display: flex; gap: 8px; align-items: center; }
+  #levelHint { color: var(--dim); font-size: 12px; margin: -2px 0 8px; }
   #result { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0, 10, 20, 0.35); }
   #result.show { display: flex; }
   #result .card { width: min(360px, calc(100vw - 30px)); padding: 16px 18px; text-align: center; }
@@ -130,9 +142,13 @@
     <span style="margin-left:6px">Target</span><button data-k="BracketLeft">−</button><b id="bTarget">30 m</b><button data-k="BracketRight">+</button>
   </div>
   <div class="opts">
+    <span>Level</span><button data-level="easy">Easy</button><button data-level="medium">Medium</button><button data-level="full">Full</button>
+  </div>
+  <div id="levelHint"></div>
+  <div class="opts">
     <span>Gear</span><button data-fins="bi">Bifins</button><button data-fins="mono">Monofin</button>
     <button id="bLanyard" data-k="KeyL">Lanyard on</button><button id="bLamp" data-k="KeyB">Headlamp auto</button>
-    <button id="bDemo" style="margin-left:auto">Watch</button><button id="bHelp">?</button><button data-pwa-install type="button" style="display:none">⇩ Install</button>
+    <button id="bDemo" style="margin-left:auto">Tutorial</button><button id="bHelp">?</button><button data-pwa-install type="button" style="display:none">⇩ Install</button>
   </div>
   <div class="stats">
     <div><b id="sRate">0</b><small>breaths/min</small></div>
@@ -160,12 +176,18 @@
   <div class="surfonly"><button class="big" data-k="Space">Breathe<kbd>Space</kbd></button><button class="big" data-k="KeyO">OK 👌<kbd>O</kbd></button></div>
 </div>
 
+<div id="tut" class="panel">
+  <div><span class="n" id="tutN">1</span><b>Tutorial</b> <span style="color:var(--dim)">· the bot dives, you watch</span></div>
+  <p id="tutText"></p>
+  <div class="row"><span id="tutKeys"></span><span style="flex:1"></span><button id="tutSkip">Skip<kbd>Esc</kbd></button><button id="tutNext">Continue<kbd>Enter</kbd></button></div>
+</div>
+
 <div id="result"><div class="card panel">
   <div id="rChip" class="chip white"></div>
   <h2 id="rTitle"></h2>
   <div class="num"><div><b id="rDepth"></b><small>depth</small></div><div><b id="rTime"></b><small>time</small></div><div><b id="rO2"></b><small>O₂ burnt</small></div></div>
   <ul id="rNotes"></ul>
-  <div style="display:flex;gap:8px"><button style="flex:1" data-k="KeyR">Again<kbd>R</kbd></button><button style="flex:1" id="rDemo">Watch the bot</button></div>
+  <div style="display:flex;gap:8px"><button style="flex:1" data-k="KeyR">Again<kbd>R</kbd></button><button style="flex:1" id="rDemo">Tutorial</button></div>
 </div></div>
 
 <div id="help"><div class="panel">
@@ -174,6 +196,7 @@
   <h3>Breathe-up</h3>
   <ul><li><kbd>Space</kbd> hold to inhale (a short press is a small breath, held longer it fills), let go to exhale. Slow and calm raises <i>relaxed</i>; fast deep breathing is hyperventilation: no urge to breathe later, and an earlier blackout.</li>
   <li><kbd>P</kbd> pack: gulps of air on top of a full breath. More oxygen, a later Frenzel limit, safer deep lungs; but more lift to kick against, dizziness, a stiff throat, and too much for too long faints you at the surface.</li>
+  <li>Level (<kbd>E</kbd>): <b>Easy</b> equalizes and keeps your balance for you, so you only breathe up, kick, turn and do the surface protocol; <b>Medium</b> equalizes for you; <b>Full</b> leaves everything to you. <b>Tutorial</b> lets the bot dive and stops at each new thing to explain it, lighting the buttons it presses.</li>
   <li><kbd>Enter</kbd> dive (a duck dive), <kbd>1</kbd>/<kbd>2</kbd> fins or rope, <kbd>[</kbd> <kbd>]</kbd> target depth.</li></ul>
   <h3>Under water</h3>
   <ul><li><kbd>Z</kbd> <kbd>X</kbd> left and right leg (fins) or hand (rope). Alternate on an even beat: about one kick every half second, a pull every three quarters. Mashing or the same leg twice churns, twists you and burns oxygen.</li>

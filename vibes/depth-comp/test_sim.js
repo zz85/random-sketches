@@ -1,7 +1,8 @@
 // node test_sim.js - the dive's mechanics, headless: buoyancy, balance, finning, equalizing,
 // packing, breathe-up, oxygen, and whole dives by the bot, good ones and bad ones.
 import { Dive, BODY, KICK } from './sim.js';
-import { Bot } from './bot.js';
+import { Bot, autoEars, autoBalance } from './bot.js';
+import { Tutorial, STEPS } from './tutorial.js';
 import { Safety, meetDepth } from './safety.js';
 
 let fails = 0;
@@ -155,6 +156,37 @@ const placed = (depth, gas = BODY.TLC, o = {}) => {
   { const d = placed(20); d.x = 1.5; check(!d.turn(), 'the turn needs the line in reach'); }
   const long = play({ target: 80 }, { pack: 20 });
   check(!long.r.tag, `80 m on the same lungs: ${long.r.notes[0]}`);
+}
+
+// ---- easy levels: a player who only breathes up, kicks, turns and surfaces, with the game doing
+// the equalizing (medium) or the equalizing and the balance (easy)
+{
+  const player = (level, target = 30) => {
+    const d = new Dive({ target, seed: 3 }), b = new Bot(d, { pack: 6, noEq: true, noBalance: true });
+    for (let i = 0; i < 60 * 400 && d.phase !== 'done'; i++) {
+      b.update(dt);
+      if (level !== 'full') autoEars(d);
+      if (level === 'easy') autoBalance(d); else if (d.phase === 'dive') d.setLean(0);
+      d.step(dt);
+    }
+    return d;
+  };
+  const e = player('easy'), m = player('medium'), f = player('full');
+  check(e.result.card === 'white' && e.result.tag && e.tugs <= 1, `easy: kicks and the turn alone make a clean 30 m (${e.result.card}, ${e.tugs} tugs)`);
+  check(m.result.tag && m.tugs > e.tugs, `medium: the ears are done, the balance is yours (${m.tugs} lanyard tugs left alone)`);
+  check(!f.result.tag || f.result.card === 'red', `full: kicking alone doesn't get you there (${f.result.notes[0] || f.result.card})`);
+}
+
+// ---- the tutorial: the bot's dive stops at each step, in order, and every step that applies shows
+{
+  const d = new Dive({ target: 30, seed: 3 }), b = new Bot(d, { pack: 6, breatheUp: 24 }), t = new Tutorial(), shown = [];
+  for (let i = 0; i < 60 * 400 && !(d.phase === 'done' && shown.includes('done')); i++) {
+    const st = t.check(d, { botT: b.t, breatheUp: 24, safety: null }); if (st) { shown.push(st.id); continue; }   // held while the card is up
+    b.update(dt); d.step(dt);
+  }
+  const want = STEPS.map((s) => s.id).filter((id) => id !== 'safety');
+  check(want.every((id) => shown.includes(id)) && shown.join() === want.filter((id) => shown.includes(id)).join(), `tutorial, 30 m: ${shown.length} cards in order (${shown.join(', ')})`);
+  check(d.result.card === 'white', 'the tutorial dive is clean');
 }
 
 // ---- the safety diver: it meets you on the way up, and brings you up from a blackout

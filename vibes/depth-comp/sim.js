@@ -352,6 +352,7 @@ export class Dive {
 
   // ---- time
   step(dt) {
+    if (!(dt > 0)) return;   // a held frame (the tutorial's card) changes nothing
     const n = Math.max(1, Math.ceil(dt / (1 / 240))), h = dt / n;
     for (let i = 0; i < n; i++) this._step(h);
   }

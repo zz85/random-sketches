@@ -1,10 +1,20 @@
 # Depth Comp
 
-A sketch of freediving game mechanics: one breath, down a line to a plate and back up. The diver figure is a port of [one-breath](https://github.com/zz85/one-breath)'s `game/Diver.js` (jointed body, wetsuit, mask, long fins whose blades bend behind the kick), but every joint is driven by what you press instead of animating by itself. Open `index.html` from any static server (three.js comes from unpkg). `?demo` lets a bot dive.
+A sketch of freediving game mechanics: one breath, down a line to a plate and back up. The diver figure is a port of [one-breath](https://github.com/zz85/one-breath)'s `game/Diver.js` (jointed body, wetsuit, mask, long fins whose blades bend behind the kick), but every joint is driven by what you press instead of animating by itself. Open `index.html` from any static server (three.js comes from unpkg). `?demo` lets a bot dive, `?tutorial` lets it teach.
 
 | Duck dive: glide | Jackknife | Kicking down | The turn | Kicking up |
 |---|---|---|---|---|
 | ![](shot_duck1.png) | ![](shot_duck2.png) | ![](shot_descent.png) | ![](shot_turn.png) | ![](shot_ascent.png) |
+
+## Levels and the tutorial
+
+- **Easy** (the default): the game equalizes (Frenzel as the ears press, a mouthfill before the Frenzel limit) and keeps your balance. You breathe up, pack, dive, kick, turn and do the surface protocol. The Frenzel, Mouthfill and Valsalva buttons and the left and right arrows are hidden; your own lean still adds to the auto balance. Each assisted Frenzel lights its button as it happens.
+- **Medium**: the game equalizes; the balance is yours.
+- **Full**: everything below is yours.
+
+`E` cycles the level in the breathe-up. Results on Easy and Medium are noted on the card and kept as separate bests.
+
+**Tutorial** (the button in the breathe-up panel or on the result card): the bot dives, and each time it does something new the dive holds still with a card that says what it is, why it matters and which key does it: the breathe-up, the last breath and packing, the duck dive, kicking (or pulling, or the dolphin kick), equalizing, balance, passing neutral and the freefall, the mouthfill, the turn, the way up, the safety diver, the surface protocol, and the result. The buttons the card names light up, and every press the bot makes lights its button too. Continue with `Enter`, `Space` or the button; `Esc` skips the rest and just watches.
 
 ## The mechanics
 
@@ -47,8 +57,9 @@ Everything is in SI units, in a 2D plane (x across, y up) with the body's angle 
 | `diver.js` | the three.js figure, posed from the dive each frame |
 | `main.js` | water, line, plate, marine snow, camera, HUD, keys and touch buttons |
 | `audio.js` | the ocean (bed, rumble, waves, shrimp crackle, bubbles) through a depth filter, and the body's sounds (synthesised) |
+| `tutorial.js` | the tutorial's steps: when each shows, and what it says |
 | `safety.js` | the safety diver: when it leaves, meeting you, the escort and the rescue |
-| `test_sim.js` | `node test_sim.js`: buoyancy, balance, finning, equalizing, breathe-up, whole dives (46 checks) |
+| `test_sim.js` | `node test_sim.js`: buoyancy, balance, finning, equalizing, breathe-up, whole dives (51 checks) |
 | `smoke.js` | `node smoke.js`: headless Chromium (SwiftShader). It drives the buttons and the bot's dive, checks for errors, and writes `shot_*.png`. `ONLY=icons` renders the PNG icons |
 | `probe.js` | `node probe.js 40 6 CWT '{"mash":true}'`: one bot dive, printed every 5 s, for tuning |
 

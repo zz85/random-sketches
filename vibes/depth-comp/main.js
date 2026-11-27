@@ -3,7 +3,8 @@
 // ?disc=FIM, ?seed=3 to set the dive; ?pause steps only by hand (window.__depthcomp, for smoke.js).
 import * as THREE from 'three';
 import { Dive, BODY } from './sim.js';
-import { Bot } from './bot.js';
+import { Bot, autoEars, autoBalance } from './bot.js';
+import { Tutorial } from './tutorial.js';
 import { DiverFigure } from './diver.js';
 import { makeAudio } from './audio.js';
 import { Safety } from './safety.js';
@@ -193,19 +194,25 @@ function drawLanyard(d, dt) {
 }
 
 // ---- the dive
-let dive, bot = null, demo = Q.has('demo');
+// demo: false, 'watch' (the bot dives) or 'tutorial' (the bot dives and explains, step by step)
+let dive, bot = null, demo = Q.has('tutorial') ? 'tutorial' : Q.has('demo') ? 'watch' : false, tut = null, tutStep = null;
+// the level: what the game does for you. easy: equalizing and balance; medium: equalizing; full: nothing
+const LEVELS = { easy: { ears: true, balance: true }, medium: { ears: true, balance: false }, full: { ears: false, balance: false } };
+const TUT_BREATHE = 24;
 const opts = { target: +(Q.get('target') || store.target || 30), disc: Q.get('disc') || store.disc || 'CWT',
-  fins: Q.get('fins') || store.fins || 'bi', lanyard: Q.has('nolanyard') ? false : store.lanyard ?? true, lamp: Q.get('lamp') || store.lamp || 'auto' };
+  level: Q.get('level') || store.level || 'easy', fins: Q.get('fins') || store.fins || 'bi', lanyard: Q.has('nolanyard') ? false : store.lanyard ?? true, lamp: Q.get('lamp') || store.lamp || 'auto' };
 const lampOn = () => opts.lamp === 'on' || (opts.lamp === 'auto' && opts.target >= 40);
 function reset() {
   dive = new Dive({ discipline: opts.disc, target: opts.target, fins: opts.fins, lanyard: opts.lanyard, seed: +(Q.get('seed') || (Math.random() * 1e9) | 0) });
-  bot = demo ? new Bot(dive, { pack: 6 }) : null;
+  bot = demo ? new Bot(dive, { pack: 6, breatheUp: demo === 'tutorial' ? TUT_BREATHE : 40 }) : null;
+  if (bot) watchBot(dive);
+  tut = demo === 'tutorial' ? new Tutorial() : null; tutStep = null; $('tut').classList.remove('show');
   buildLine(opts.target);
   safety.reset(opts.target);
   $('result').classList.remove('show');
   $('fade').style.opacity = 0;
   toasts.length = 0; $('toasts').innerHTML = '';
-  if (demo) toast('Watching the bot dive. R to dive yourself.');
+  if (demo === 'watch') toast('Watching the bot dive. R to dive yourself.');
   updateOpts();
 }
 function updateOpts() {
@@ -214,12 +221,20 @@ function updateOpts() {
   const mono = opts.disc === 'CWT' && opts.fins === 'mono';
   $('bL').firstChild.textContent = opts.disc === 'FIM' ? 'Hand L' : mono ? 'Kick' : 'L';
   $('bR').firstChild.textContent = opts.disc === 'FIM' ? 'Hand R' : mono ? 'Kick' : 'R';
-  document.querySelectorAll('[data-fins]').forEach((b) => { b.classList.toggle('on', b.dataset.fins === opts.fins); b.disabled = opts.disc === 'FIM'; });
+  document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => { opts.level = b.dataset.level; if (dive.phase === 'breathe') updateOpts(); else { demo = false; reset(); } }));
+$('tutNext').addEventListener('click', () => nextStep());
+$('tutSkip').addEventListener('click', () => press('Escape'));
+document.querySelectorAll('[data-fins]').forEach((b) => { b.classList.toggle('on', b.dataset.fins === opts.fins); b.disabled = opts.disc === 'FIM'; });
   $('bLanyard').classList.toggle('on', opts.lanyard); $('bLanyard').textContent = `Lanyard ${opts.lanyard ? 'on' : 'off'}`;
   $('bLamp').textContent = `Headlamp ${opts.lamp}${opts.lamp === 'auto' ? (lampOn() ? ' (on)' : ' (off)') : ''}`; $('bLamp').classList.toggle('on', lampOn());
   fig.lampMount.visible = lampOn();
   store.fins = opts.fins; store.lanyard = opts.lanyard; store.lamp = opts.lamp;
-  $('bDemo').classList.toggle('on', demo);
+  $('bDemo').classList.toggle('on', demo === 'tutorial');
+  document.querySelectorAll('[data-level]').forEach((b) => b.classList.toggle('on', b.dataset.level === opts.level));
+  const L = LEVELS[opts.level] || LEVELS.full, ctl = $('controls');
+  ctl.dataset.ears = L.ears && !bot ? 'auto' : ''; ctl.dataset.balance = L.balance && !bot ? 'auto' : '';
+  $('levelHint').textContent = { easy: 'Easy: you breathe up, kick and turn; equalizing and balance are done for you.', medium: 'Medium: equalizing is done for you; you keep your balance.', full: 'Full: everything is yours.' }[opts.level];
+  store.level = opts.level;
   store.target = opts.target; store.disc = opts.disc; save();
 }
 
@@ -238,6 +253,8 @@ function press(code) {
   audio.wake();
   if (code === 'KeyH' || code === 'Slash') { $('help').classList.toggle('show'); return; }
   if (code === 'KeyR') { demo = false; reset(); return; }
+  if (tutStep && (code === 'Enter' || code === 'Space' || code === 'KeyN')) { nextStep(); return; }
+  if (code === 'Escape' && tut) { tut = null; tutStep = null; $('tut').classList.remove('show'); demo = 'watch'; return; }
   if (code === 'KeyC') { cam.dist = cam.dist < 7 ? 10 : 5; return; }
   if (bot) return;
   const d = dive, ph = d.phase;
@@ -249,6 +266,7 @@ function press(code) {
     else if (code === 'Digit3') { opts.fins = 'bi'; reset(); }
     else if (code === 'Digit4') { opts.fins = 'mono'; reset(); }
     else if (code === 'KeyL') { opts.lanyard = !opts.lanyard; reset(); }
+    else if (code === 'KeyE') { const ks = Object.keys(LEVELS); opts.level = ks[(ks.indexOf(opts.level) + 1) % ks.length]; updateOpts(); }
     else if (code === 'KeyB') { opts.lamp = { auto: 'on', on: 'off', off: 'auto' }[opts.lamp]; updateOpts(); }
   }
   switch (code) {
@@ -276,7 +294,7 @@ function stroke(i) {
   if (r && !r.busy) audio.swish(r.q, dive.discipline === 'FIM');
 }
 const KEYS = new Set(['Space', 'KeyP', 'Enter', 'KeyZ', 'KeyX', 'Comma', 'Period', 'KeyF', 'KeyV', 'KeyM', 'KeyT', 'KeyO', 'KeyR', 'KeyC', 'KeyH', 'Slash',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PadUp', 'PadDown', 'PadLeft', 'PadRight', 'BracketLeft', 'BracketRight', 'Minus', 'Equal', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyL', 'KeyB']);
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PadUp', 'PadDown', 'PadLeft', 'PadRight', 'BracketLeft', 'BracketRight', 'Minus', 'Equal', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyL', 'KeyB', 'KeyE', 'KeyN', 'Escape']);
 addEventListener('keydown', (e) => {
   if (!KEYS.has(e.code)) return; e.preventDefault();
   if (e.repeat) return;
@@ -292,8 +310,8 @@ document.querySelectorAll('[data-k]').forEach((b) => {
 });
 document.querySelectorAll('[data-disc]').forEach((b) => b.addEventListener('click', () => { opts.disc = b.dataset.disc; demo = false; reset(); }));
 document.querySelectorAll('[data-fins]').forEach((b) => b.addEventListener('click', () => { opts.fins = b.dataset.fins; demo = false; reset(); }));
-$('bDemo').addEventListener('click', () => { demo = !demo; reset(); });
-$('rDemo').addEventListener('click', () => { demo = true; reset(); });
+$('bDemo').addEventListener('click', () => { demo = demo === 'tutorial' ? false : 'tutorial'; reset(); });
+$('rDemo').addEventListener('click', () => { demo = 'tutorial'; reset(); });
 $('bHelp').addEventListener('click', () => $('help').classList.add('show'));
 $('helpClose').addEventListener('click', () => $('help').classList.remove('show'));
 if (!store.seenHelp && !Q.has('shot')) { $('help').classList.add('show'); store.seenHelp = 1; save(); }
@@ -410,8 +428,9 @@ function showResult(r) {
     const notes = [...r.notes];
     if (r.tag) notes.unshift(`tag from ${r.target} m (${r.discipline})`);
     if (r.packed > 0.05) notes.push(`packed +${r.packed.toFixed(1)} L`);
-    if (r.card !== 'red') {
-      const k = `${r.discipline}`; const best = store.best?.[k] || 0;
+    if (r.card !== 'red' && !bot) {
+      if (!bot && opts.level !== 'full') notes.push(`${opts.level}: ${LEVELS[opts.level].balance ? 'equalizing and balance' : 'equalizing'} done for you`);
+      const k = `${r.discipline}${bot || opts.level === 'full' ? '' : '-' + opts.level}`; const best = store.best?.[k] || 0;
       if (r.score > best) { store.best = { ...store.best, [k]: r.score }; save(); notes.push(`new best ${r.discipline}: ${r.score} m`); }
       else if (best) notes.push(`best ${r.discipline}: ${best} m`);
     }
@@ -424,9 +443,59 @@ function showResult(r) {
 // ---- frame
 const _target = new THREE.Vector3(), _col = new THREE.Color();
 let last = performance.now(), paused = Q.has('pause'), shake = 0, beatT = 0;
+// what the game does for you at your level: equalizing (Frenzel, mouthfill) and balance, with your
+// own lean added on top; each assisted press lights its button as the bot's do
+function assist() {
+  const d = dive, L = LEVELS[opts.level] || LEVELS.full;
+  if (bot) return;
+  const lean = leanInput();
+  if (L.balance) autoBalance(d, 0.6 * lean); else d.setLean(lean);
+  if (L.ears) { const a = autoEars(d); if (a && a.r) { if (a.act === 'frenzel') { audio.click(a.r.eff); flash('KeyF'); } else if (a.r.fill) { audio.gulp(); flash('KeyM'); } } }
+}
+
+// the bot's presses light their buttons, and sound as yours do
+const lit = new Map();
+function flash(code, ms = 220) {
+  for (const b of document.querySelectorAll(`[data-k="${code}"]`)) b.classList.add('bot');
+  clearTimeout(lit.get(code)); lit.set(code, setTimeout(() => { for (const b of document.querySelectorAll(`[data-k="${code}"]`)) b.classList.remove('bot'); }, ms));
+}
+function watchBot(d) {
+  const wrap = (name, fn) => { const f = d[name].bind(d); d[name] = (...a) => { const r = f(...a); if (bot && bot.d === d) fn(r, ...a); return r; }; };
+  wrap('kick', (r, i) => { if (r && !r.busy) { flash(i ? 'KeyX' : 'KeyZ'); audio.swish(r.q, false); } });
+  wrap('pull', (r, i) => { if (r && !r.busy) { flash(i ? 'KeyX' : 'KeyZ', 400); audio.swish(r.q, true); } });
+  wrap('dolphin', (r, on) => { if (r && !r.busy) { if (on) flash('KeyZ', 350); else audio.swish(r.q, false); } });
+  wrap('frenzel', (r) => { if (r) { flash('KeyF'); audio.click(r.eff); } });
+  wrap('mouthfill', (r) => { if (r && r.fill) { flash('KeyM', 500); audio.gulp(); } });
+  wrap('turn', (r) => { if (r) flash('KeyT', 600); });
+  wrap('pack', (r) => { if (r) { flash('Space', 1); flash('KeyP'); audio.gulp(); } });
+  wrap('dive', (r) => { if (r) { flash('Space', 1); flash('Enter', 500); } });
+  wrap('ok', () => flash('KeyO', 600));
+  wrap('breath', (r, on) => { if (on) { flash('Space', 4000); if (d.phase === 'surface') audio.breath(); } else for (const b of document.querySelectorAll('[data-k="Space"]')) b.classList.remove('bot'); });
+  wrap('setArms', (r, a) => { if (a !== lastArms) { lastArms = a; if (d.phase === 'dive') flash(a === 'ahead' ? 'PadUp' : 'PadDown', 400); } });
+  wrap('setLean', (r, v) => { if (Math.abs(v) > 0.5 && d.phase === 'dive') flash((v * Math.sign(-Math.cos(d.th) || 1)) > 0 ? 'PadRight' : 'PadLeft', 150); });
+}
+let lastArms = 'sides';
+
+function showStep(st) {
+  tutStep = st;
+  $('tutN').textContent = `${st.n}`; $('tutText').textContent = st.text;
+  $('tutKeys').innerHTML = st.keys.map((k) => `<kbd>${KEYNAME[k] || k}</kbd>`).join(' ');
+  $('tut').classList.add('show');
+  for (const k of st.keys) flash(k, 1e9);
+}
+function nextStep() {
+  if (!tutStep) return;
+  for (const k of tutStep.keys) flash(k, 1);
+  tutStep = null; $('tut').classList.remove('show');
+}
+const KEYNAME = { Space: 'Space', KeyP: 'P', Enter: 'Enter', KeyZ: 'Z', KeyX: 'X', KeyF: 'F', KeyM: 'M', KeyT: 'T', KeyO: 'O', PadLeft: '← / ◀', PadRight: '→ / ▶', PadDown: '↓' };
+
 function frame(dt) {
   const d = dive;
-  if (bot) bot.update(dt); else d.setLean(leanInput());
+  // the tutorial holds the dive still while its card is up
+  if (tut && !tutStep) { const st = tut.check(d, { botT: bot ? bot.t : 0, breatheUp: TUT_BREATHE, safety: safetyFig.group.visible ? safety : null }); if (st) showStep(st); }
+  if (tutStep) dt = 0;
+  if (bot) { if (dt) bot.update(dt); } else assist();
   const wasPhase = d.phase;
   d.step(dt);
   if (safetyFig.group.visible) for (const e of safety.update(dt, d)) toast(e.text);
@@ -500,12 +569,13 @@ window.__depthcomp = {
   get dive() { return dive; }, fig, camera,
   step(n = 1, dt = 1 / 30) { for (let i = 0; i < n; i++) frame(dt); },
   // the dive alone, no drawing (SwiftShader is slow): then step() a few frames to draw it
-  advance(sec, dt = 1 / 30) { for (let t = 0; t < sec; t += dt) { if (bot) bot.update(dt); else dive.setLean(leanInput()); dive.step(dt); if (safetyFig.group.visible) safety.update(dt, dive); if (dive.phase === 'done' && !dive.blackout) break; } },
+  advance(sec, dt = 1 / 30) { for (let t = 0; t < sec; t += dt) { if (bot) bot.update(dt); else assist(); dive.step(dt); if (safetyFig.group.visible) safety.update(dt, dive); if (dive.phase === 'done' && !dive.blackout) break; } },
   until(cond, max = 400, dt = 1 / 30) { const f = new Function('d', `return (${cond})`); for (let t = 0; t < max && !f(dive); t += dt) { if (bot) bot.update(dt); dive.step(dt); if (safetyFig.group.visible) for (const e of safety.update(dt, dive)) toast(e.text); } return f(dive); },
   press, release, reset, opts, safety, audio,
   hold(code, on) { if (on) held.add(code); else held.delete(code); },
   leanInput,
-  demo(on = true) { demo = on; reset(); },
+  demo(on = true) { demo = on === true ? 'watch' : on; reset(); },
+  get tutStep() { return tutStep; }, nextStep, level: (l) => { opts.level = l; reset(); },
 };
 
 if ('serviceWorker' in navigator && !Q.has('nosw') && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
