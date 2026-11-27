@@ -14,6 +14,13 @@ Voxtral loads as the page opens. Granite is in the ⋯ menu: tick it to load it 
 compare the two on the same sound. It takes keywords (a box in the bar): names, or words of the lyrics
 you know, which it listens for.
 
+**Vocals only** (in the bar, off by default) takes the singing or talking out of the music before
+the engines hear it, with [Kim Vocal 2](https://huggingface.co/uddompang/kamvox-voice-separator), an
+MDX-Net model by Kimberley Jensen from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui)
+(MIT). It downloads 33 MB the first time you tick it (67 MB on a GPU without `shader-f16`), and the
+captions come about 2.6 s later. Over a song it helps a lot (see Checks); on plain speech it only adds
+the delay. The waveform then shows the vocals, as the engines hear them.
+
 The direction button by the name (or `d`) switches to **English → español**: Voxtral hears either
 language as it is, OPUS-MT swaps to [en-es](https://huggingface.co/Xenova/opus-mt-en-es), and Granite
 gets the English prompts (it translates English to Spanish itself).
@@ -26,8 +33,8 @@ Open `index.html` from a server (`npx serve ..` from `vibes/`). Then pick a sour
 - **Tab audio**: share a tab and turn on "Also share tab audio" (Chrome, Edge). Best for a song or a video on another site.
 - **File**: a song or a recording; it plays, and you can pause and seek.
 
-**Gain** (0 to +36 dB) amplifies what the models hear, for a quiet microphone; it doesn't change what
-you hear from a file. The waveform next to it shows the last few seconds as the models hear them: grey is
+**Gain** (0 to +36 dB) amplifies what the models hear, for a quiet microphone, before the vocal
+separator; it doesn't change what you hear from a file. The waveform next to it shows the last few seconds as the models hear them: grey is
 under the quiet line (the dashed one), amber is speech, red is clipping (turn the gain down). Hover it for
 the peak in dBFS. The gain is kept between visits.
 
@@ -41,17 +48,20 @@ Needs WebGPU: Chrome or Edge on a desktop, or Safari 26. Voxtral uses `q4f16` wh
 
 ## How it is built
 
-- `audio.js`: the sources, through an AudioWorklet at the device's rate that resamples to 16 kHz mono in 100 ms pieces. (A 16 kHz AudioContext would play files back muffled, and Firefox refuses to connect a microphone to one.)
+- `audio.js`: the sources, through an AudioWorklet at the device's rate that resamples to 16 kHz mono in 100 ms pieces. (A 16 kHz AudioContext would play files back muffled, and Firefox refuses to connect a microphone to one.) With Vocals only it sends 100 ms stereo pieces at the device's rate instead.
+- `separator.js`, `separator-worker.js`: Vocals only. The model takes a `torch.stft`-style spectrogram of 44.1 kHz stereo (n_fft 7680, hop 1024, periodic Hann, centred with reflect padding) as `[1, 4, 3072, frames]`: left real, left imaginary, right real, right imaginary, rows the bins 0 to 3071 with 0 to 2 zeroed; the inverse STFT of its output, times 1.009, is the vocals. One FFT does both channels (L + iR, Bluestein for the length 7680). Windows of 128 frames (2.95 s) slide along the audio and only their middles are kept, 0.3 s in from either end, crossfaded over 30 ms, then resampled to 16 kHz. The worker resamples the device's rate to 44.1 kHz and lets the vocals out in step with the source (a burst per window would look like a pause to the line cutter), so every sample comes out 2.65 s after it went in, plus any lag, which shows by the toggle as a pane shows its own. It runs on WebGPU with the fp16 copy, the fp32 file where the GPU lacks `shader-f16`, else on WASM (one thread without cross-origin isolation, about 7x slower than real time).
+  - Why 128 frames: the model was trained on 256. On a test mix (spoken Spanish over the song's 9 s instrumental intro), the vocals' SI-SDR was 17.5 dB at 64 frames, 18.1 at 128, 18.3 at 256; on CPU the separator ran at 1.70x, 2.36x and 2.70x real time; and the delay is 1.2 s, 2.65 s and 5.6 s. 256 is too late for captions, and 64 costs 40% more work for 1.4 s less delay. The same check confirms the channel layout: swapping the middle two channels gives 14.6 dB, conjugating gives 13.0, and the bins upside down -4.8 (the mix itself is -6.1).
 - `voxtral.js`: streaming sessions, after Mistral's [WebGPU demo](https://huggingface.co/spaces/mistralai/Voxtral-Mini-4B-Realtime-WebGPU). Transformers.js keeps every token in the encoder and decoder caches, so a session ends at a quiet chunk after 20 s, or at 45 s, and is fed 17 tokens of silence so the words still inside the model's 480 ms delay come out; the next session starts on the next sample. A character split over two tokens is held back until it decodes. If the GPU falls behind, chunks of up to 2 s are read at once to catch up.
 - `granite.js`: the piece cutter and the two prompts (IBM's "translate the speech to English with proper punctuation and capitalization." and "The speech is in Spanish. Transcribe it exactly; do not translate. ..."), with at most ~10 tokens per second of audio and no repeated 5-gram, since over music Granite can repeat one word until the limit.
 - `voxtral-worker.js`, `granite-worker.js`, `translate-worker.js`: one worker each. The page sends every audio piece to each running engine.
-- `sw.js`: the shell is precached, Transformers.js and ONNX Runtime from jsDelivr are kept cache-first at their pinned versions, and Transformers.js keeps the models (pinned to commits in `assets.js`) in its own cache, so it works offline after the first run.
+- `sw.js`: the shell is precached, Transformers.js and ONNX Runtime Web (1.31.1, for the separator) from jsDelivr are kept cache-first at their pinned versions, and so is the separator's model from Hugging Face at its pinned revision; Transformers.js keeps the speech models (pinned to commits in `assets.js`) in its own cache. It works offline after the first run.
 
 ## Checks
 
-- `node --test oye.test.js`: the line cutter and the audio buffer.
-- `node smoke.js`: the page in headless Chrome over CDP (29 checks). There is no GPU there, so the speech models are `tools/fake-*-worker.js`, which send the real workers' messages; the worklet, line cutting, the real OPUS-MT translator, both columns, keywords, the phone layout and the offline reload are all real.
-- `node tools/check_node.mjs file.wav [--engine voxtral|granite] [--speed 0.4] [--keywords "a, b"]`: the real models on the CPU in Node, through the same `voxtral.js` / `granite.js`, after `npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2`. `--speed` feeds the file at that multiple of real time, as a live source would.
+- `node --test oye.test.js` (12): the line cutter, the audio buffer, and the separator's DFT, STFT round trip, seamless streaming with an identity model, exact output length, and resampling.
+- `node smoke.js`: the page in headless Chrome over CDP (37 checks). There is no GPU there, so the speech models are `tools/fake-*-worker.js`, which send the real workers' messages; the worklet, line cutting, the real OPUS-MT translator, both columns, keywords, the phone layout, the real vocal separator on WASM (a file played through it still gets every word) and the offline reload are all real.
+- `node tools/check_node.mjs file.wav [--engine voxtral|granite] [--speed 0.4] [--keywords "a, b"] [--separate [--source file44.wav]]`: the real models on the CPU in Node, through the same `voxtral.js` / `granite.js`, after `npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2 onnxruntime-node`. `--speed` feeds the file at that multiple of real time, as a live source would; `--separate` puts the separator in front, from the 44.1 kHz stereo source of the same audio (`file44.wav` unless `--source` names it). `THREADS=20` limits each model's threads, for runs side by side (each Voxtral run peaks at 22 GB).
+- `node tools/separate.mjs song44.wav [--frames 128] [--model fp16|fp32] [--threads 4]`: the separator alone in Node (onnxruntime-node), through the streaming `Separator`, to a 16 kHz vocals WAV, with its real-time factor. On a 64-core CPU, 128 frames, fp16: 2.36x real time (the model 70%, the JavaScript STFT and resampling 30%), 1.38x on 4 threads; fp32 is no faster. On the song, the 9 s instrumental intro comes out 57 dB below the mix (-75 dBFS), the singing 7 to 9 dB below it.
 
 On a 64-core CPU, Voxtral `q4` ran at 0.6x real time and Granite at 1.1 to 1.7x. On three 90 s clips
 (a spoken Wikipedia article, a Spanish pop song, a 1923 Gardel tango recording):
@@ -61,3 +71,8 @@ On a 64-core CPU, Voxtral `q4` ran at 0.6x real time and Granite at 1.1 to 1.7x.
 - **Old tango recording**: Voxtral got four lines out of 90 s; Granite wrote something for every piece, mostly wrong.
 
 Singing over music is far harder than speech for both engines.
+
+With Vocals only, on the same clips (`--separate`):
+
+- **Pop song**: Voxtral now follows the whole song: 20 lines for 9, through the second half where it wrote nothing before ("La vida para mí, tío, hoy ha empezado, voy a gozar al fin con todo lo que he soñado", "Verás cómo se rinde cuando me ven con el disfraz", "me ligaré hasta tu tía", "si no con cloroformo y listo, no me jodas"); it wrote one chorus line in Portuguese ("Vem, vem aqui, vem beber e levar"). On the second half alone, 10 lines for none. Granite no longer invents lines over the intro ("Se encuentra en el sur de China", "El album fue producido por Steve Hoffman" are gone) and starts at the first sung line; the rest is about as loose as before.
+- **Tango**: Voxtral 11 lines for 4, the first verse closer ("tiene el alma destrozada, cuando baila de alegría y se ríe sin querer", "recordando con tristeza las desdichas del pasado", "Triste fin de una pasión", "baila, baila, milonguera"). Granite drops its made-up opening lines ("El álbum fue producido por Chris DeGraw") but is still mostly wrong.

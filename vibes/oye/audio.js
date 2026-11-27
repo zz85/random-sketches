@@ -1,6 +1,8 @@
 /*
  * audio.js - the three sources (microphone, a tab's or the screen's sound, a local file), each
- * turned into 16 kHz mono Float32 pieces of about 100 ms by an AudioWorklet.
+ * turned into 16 kHz mono Float32 pieces of about 100 ms by an AudioWorklet; or, for the vocal
+ * separator, into stereo pieces of about 100 ms at the context's own rate, which the separator
+ * worker resamples to the 44.1 kHz its model wants.
  *
  * The AudioContext runs at the device's own rate and the worklet resamples (a box filter over each
  * output sample's span of input, then decimation): a 16 kHz context would play a file back with
@@ -9,14 +11,29 @@
 
 const WORKLET = `
 class To16k extends AudioWorkletProcessor {
-  constructor() {
+  constructor(opts) {
     super();
     this.r = sampleRate / 16000; this.acc = 0; this.w = 0; this.pos = 0;
     this.out = new Float32Array(1600); this.n = 0; this.peak = 0;
+    this.stereo = !!opts.processorOptions?.stereo;
+    this.size = Math.round(sampleRate / 10);
+    this.l = new Float32Array(this.size); this.rr = new Float32Array(this.size); this.m = 0;
+  }
+  // stereo pieces as they are, clipped like the mono ones
+  processStereo(ch) {
+    const a = ch[0], b = ch[1] || ch[0];
+    for (let i = 0; i < a.length; i++) {
+      this.l[this.m] = Math.max(-1, Math.min(1, a[i])); this.rr[this.m] = Math.max(-1, Math.min(1, b[i]));
+      if (++this.m === this.size) {
+        this.port.postMessage({ l: this.l, r: this.rr }, [this.l.buffer, this.rr.buffer]);
+        this.l = new Float32Array(this.size); this.rr = new Float32Array(this.size); this.m = 0;
+      }
+    }
   }
   process(inputs) {
     const ch = inputs[0];
     if (!ch || !ch.length || !ch[0].length) return true;
+    if (this.stereo) { this.processStereo(ch); return true; }
     const len = ch[0].length, k = ch.length;
     for (let i = 0; i < len; i++) {
       let x = 0;
@@ -54,18 +71,20 @@ function processingOn(track) {
 }
 
 /**
- * Starts a source. `onSamples(Float32Array, peak)` gets 16 kHz audio; `onEnd()` is called when the
- * source ends by itself (a file played to its end, a tab share stopped from the browser's bar).
- * `gain` (a linear factor) amplifies what the models hear, not what you hear from a file.
- * Returns { stop, setGain, analyser, element? }: the analyser sees the amplified signal.
+ * Starts a source. `onSamples(Float32Array, peak)` gets 16 kHz audio; or, with `onStereo(l, r)`,
+ * the stereo at the context's rate (`rate` in the result) goes there instead, for the separator.
+ * `onEnd()` is called when the source ends by itself (a file played to its end, a tab share stopped
+ * from the browser's bar). `gain` (a linear factor) amplifies what the models hear, not what you
+ * hear from a file, and comes before the separator.
+ * Returns { stop, setGain, analyser, rate, element? }: the analyser sees the amplified signal.
  */
-export async function startSource(kind, { file, onSamples, onEnd, mediaEl, gain = 1 } = {}) {
+export async function startSource(kind, { file, onSamples, onStereo, onEnd, mediaEl, gain = 1 } = {}) {
   const ctx = new AudioContext({ latencyHint: 'interactive' });
   const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
   await ctx.audioWorklet.addModule(url);
   URL.revokeObjectURL(url);
-  const node = new AudioWorkletNode(ctx, 'to-16k', { channelCountMode: 'explicit', channelCount: 2 });
-  node.port.onmessage = (e) => onSamples(e.data.samples, e.data.peak);
+  const node = new AudioWorkletNode(ctx, 'to-16k', { channelCountMode: 'explicit', channelCount: 2, processorOptions: { stereo: !!onStereo } });
+  node.port.onmessage = onStereo ? (e) => onStereo(e.data.l, e.data.r) : (e) => onSamples(e.data.samples, e.data.peak);
   // the worklet only runs while connected onwards: into a muted gain
   const mute = ctx.createGain(); mute.gain.value = 0;
   node.connect(mute).connect(ctx.destination);
@@ -113,6 +132,7 @@ export async function startSource(kind, { file, onSamples, onEnd, mediaEl, gain 
   return {
     element: el,
     analyser,
+    rate: ctx.sampleRate,
     mic,
     setGain(g) { amp.gain.setTargetAtTime(g, ctx.currentTime, 0.02); },
     stop() {

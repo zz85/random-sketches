@@ -2,7 +2,8 @@
 // tools/fake-voxtral-worker.js, which speaks the real worker's messages; everything else is real:
 // the page, the audio worklet (a file played through it, then Chrome's fake microphone), line
 // cutting, the OPUS-MT translator on WASM (downloaded from Hugging Face on the first run), the
-// layout, and an offline reload through the service worker.
+// layout, the vocal separator on WASM (its real model, from Hugging Face on the first run), and an
+// offline reload through the service worker.
 //   node smoke.js        (CHROME=/path/to/chrome to override)
 // Writes smoke_*.png.
 import http from 'http';
@@ -38,7 +39,9 @@ function wav(file, seconds, sr = 44100) {
 }
 const song = path.join(os.tmpdir(), 'oye-smoke.wav');
 const mic = path.join(os.tmpdir(), 'oye-smoke-mic.wav');
+const short = path.join(os.tmpdir(), 'oye-smoke-short.wav');
 wav(song, 14);
+wav(short, 5);   // the separator runs on one WASM thread here, many times slower than real time
 wav(mic, 30, 48000);
 
 (async () => {
@@ -177,6 +180,26 @@ wav(mic, 30, 48000);
     await ev(`window.oye.setDir('es-en')`);
     await waitFor(() => ev(`document.querySelector('#status').textContent === ''`), 60000);
 
+    // vocals only: the separator loads on WASM (no GPU here), and the engines hear its vocals
+    check('vocals only is off by default', await ev(`!document.querySelector('#vocals').checked && !window.oye.sep.worker`));
+    await ev(`document.querySelector('#vocals').click()`);
+    await waitFor(() => ev(`window.oye.sep.ready || /Vocal separator:/.test(document.querySelector('#status').textContent)`), 240000);
+    check('the toggle loads the separator, on WASM, and is kept', await ev(`window.oye.sep.ready && window.oye.sep.device === 'wasm' && localStorage.getItem('oye-vocals') === '1'`), await ev(`document.querySelector('#status').textContent`));
+    await ev(`document.querySelector('#clearBtn').click()`);
+    const doc4 = await b.send('DOM.getDocument', {});
+    const input4 = await b.send('DOM.querySelector', { nodeId: doc4.result.root.nodeId, selector: '#file' });
+    await b.send('DOM.setFileInputFiles', { nodeId: input4.result.nodeId, files: [short] });
+    await waitFor(() => ev(`window.oye.source?.kind === 'file'`), 10000);
+    check('the toggle is locked while a source runs', await ev(`window.oye.source.separating && document.querySelector('#vocals').disabled`));
+    await waitFor(async () => (await ev(`!window.oye.source && !window.oye.sep.running && ![...window.oye.panes.values()].some((p) => p.running)`)), 420000);
+    await waitFor(async () => (await lines()).length && (await lines()).every((l) => !l.pending), 30000);
+    const V = await lines();
+    // the fake model says a word per 0.35 s it hears: all 5 s must come through the separator
+    check('a file played with vocals only still gets captions', V.length >= 1 && V.map((l) => l.es).join(' ').split(' ').length >= 12, JSON.stringify(V.map((l) => l.es)));
+    check('the toggle unlocks when the run is over', await ev(`!document.querySelector('#vocals').disabled`));
+    await shot('vocals');
+    await ev(`document.querySelector('#vocals').click()`);
+
     // offline: the shell from the service worker, the translator from Transformers.js' cache
     await waitFor(() => ev(`navigator.serviceWorker.controller ? true : (navigator.serviceWorker.ready.then(() => location.reload()), false)`), 15000);
     offline = true;
@@ -187,6 +210,9 @@ wav(mic, 30, 48000);
     await waitFor(() => ev(`!!document.querySelector('.pane')`), 15000);
     await waitFor(() => ev(`document.querySelector('#status').textContent.startsWith('Ready')`), 60000);
     check('works offline after the first run', true);
+    await ev(`document.querySelector('#vocals').click()`);
+    await waitFor(() => ev(`window.oye.sep.ready || /Vocal separator:/.test(document.querySelector('#status').textContent)`), 60000);
+    check('the separator loads offline too', await ev(`window.oye.sep.ready`), await ev(`document.querySelector('#status').textContent`));
 
     collect();
     check('no errors in the console', errors.length === 0, errors.slice(0, 3).join(' | '));

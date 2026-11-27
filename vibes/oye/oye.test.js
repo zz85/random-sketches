@@ -68,3 +68,68 @@ test('punctuation alone is no line', () => {
   assert.deepEqual(feed(seg, '. ... '), []);
   assert.deepEqual(seg.flush(), []);
 });
+
+import { makeDft, stft, istft, Separator, Resampler, SR_IN, SR_OUT, HOP, COMPENSATE } from './separator.js';
+
+test('the DFT of any length matches the definition', () => {
+  for (const n of [7, 60, 7680]) {
+    const re = Float64Array.from({ length: n }, (_, i) => Math.sin(i * 1.3) + (i % 5) * 0.1), im = Float64Array.from({ length: n }, (_, i) => Math.cos(i * 0.7));
+    const r0 = re.slice(), i0 = im.slice();
+    makeDft(n)(re, im);
+    for (const k of [0, 1, Math.floor(n / 3), n - 1]) {
+      let sr = 0, si = 0;
+      for (let j = 0; j < n; j++) { const a = -2 * Math.PI * ((j * k) % n) / n; sr += r0[j] * Math.cos(a) - i0[j] * Math.sin(a); si += r0[j] * Math.sin(a) + i0[j] * Math.cos(a); }
+      assert.ok(Math.abs(re[k] - sr) < 1e-6 * n && Math.abs(im[k] - si) < 1e-6 * n, `n ${n} k ${k}`);
+    }
+  }
+});
+
+test('the inverse STFT undoes the STFT (times the compensation) inside the model band', () => {
+  const frames = 32, len = (frames - 1) * HOP;
+  const l = Float32Array.from({ length: len }, (_, i) => 0.5 * Math.sin(2 * Math.PI * 440 * i / SR_IN));
+  const r = Float32Array.from({ length: len }, (_, i) => 0.3 * Math.sin(2 * Math.PI * 1234 * i / SR_IN + 1));
+  const y = istft(stft(l, r, frames), frames);
+  let err = 0;
+  for (let i = 8000; i < len - 8000; i++) err = Math.max(err, Math.abs(y.l[i] - COMPENSATE * l[i]), Math.abs(y.r[i] - COMPENSATE * r[i]));
+  assert.ok(err < 1e-3, `max error ${err}`);
+});
+
+test('streaming separation is seamless across windows and ends with every sample', async () => {
+  // with a model that changes nothing, the vocals are the input, resampled, times the compensation
+  const n = Math.round(SR_IN * 4.3);
+  const x = Float32Array.from({ length: n }, (_, i) => 0.4 * Math.sin(2 * Math.PI * 300 * i / SR_IN) + 0.2 * Math.sin(2 * Math.PI * 2100 * i / SR_IN));
+  const sep = new Separator(async (spec) => spec, { frames: 32 });
+  const out = [];
+  for (let i = 0; i < n; i += 4410) {
+    sep.push(x.subarray(i, i + 4410), x.subarray(i, i + 4410));
+    for (let v; (v = await sep.step());) out.push(...v);
+  }
+  sep.end();
+  for (let v; (v = await sep.step());) out.push(...v);
+  assert.equal(out.length, Math.round(n * SR_OUT / SR_IN));
+  const ref = new Resampler().push(Float32Array.from([...x, ...new Float32Array(100)]));
+  let err = 0;
+  for (let j = 1500; j < out.length - 1500; j++) err = Math.max(err, Math.abs(out[j] - COMPENSATE * ref[j]));
+  assert.ok(err < 2e-3, `max error ${err}`);
+});
+
+test('the separator gives back exactly as many samples as went in, whatever the window', async () => {
+  for (const [frames, secs] of [[128, 4.3], [128, 13.7], [64, 9]]) {
+    const n = Math.round(SR_IN * secs);
+    const sep = new Separator(async (spec) => spec, { frames });
+    let out = 0;
+    sep.push(new Float32Array(n), new Float32Array(n)); sep.end();
+    for (let v; (v = await sep.step());) out += v.length;
+    assert.equal(out, Math.round(n * SR_OUT / SR_IN), `${frames} frames, ${secs} s`);
+  }
+});
+
+test('the resampler takes the device rate to 44.1 kHz: a tone stays the same tone', () => {
+  const from = 48000, n = from * 2, f = 1000;
+  const x = Float32Array.from({ length: n }, (_, i) => Math.sin(2 * Math.PI * f * i / from));
+  const y = new Resampler(from, SR_IN).push(x);
+  assert.ok(Math.abs(y.length - n * SR_IN / from) < 30, `${y.length}`);
+  let err = 0;
+  for (let j = 200; j < y.length - 200; j++) err = Math.max(err, Math.abs(y[j] - Math.sin(2 * Math.PI * f * j / SR_IN)));
+  assert.ok(err < 1e-3, `max error ${err}`);
+});

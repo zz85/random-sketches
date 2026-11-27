@@ -11,9 +11,13 @@
  *   granite  Granite Speech 5.0 2B reads pieces of a few seconds (cut at pauses) and translates
  *            each to English itself, then writes its Spanish; slower to show, but one model, and
  *            it takes keywords (names, words of the lyrics) to listen for.
+ *
+ * "Vocals only" puts the vocal separator (separator-worker.js) between the source and the engines:
+ * the source then sends stereo at its own rate, and the engines get the separated 16 kHz vocals.
  */
 import { startSource } from './audio.js';
 import { Segmenter } from './segment.js';
+import { SEPARATOR } from './assets.js';
 
 const ENGINES = {
   voxtral: {
@@ -196,8 +200,18 @@ function showLag(pane) {
 
 // ---------- sources ----------
 
+/** Sends a 16 kHz piece to every running engine. */
+function toEngines(samples) {
+  const list = [...panes.values()].filter((p) => p.running);
+  list.forEach((p, i) => {
+    const copy = i === list.length - 1 ? samples : samples.slice();
+    p.worker.postMessage({ type: 'audio', samples: copy }, [copy.buffer]);
+  });
+}
+
 async function start(kind, file) {
   if (source) stop();
+  if (vocalsOnly) { try { await loadSeparator(); } catch { return; } }
   const ready = [...panes.values()].filter((p) => p.ready);
   if (!ready.length) return;
   for (const p of ready) {
@@ -217,25 +231,29 @@ async function start(kind, file) {
     $('#player').replaceChildren(el);
     $('#player').hidden = false;
   }
+  // with the separator, the source's stereo goes to it, and its vocals to the engines (sep.onmessage)
+  const separating = vocalsOnly && sep.ready;
+  const r = separating ? ++sep.run : 0;
   try {
     const s = await startSource(kind, {
       file, mediaEl: el, gain: gainFactor(),
-      onSamples: (samples) => {
-        const list = [...panes.values()].filter((p) => p.running);
-        list.forEach((p, i) => {
-          const copy = i === list.length - 1 ? samples : samples.slice();
-          p.worker.postMessage({ type: 'audio', samples: copy }, [copy.buffer]);
-        });
-      },
+      onSamples: toEngines,
+      onStereo: separating ? (l, rr) => sep.worker.postMessage({ type: 'audio', l, r: rr }, [l.buffer, rr.buffer]) : null,
       onEnd: () => endSource(),
     });
-    source = { kind, ...s };
+    if (separating) {
+      sep.worker.postMessage({ type: 'start', run: r, rate: s.rate });
+      sep.running = r; sep.lag = 0; vocalQueue.length = 0;
+      showSepLag();
+    }
+    source = { kind, separating, ...s };
     setRunning(true);
     const m = s.mic;
     if (m?.processing.length) say(`Listening to ${m.label || 'the microphone'}, but the browser kept ${m.processing.join(', ')} on, which filters out sound from speakers. For audio on this device use Tab; otherwise try another microphone or turn off the system's voice mode.`, 'error');
     else say(kind === 'mic' ? `Listening to ${m?.label || 'the microphone'}.` : kind === 'tab' ? 'Listening to the shared tab.' : `Playing ${file.name}.`);
   } catch (err) {
     for (const p of ready) { p.worker.postMessage({ type: 'stop' }); }
+    if (separating) { sep.worker.postMessage({ type: 'stop' }); sep.running = 0; }
     $('#player').hidden = true;
     say(err?.name === 'NotAllowedError' ? 'Permission was refused.' : String(err?.message || err), 'error');
   }
@@ -245,8 +263,11 @@ async function start(kind, file) {
 function endSource() {
   if (!source) return;
   source.stop();
+  const separating = source.separating;
   source = null;
-  for (const p of panes.values()) if (p.running) p.worker.postMessage({ type: 'end' });
+  // the separator still holds the last seconds: the engines end once it sends them ('done')
+  if (separating) sep.worker.postMessage({ type: 'end' });
+  else for (const p of panes.values()) if (p.running) p.worker.postMessage({ type: 'end' });
   setRunning(false);
   $('#player').hidden = true;
   say('Finishing the last words…');
@@ -255,7 +276,7 @@ function endSource() {
 function stop() { endSource(); }
 
 function maybeAllDone() {
-  if (![...panes.values()].some((p) => p.running) && !source) say('');
+  if (![...panes.values()].some((p) => p.running) && !source) { say(''); setRunning(false); }
 }
 
 function addDivider(pane) {
@@ -318,6 +339,8 @@ async function setDir(d) {
 
 function setRunning(on) {
   $('#dirBtn').disabled = on;
+  // the separator is in or out for a whole run: locked until every engine has finished
+  $('#vocals').disabled = on || [...panes.values()].some((p) => p.running) || !!sep.running;
   setEngineToggles();
   for (const b of ['#micBtn', '#tabBtn']) $(b).hidden = on;
   $('#fileBtn').hidden = on;
@@ -350,12 +373,30 @@ $('#gain').addEventListener('input', () => {
 // line the level the line cutter calls quiet, red where the signal clips
 const scope = $('#scope'), sctx = scope.getContext('2d');
 const peaks = new Float32Array(160);
-let wave = null, peakHold = 0;
-function drawScope() {
+let wave = null, peakHold = 0, lastDraw = 0;
+// with the separator the engines hear its vocals, which come a window at a time: they are played
+// out of this queue at real time, so the waveform shows what the engines hear, seconds late
+const vocalQueue = [];
+function vocalPeak(n) {
+  let p = 0;
+  while (n > 0 && vocalQueue.length) {
+    const q = vocalQueue[0], k = Math.min(n, q.length);
+    for (let i = 0; i < k; i++) p = Math.max(p, Math.abs(q[i]));
+    if (k === q.length) vocalQueue.shift(); else vocalQueue[0] = q.subarray(k);
+    n -= k;
+  }
+  return p;
+}
+function drawScope(t) {
   const dpr = devicePixelRatio || 1, w = scope.clientWidth, h = scope.clientHeight;
   if (scope.width !== Math.round(w * dpr)) { scope.width = Math.round(w * dpr); scope.height = Math.round(h * dpr); }
   const W = scope.width, H = scope.height, cols = peaks.length;
-  if (source?.analyser) {
+  const dt = Math.min(0.1, Math.max(0, (t - lastDraw) / 1000)); lastDraw = t;
+  if (sep.running && (source?.separating || vocalQueue.length)) {
+    const p = vocalPeak(Math.round(dt * 16000));
+    peaks.copyWithin(0, 1); peaks[cols - 1] = p;
+    peakHold = Math.max(p, peakHold * 0.97);
+  } else if (source?.analyser) {
     wave ??= new Float32Array(source.analyser.fftSize);
     source.analyser.getFloatTimeDomainData(wave);
     let p = 0; for (let i = 0; i < wave.length; i++) p = Math.max(p, Math.abs(wave[i]));
@@ -375,10 +416,79 @@ function drawScope() {
   sctx.strokeStyle = 'rgba(255,255,255,0.18)'; sctx.setLineDash([3 * dpr, 3 * dpr]); sctx.lineWidth = dpr;
   sctx.beginPath(); sctx.moveTo(0, mid - q); sctx.lineTo(W, mid - q); sctx.moveTo(0, mid + q); sctx.lineTo(W, mid + q); sctx.stroke();
   sctx.setLineDash([]);
-  scope.title = source ? `Input peak ${peakHold > 0 ? (20 * Math.log10(peakHold)).toFixed(0) : '-inf'} dBFS${peakHold < 0.03 ? ' (very quiet: raise the gain)' : peakHold >= 0.99 ? ' (clipping: lower the gain)' : ''}` : 'Input level, as the models hear it';
+  scope.title = source ? `${source.separating ? 'Vocals' : 'Input'} peak ${peakHold > 0 ? (20 * Math.log10(peakHold)).toFixed(0) : '-inf'} dBFS${peakHold < 0.03 ? ' (very quiet: raise the gain)' : peakHold >= 0.99 ? ' (clipping: lower the gain)' : ''}` : 'Input level, as the models hear it';
   requestAnimationFrame(drawScope);
 }
 requestAnimationFrame(drawScope);
+
+// ---------- vocals only: the separator ----------
+
+const sep = { worker: null, ready: false, loading: null, run: 0, running: 0, lag: 0 };
+let vocalsOnly = localStorage.getItem('oye-vocals') === '1';
+
+/** Loads the separator once; resolves when it is ready. */
+function loadSeparator() {
+  if (sep.loading) return sep.loading;
+  sep.worker = new Worker(params.get('separatorWorker') || './separator-worker.js', { type: 'module' });
+  say('Loading the vocal separator…');
+  sep.loading = new Promise((resolve, reject) => {
+    sep.worker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'progress') say(`Loading the vocal separator: ${fmtBytes(m.loaded)} of ${fmtBytes(m.total)}`);
+      else if (m.type === 'ready') {
+        sep.ready = true; sep.device = m.device;
+        $('#vocalsBox').title = `Vocals only: the singing or talking is taken out of the music before the engines hear it, with Kim Vocal 2 on ${m.device === 'webgpu' ? 'the GPU' : 'the CPU (WASM), which may not keep up'}. The captions come about 3 s later.`;
+        if (!source) say(`Vocals only: the engines hear the voice without the music (on ${m.device === 'webgpu' ? 'WebGPU' : 'WASM'}), about 3 s late.`);
+        resolve();
+      } else if (m.type === 'vocals') {
+        if (m.run !== sep.running) return;
+        vocalQueue.push(m.samples.slice());
+        if (vocalQueue.length > 50) vocalQueue.shift();   // a hidden tab draws nothing
+        toEngines(m.samples);
+      } else if (m.type === 'lag') { if (m.run === sep.running) { sep.lag = m.lag; showSepLag(); } }
+      else if (m.type === 'done') {
+        if (m.run !== sep.running) return;
+        sep.running = 0;
+        for (const p of panes.values()) if (p.running) p.worker.postMessage({ type: 'end' });
+        showSepLag();
+        setRunning(!!source);
+      } else if (m.type === 'error') {
+        say(`Vocal separator: ${m.message}`, 'error');
+        if (!sep.ready) {
+          sep.worker.terminate(); sep.worker = null; sep.loading = null;
+          setVocals(false);
+          reject(new Error(m.message));
+        } else if (sep.running) {
+          // the run can't go on without it: the engines finish what they heard
+          sep.running = 0;
+          if (source) { source.stop(); source = null; $('#player').hidden = true; }
+          for (const p of panes.values()) if (p.running) p.worker.postMessage({ type: 'end' });
+          setRunning(false);
+        }
+      }
+    };
+  });
+  sep.worker.postMessage({ type: 'load', device: params.get('separatorDevice') || undefined });
+  return sep.loading;
+}
+
+// how far the separator is behind, beyond its own delay, as a pane shows its lag
+function showSepLag() {
+  const behind = sep.running ? sep.lag : 0;
+  $('#vocalsLabel').textContent = behind > 1.5 ? `Vocals only · ${behind.toFixed(1)} s behind` : 'Vocals only';
+  $('#vocalsBox').classList.toggle('behind', behind > 3);
+}
+
+function setVocals(on) {
+  vocalsOnly = on;
+  $('#vocals').checked = on;
+  localStorage.setItem('oye-vocals', on ? '1' : '0');
+  if (on) loadSeparator().catch(() => {});
+  else if (!source) say('');
+}
+$('#vocals').checked = vocalsOnly;
+$('#vocals').addEventListener('change', (e) => setVocals(e.target.checked));
+if (vocalsOnly) loadSeparator().catch(() => {});
 
 // ---------- engines menu ----------
 
@@ -486,4 +596,4 @@ else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { panes, transcriptText, start, stop, peaks, setDir, get dir() { return dir; }, get source() { return source; } };
+window.oye = { panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };

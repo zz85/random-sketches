@@ -13,3 +13,14 @@ export const MODELS = {
   },
   granite: { id: 'ibm-granite/granite-speech-5.0-2b-ONNX', revision: 'a9cf1d13d045d65813b4bc80bde8fdd62db4c35c' },
 };
+
+// the vocal separator: Kim Vocal 2 (Kimberley Jensen, Ultimate Vocal Remover, MIT) as ONNX, run by
+// ONNX Runtime Web directly, not through Transformers.js, so the service worker keeps the file
+export const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+export const SEPARATOR = {
+  id: 'uddompang/kamvox-voice-separator', revision: 'c207cd6ae4dd478a65a95a8517d68ed938532795',
+  files: { fp16: 'kim-vocal-2.fp16.onnx', fp32: 'kim-vocal-2.onnx' },
+  bytes: { fp16: 33391006, fp32: 66759214 },
+  frames: 128,   // window length in STFT frames (README: "How it is built")
+  url(name) { return `https://huggingface.co/${this.id}/resolve/${this.revision}/${name}`; },
+};

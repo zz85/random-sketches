@@ -1,8 +1,12 @@
 // Runs the real models in Node on the CPU over a WAV file, through the same code the browser runs
 // (voxtral.js, segment.js), with the audio fed at `--speed` times real time (0 = as fast as it can).
 //   npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2
-//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir es-en|en-es]
-// TRANSFORMERS=/path/to/@huggingface/transformers overrides where the library is loaded from.
+//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir es-en|en-es] [--separate [--source file44.wav]]
+// --separate takes the vocals out of the music first (separator.js, as the page's "Vocals only"),
+// from the 44.1 kHz stereo source of the same audio: --source, else file44.wav beside file.wav.
+// That needs onnxruntime-node too (npm i --prefix /tmp/oye-node onnxruntime-node); see tools/separate.mjs.
+// TRANSFORMERS=/path/to/@huggingface/transformers overrides where the library is loaded from;
+// THREADS=n limits each model to n threads, for several runs side by side.
 // The WAV must be 16 kHz mono 16-bit (ffmpeg -i in -ac 1 -ar 16000 out.wav).
 import fs from 'fs';
 import path from 'path';
@@ -11,6 +15,7 @@ import { AudioBuffer16k, runVoxtral, SR } from '../voxtral.js';
 import { Segmenter } from '../segment.js';
 import { runGranite } from '../granite.js';
 import { MODELS } from '../assets.js';
+import { readWav } from './wav.mjs';
 
 const DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -22,28 +27,28 @@ const dir = opt('--dir', 'es-en');   // es-en or en-es
 const lib = process.env.TRANSFORMERS || '/tmp/oye-node/node_modules/@huggingface/transformers/dist/transformers.node.mjs';
 const T = await import(pathToFileURL(lib).href);
 T.env.cacheDir = process.env.HF_CACHE || '/tmp/oye-node/cache';
+const threads = Number(process.env.THREADS || 0);
+const session_options = threads ? { intraOpNumThreads: threads, interOpNumThreads: 1 } : undefined;
 
-function readWav(f) {
-  const b = fs.readFileSync(f);
-  let p = 12, data = null, fmt = null;
-  while (p < b.length) {
-    const id = b.toString('ascii', p, p + 4), n = b.readUInt32LE(p + 4);
-    if (id === 'fmt ') fmt = { ch: b.readUInt16LE(p + 10), sr: b.readUInt32LE(p + 12), bits: b.readUInt16LE(p + 22) };
-    if (id === 'data') data = b.subarray(p + 8, p + 8 + n);
-    p += 8 + n + (n & 1);
-  }
-  if (!fmt || fmt.ch !== 1 || fmt.sr !== SR || fmt.bits !== 16) throw new Error('need 16 kHz mono 16-bit WAV');
-  const out = new Float32Array(data.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = data.readInt16LE(i * 2) / 32768;
-  return out;
+const wav = readWav(file);
+if (wav.sr !== SR || wav.channels.length !== 1) throw new Error('need 16 kHz mono WAV');
+let samples = wav.channels[0];
+const separated = args.includes('--separate');
+if (separated) {
+  // the whole file is separated before it is fed, through the same streaming Separator
+  const { separate, read44 } = await import('./separate.mjs');
+  const src = opt('--source', file.replace(/\.wav$/, '44.wav'));
+  const { l, r } = read44(src);
+  const { vocals, took } = await separate(l, r, { threads });
+  console.log(`separated ${path.basename(src)} in ${took.toFixed(1)} s (${(l.length / 44100 / took).toFixed(2)}x real time)`);
+  if (Math.abs(vocals.length - samples.length) > SR / 10) throw new Error(`${src} is ${(vocals.length / SR).toFixed(1)} s, ${file} ${(samples.length / SR).toFixed(1)} s: not the same audio`);
+  samples = vocals;
 }
-
-const samples = readWav(file);
-console.log(`${path.basename(file)}: ${(samples.length / SR).toFixed(1)} s, engine ${engine}, speed ${speed || 'max'}`);
+console.log(`${path.basename(file)}: ${(samples.length / SR).toFixed(1)} s, engine ${engine}, speed ${speed || 'max'}${separated ? ', vocals only' : ''}`);
 
 const t0 = Date.now();
 const now = () => (Date.now() - t0) / 1000;
-const translator = engine === 'voxtral' && await T.pipeline('translation', MODELS.marian[dir].id, { revision: MODELS.marian[dir].revision, dtype: 'q8', device: 'cpu' });
+const translator = engine === 'voxtral' && await T.pipeline('translation', MODELS.marian[dir].id, { revision: MODELS.marian[dir].revision, dtype: 'q8', device: 'cpu', session_options });
 const lines = [];
 const seg = new Segmenter();
 async function commit(list) {
@@ -56,7 +61,7 @@ async function commit(list) {
 
 if (engine === 'voxtral') {
   const m = MODELS.voxtral;
-  const model = await T.VoxtralRealtimeForConditionalGeneration.from_pretrained(m.id, { revision: m.revision, dtype: { audio_encoder: 'q4', embed_tokens: 'q4', decoder_model_merged: 'q4' }, device: 'cpu' });
+  const model = await T.VoxtralRealtimeForConditionalGeneration.from_pretrained(m.id, { revision: m.revision, dtype: { audio_encoder: 'q4', embed_tokens: 'q4', decoder_model_merged: 'q4' }, device: 'cpu', session_options });
   const processor = await T.VoxtralRealtimeProcessor.from_pretrained(m.id, { revision: m.revision });
   console.log(`loaded in ${now().toFixed(1)} s`);
   const audio = new AudioBuffer16k();
@@ -99,7 +104,7 @@ function feed(audio) {
 
 if (engine === 'granite') {
   const m = MODELS.granite;
-  const model = await T.GraniteSpeechForConditionalGeneration.from_pretrained(m.id, { revision: m.revision, dtype: { audio_encoder: 'q4', embed_tokens: 'q4f16', decoder_model_merged: 'q4f16' }, device: 'cpu' });
+  const model = await T.GraniteSpeechForConditionalGeneration.from_pretrained(m.id, { revision: m.revision, dtype: { audio_encoder: 'q4', embed_tokens: 'q4f16', decoder_model_merged: 'q4f16' }, device: 'cpu', session_options });
   const processor = await T.AutoProcessor.from_pretrained(m.id, { revision: m.revision });
   console.log(`loaded in ${now().toFixed(1)} s`);
   const audio = new AudioBuffer16k();
@@ -118,4 +123,4 @@ if (engine === 'granite') {
   console.log(`\ntranscribed ${(samples.length / SR).toFixed(1)} s of audio in ${took.toFixed(1)} s (${((samples.length / SR) / took).toFixed(2)}x real time), max lag ${maxLag.toFixed(2)} s`);
 }
 
-fs.writeFileSync(path.join('/tmp', `oye-${engine}-${path.basename(file, '.wav')}.json`), JSON.stringify(lines, null, 1));
+fs.writeFileSync(path.join('/tmp', `oye-${engine}-${path.basename(file, '.wav')}${separated ? '-sep' : ''}.json`), JSON.stringify(lines, null, 1));

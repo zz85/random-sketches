@@ -24,6 +24,7 @@
   <div class="level" title="Input level, as the models hear it">
     <canvas id="scope" width="160" height="32"></canvas>
     <label>Gain <input id="gain" type="range" min="0" max="36" step="1" value="0"><output id="gainOut">0 dB</output></label>
+    <label id="vocalsBox" class="toggle" title="Take the singing or talking out of the music before the engines hear it (Kim Vocal 2, a 33 MB download). The captions come about 3 s later."><input id="vocals" type="checkbox"> <span id="vocalsLabel">Vocals only</span></label>
   </div>
   <div class="tools">
     <input id="keywords" type="text" hidden placeholder="Keywords for Granite: names, song words" title="Comma-separated words Granite listens for, such as names or words of the lyrics" spellcheck="false">

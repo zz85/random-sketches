@@ -1,6 +1,7 @@
 # Logs
 
 27 Nov 2026
+- Oye: Vocals only, a toggle in the bar that takes the singing or talking out of the music before the engines hear it: Kim Vocal 2 (MDX-Net, Ultimate Vocal Remover, MIT) on ONNX Runtime Web 1.31.1 (WebGPU, else WASM) in a worker, streaming 128-frame windows of a 44.1 kHz stereo STFT with crossfaded middles, its 33 MB model kept by the service worker; about 2.6 s later. On the CPU it runs at 2.4x real time; Voxtral then transcribes the pop song's second half (10 lines for none) and 11 lines of the tango for 4, and Granite stops inventing lines over the intros. `tools/separate.mjs`, `check_node.mjs --separate`; `node --test oye.test.js` (12), `node smoke.js` (37 checks, the separator real on WASM)
 - Oye: captions centred by default (as subtitles are, at most 60 em wide, the time on hover), or left-aligned from a button in the bar; the choice is kept. `node smoke.js` checks both
 - Oye: no start card; Voxtral loads with the page, and Granite is ticked on in the ⋯ menu for comparison (its column comes and goes, the choice is kept). English → español: the direction button swaps OPUS-MT to en-es and Granite's prompts, Voxtral hearing either language. `node smoke.js` 29 checks
 - Oye: an input gain slider (0 to +36 dB, a GainNode before the resampler, kept between visits, clamped to full scale) for quiet microphones, and a scrolling waveform of the amplified input (AnalyserNode peaks on a square-root scale, the quiet threshold dashed, clipping in red, the peak in dBFS on hover). `node smoke.js` 25 checks

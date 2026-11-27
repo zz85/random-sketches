@@ -41,6 +41,9 @@ button.stop { background: var(--red); color: #200; border-color: var(--red); fon
 @media (max-width: 760px) { .level { width: 100%; } #scope { flex: 1; } }
 #keywords { width: 100%; order: 9; } .tools { flex-wrap: wrap; } }
 .toggle { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.toggle:has(input:disabled) { opacity: 0.55; cursor: default; }
+#vocalsBox.behind { color: var(--accent); }
+#vocalsLabel { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 #status { min-height: 0; padding: 0 14px; color: var(--muted); font-size: 13px; }
 #status:not(:empty) { padding: 6px 14px; }
