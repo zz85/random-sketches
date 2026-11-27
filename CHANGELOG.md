@@ -1,6 +1,7 @@
 # Logs
 
 27 Nov 2026
+- Oye: an input gain slider (0 to +36 dB, a GainNode before the resampler, kept between visits, clamped to full scale) for quiet microphones, and a scrolling waveform of the amplified input (AnalyserNode peaks on a square-root scale, the quiet threshold dashed, clipping in red, the peak in dBFS on hover). `node smoke.js` 25 checks
 - Add [Oye](vibes/oye/): live Spanish to English captions in the browser (Transformers.js 4.3.2, WebGPU) from the microphone, a shared tab's sound or a file, through an AudioWorklet that resamples to 16 kHz. Voxtral Mini 4B Realtime streams the Spanish in sessions of 20 to 45 s (ended at a quiet chunk and flushed with 17 tokens of silence, so no words are lost in its 480 ms delay); a line cutter commits sentences, clauses and 16-word runs of lyrics, and OPUS-MT es-en on WASM translates each line and a draft of the one still being heard. Granite Speech 5.0 2B reads 2.5 to 9 s pieces cut at pauses (or a song's quietest moment), translates each to English itself and then transcribes it, with keywords and a cap on repeats. Load both to compare them in two columns on the same sound. `node --test oye.test.js` (7), `node smoke.js` (23 checks, fake speech workers, real translator), `node tools/check_node.mjs` runs the real models in Node on the CPU
 
 16 Nov 2026

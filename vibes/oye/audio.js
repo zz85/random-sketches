@@ -22,6 +22,7 @@ class To16k extends AudioWorkletProcessor {
       let x = 0;
       for (let c = 0; c < k; c++) x += ch[c][i];
       x /= k;
+      if (x > 1) x = 1; else if (x < -1) x = -1;   // the input gain can push past full scale
       // this input sample spans [pos, pos + 1) in input time; output samples are r inputs long
       let left = 1;
       while (left > 0) {
@@ -48,9 +49,10 @@ registerProcessor('to-16k', To16k);
 /**
  * Starts a source. `onSamples(Float32Array, peak)` gets 16 kHz audio; `onEnd()` is called when the
  * source ends by itself (a file played to its end, a tab share stopped from the browser's bar).
- * Returns { stop, element? }.
+ * `gain` (a linear factor) amplifies what the models hear, not what you hear from a file.
+ * Returns { stop, setGain, analyser, element? }: the analyser sees the amplified signal.
  */
-export async function startSource(kind, { file, onSamples, onEnd, mediaEl } = {}) {
+export async function startSource(kind, { file, onSamples, onEnd, mediaEl, gain = 1 } = {}) {
   const ctx = new AudioContext({ latencyHint: 'interactive' });
   const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
   await ctx.audioWorklet.addModule(url);
@@ -87,11 +89,19 @@ export async function startSource(kind, { file, onSamples, onEnd, mediaEl } = {}
     el.addEventListener('ended', () => onEnd?.(), { once: true });
     await el.play();
   } else throw new Error(`unknown source ${kind}`);
-  src.connect(node);
+  const amp = ctx.createGain();
+  amp.gain.value = gain;
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  src.connect(amp);
+  amp.connect(node);
+  amp.connect(analyser);
   await ctx.resume();
 
   return {
     element: el,
+    analyser,
+    setGain(g) { amp.gain.setTargetAtTime(g, ctx.currentTime, 0.02); },
     stop() {
       stream?.getTracks().forEach((t) => t.stop());
       if (el) { el.pause(); URL.revokeObjectURL(el.src); el.removeAttribute('src'); el.load(); }

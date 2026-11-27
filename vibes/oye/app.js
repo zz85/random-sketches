@@ -212,7 +212,7 @@ async function start(kind, file) {
   }
   try {
     const s = await startSource(kind, {
-      file, mediaEl: el,
+      file, mediaEl: el, gain: gainFactor(),
       onSamples: (samples) => {
         const list = [...panes.values()].filter((p) => p.running);
         list.forEach((p, i) => {
@@ -269,6 +269,53 @@ function enableSources() {
   $('#fileBtn').classList.toggle('disabled', !any);
   if (!navigator.mediaDevices?.getDisplayMedia) $('#tabBtn').hidden = true;
 }
+
+// ---------- input gain and level ----------
+
+const gainDb = () => Number($('#gain').value);
+const gainFactor = () => 10 ** (gainDb() / 20);
+function showGain() { $('#gainOut').textContent = `${gainDb() > 0 ? '+' : ''}${gainDb()} dB`; }
+$('#gain').value = localStorage.getItem('oye-gain') || '0';
+showGain();
+$('#gain').addEventListener('input', () => {
+  showGain();
+  localStorage.setItem('oye-gain', String(gainDb()));
+  source?.setGain(gainFactor());
+});
+
+// a scrolling waveform of the last few seconds: each column the peak of one frame, the dashed
+// line the level the line cutter calls quiet, red where the signal clips
+const scope = $('#scope'), sctx = scope.getContext('2d');
+const peaks = new Float32Array(160);
+let wave = null, peakHold = 0;
+function drawScope() {
+  const dpr = devicePixelRatio || 1, w = scope.clientWidth, h = scope.clientHeight;
+  if (scope.width !== Math.round(w * dpr)) { scope.width = Math.round(w * dpr); scope.height = Math.round(h * dpr); }
+  const W = scope.width, H = scope.height, cols = peaks.length;
+  if (source?.analyser) {
+    wave ??= new Float32Array(source.analyser.fftSize);
+    source.analyser.getFloatTimeDomainData(wave);
+    let p = 0; for (let i = 0; i < wave.length; i++) p = Math.max(p, Math.abs(wave[i]));
+    peaks.copyWithin(0, 1); peaks[cols - 1] = p;
+    peakHold = Math.max(p, peakHold * 0.97);
+  } else { peaks.fill(0); peakHold = 0; }
+  sctx.clearRect(0, 0, W, H);
+  const cw = W / cols, mid = H / 2;
+  for (let i = 0; i < cols; i++) {
+    // a square-root scale, so quiet speech still shows
+    const v = Math.sqrt(Math.min(1, peaks[i]));
+    sctx.fillStyle = peaks[i] >= 0.99 ? '#ff6b5e' : peaks[i] < 0.01 ? '#4a505c' : '#ffb547';
+    const hh = Math.max(1, v * (H - 2) / 2);
+    sctx.fillRect(i * cw, mid - hh, Math.max(1, cw - 0.5 * dpr), hh * 2);
+  }
+  const q = Math.sqrt(0.01) * (H - 2) / 2;
+  sctx.strokeStyle = 'rgba(255,255,255,0.18)'; sctx.setLineDash([3 * dpr, 3 * dpr]); sctx.lineWidth = dpr;
+  sctx.beginPath(); sctx.moveTo(0, mid - q); sctx.lineTo(W, mid - q); sctx.moveTo(0, mid + q); sctx.lineTo(W, mid + q); sctx.stroke();
+  sctx.setLineDash([]);
+  scope.title = source ? `Input peak ${peakHold > 0 ? (20 * Math.log10(peakHold)).toFixed(0) : '-inf'} dBFS${peakHold < 0.03 ? ' (very quiet: raise the gain)' : peakHold >= 0.99 ? ' (clipping: lower the gain)' : ''}` : 'Input level, as the models hear it';
+  requestAnimationFrame(drawScope);
+}
+requestAnimationFrame(drawScope);
 
 // ---------- start screen ----------
 
@@ -341,4 +388,4 @@ buildStart();
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { panes, start, stop, get source() { return source; } };
+window.oye = { panes, start, stop, peaks, get source() { return source; } };

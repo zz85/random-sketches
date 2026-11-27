@@ -20,6 +20,11 @@ Open `index.html` from a server (`npx serve ..` from `vibes/`), tick one or both
 - **Tab audio**: share a tab and turn on "Also share tab audio" (Chrome, Edge). Best for a song or a video on another site.
 - **File**: a song or a recording; it plays, and you can pause and seek.
 
+**Gain** (0 to +36 dB) amplifies what the models hear, for a quiet microphone; it doesn't change what
+you hear from a file. The waveform next to it shows the last few seconds as the models hear them: grey is
+under the quiet line (the dashed one), amber is speech, red is clipping (turn the gain down). Hover it for
+the peak in dBFS. The gain is kept between visits.
+
 Space stops, `m` / `t` / `f` start a source. Aa steps the text size, ES hides the Spanish.
 
 Needs WebGPU: Chrome or Edge on a desktop, or Safari 26. Voxtral uses `q4f16` where the GPU has
@@ -37,7 +42,7 @@ Needs WebGPU: Chrome or Edge on a desktop, or Safari 26. Voxtral uses `q4f16` wh
 ## Checks
 
 - `node --test oye.test.js`: the line cutter and the audio buffer.
-- `node smoke.js`: the page in headless Chrome over CDP (23 checks). There is no GPU there, so the speech models are `tools/fake-*-worker.js`, which send the real workers' messages; the worklet, line cutting, the real OPUS-MT translator, both columns, keywords, the phone layout and the offline reload are all real.
+- `node smoke.js`: the page in headless Chrome over CDP (25 checks). There is no GPU there, so the speech models are `tools/fake-*-worker.js`, which send the real workers' messages; the worklet, line cutting, the real OPUS-MT translator, both columns, keywords, the phone layout and the offline reload are all real.
 - `node tools/check_node.mjs file.wav [--engine voxtral|granite] [--speed 0.4] [--keywords "a, b"]`: the real models on the CPU in Node, through the same `voxtral.js` / `granite.js`, after `npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2`. `--speed` feeds the file at that multiple of real time, as a live source would.
 
 On a 64-core CPU, Voxtral `q4` ran at 0.6x real time and Granite at 1.1 to 1.7x. On three 90 s clips

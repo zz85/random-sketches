@@ -4,7 +4,7 @@
  * versions, so they are kept cache-first once fetched; the models are kept by Transformers.js in
  * its own cache. After the first run the app works offline. Bump VERSION when the shell changes.
  */
-const VERSION = 'oye-v2';
+const VERSION = 'oye-v3';
 const ASSETS = 'oye-assets-v1';   // pinned third-party files, kept across app updates
 const SHELL = ['./', './index.html', './style.css', './app.js', './audio.js', './segment.js', './voxtral.js', './assets.js',
   './voxtral-worker.js', './translate-worker.js', './granite.js', './granite-worker.js', './manifest.webmanifest', '../pwa/install.js', './icon.svg', './icon-192.png', './icon-512.png'];
