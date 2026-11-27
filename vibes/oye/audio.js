@@ -46,6 +46,13 @@ class To16k extends AudioWorkletProcessor {
 registerProcessor('to-16k', To16k);
 `;
 
+/** The voice processing a microphone track still applies, which filters out sound from speakers. */
+function processingOn(track) {
+  const st = track.getSettings?.() || {};
+  const names = { echoCancellation: 'echo cancelling', noiseSuppression: 'noise suppression', autoGainControl: 'auto gain', voiceIsolation: 'voice isolation' };
+  return Object.keys(names).filter((k) => st[k] === true).map((k) => names[k]);
+}
+
 /**
  * Starts a source. `onSamples(Float32Array, peak)` gets 16 kHz audio; `onEnd()` is called when the
  * source ends by itself (a file played to its end, a tab share stopped from the browser's bar).
@@ -63,10 +70,15 @@ export async function startSource(kind, { file, onSamples, onEnd, mediaEl, gain 
   const mute = ctx.createGain(); mute.gain.value = 0;
   node.connect(mute).connect(ctx.destination);
 
-  let stream = null, el = null, src;
+  let stream = null, el = null, src, mic = null;
   if (kind === 'mic') {
     // no echo cancelling, noise suppression or gain riding: they eat music and change the voice
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, voiceIsolation: false };
+    stream = await navigator.mediaDevices.getUserMedia({ audio: raw });
+    const track = stream.getAudioTracks()[0];
+    // the request above is only a preference: check what the browser kept on, and ask again firmly
+    if (processingOn(track).length) { try { await track.applyConstraints(raw); } catch { /* keep what we have */ } }
+    mic = { label: track.label, processing: processingOn(track) };
     src = ctx.createMediaStreamSource(stream);
   } else if (kind === 'tab') {
     stream = await navigator.mediaDevices.getDisplayMedia({
@@ -101,6 +113,7 @@ export async function startSource(kind, { file, onSamples, onEnd, mediaEl, gain 
   return {
     element: el,
     analyser,
+    mic,
     setGain(g) { amp.gain.setTargetAtTime(g, ctx.currentTime, 0.02); },
     stop() {
       stream?.getTracks().forEach((t) => t.stop());

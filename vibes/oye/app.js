@@ -230,7 +230,9 @@ async function start(kind, file) {
     });
     source = { kind, ...s };
     setRunning(true);
-    say(kind === 'mic' ? 'Listening to the microphone.' : kind === 'tab' ? 'Listening to the shared tab.' : `Playing ${file.name}.`);
+    const m = s.mic;
+    if (m?.processing.length) say(`Listening to ${m.label || 'the microphone'}, but the browser kept ${m.processing.join(', ')} on, which filters out sound from speakers. For audio on this device use Tab; otherwise try another microphone or turn off the system's voice mode.`, 'error');
+    else say(kind === 'mic' ? `Listening to ${m?.label || 'the microphone'}.` : kind === 'tab' ? 'Listening to the shared tab.' : `Playing ${file.name}.`);
   } catch (err) {
     for (const p of ready) { p.worker.postMessage({ type: 'stop' }); }
     $('#player').hidden = true;
