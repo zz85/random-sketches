@@ -4,7 +4,8 @@
  *               good they sound depends on the system (Apple's Premium / Enhanced voices, Edge's
  *               Natural ones and Chrome's Google voices are the good ones).
  *   supertonic  Supertonic 2 on this device (tts-worker.js), the same voices everywhere.
- * A backend has say(text, lang, opts) -> Promise (resolves when the line ends) and stop(); one that
+ * A backend has say(text, lang, opts) -> Promise (resolves when the line ends), stop() and
+ * `speaking`, true while its sound plays; one that
  * makes its own sound also has prepare(text, lang, opts), which starts it as the line is queued.
  * Live captions come faster than a voice reads, so the queue keeps the newest few lines and drops
  * the older ones: what is read stays close to what is being said.
@@ -50,6 +51,8 @@ export const systemVoices = {
     });
   },
   stop() { if (this.available()) speechSynthesis.cancel(); },
+  /** Whether a line is being said now (not waiting, not being made). */
+  get speaking() { return this.available() && speechSynthesis.speaking; },
 };
 
 export class Speaker {
@@ -87,6 +90,9 @@ export class Speaker {
     this.busy = false;
     this.next();
   }
+
+  /** Whether the voice is sounding now: a line being made or waiting doesn't count. */
+  get speaking() { return !!this.backend.speaking; }
 
   stop() {
     this.token++;
@@ -158,6 +164,7 @@ export function supertonicVoices({ worker: url = './tts-worker.js', voices: name
         src.start();
       });
     },
+    get speaking() { return !!playing; },
     stop() {
       gen++;
       w?.postMessage({ type: 'cancel' });

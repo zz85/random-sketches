@@ -86,7 +86,9 @@ wait their turn. The voices, chosen in the ⋯ menu with a voice per language an
 - **Supertonic 2**, on this device: 260 MB once, then offline, ten voices that read Spanish and English
   alike everywhere. It runs on WASM next to the speech model and makes a line in about half the time
   it takes to say, starting on the next line while one is read.
-With the microphone, use headphones: from the speakers, the reading is heard and captioned again.
+With the microphone, the engines hear silence while a line is read and 0.4 s after (the option "Pause the
+microphone", on by default; the waveform dims and says *paused*), so the reading isn't captioned again.
+Turn it off to caption someone talking over the reading, and use headphones.
 
 ## How it is built
 

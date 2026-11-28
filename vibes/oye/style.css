@@ -107,6 +107,11 @@ body.no-es .live .es { display: block; }   /* the words being heard always show 
 .speakopts label { display: grid; grid-template-columns: 7.5em 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
 .speakopts select { min-width: 0; width: 100%; background: var(--line); color: var(--fg); border: 1px solid #333843; border-radius: 6px; padding: 4px 6px; font: inherit; }
 .speakopts .small { margin: 0; }
+.speakopts label.check { display: flex; gap: 8px; align-items: flex-start; }
+.speakopts label.check input { margin-top: 2px; }
+.level { position: relative; }
+.level.hushed canvas { opacity: 0.35; }
+.level.hushed::after { content: 'paused'; position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--muted); pointer-events: none; }
 .speakopts select, .speakopts .state { grid-column: 2 / -1; }
 .speakopts .state { color: var(--muted); font-size: 12px; margin-top: -4px; }
 .speakopts #speakRate { grid-column: 2; }

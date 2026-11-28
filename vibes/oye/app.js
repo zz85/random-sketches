@@ -203,8 +203,18 @@ function setSpeak(on) {
   }
 }
 
-// with the microphone, the voice from the speakers is heard and captioned again
-function micEchoHint() { say('Reading aloud: use headphones, or the microphone hears the reading and captions it again.'); }
+// with the microphone, the voice from the speakers is heard and captioned again: by default the
+// engines hear silence while a line is read, and a moment after for the room's echo
+const MIC_TAIL = 0.4;   // s
+let pauseMic = localStorage.getItem('oye-pause-mic') !== '0';
+let spokeUntil = 0, hushedSamples = 0;
+function hushed() {
+  if (source?.kind !== 'mic' || !pauseMic) return false;
+  if (speaker.speaking) spokeUntil = now() + MIC_TAIL;
+  return now() < spokeUntil;
+}
+const micEchoText = () => (pauseMic ? 'Reading aloud: the microphone pauses while a line is read.' : 'Reading aloud: use headphones, or the microphone hears the reading and captions it again.');
+function micEchoHint() { say(micEchoText()); }
 
 /** The voice pickers in the menu, one per language. */
 function fillVoices() {
@@ -359,6 +369,7 @@ function showLag(pane) {
 
 /** Sends a 16 kHz piece to every running engine. */
 function toEngines(samples) {
+  if (hushed() && !source?.separating) { samples.fill(0); hushedSamples += samples.length; }
   const list = [...panes.values()].filter((p) => p.running);
   list.forEach((p, i) => {
     const copy = i === list.length - 1 ? samples : samples.slice();
@@ -396,7 +407,10 @@ async function start(kind, file) {
     const s = await startSource(kind, {
       file, mediaEl: el, gain: gainFactor(),
       onSamples: toEngines,
-      onStereo: separating ? (l, rr) => sep.worker.postMessage({ type: 'audio', l, r: rr }, [l.buffer, rr.buffer]) : null,
+      onStereo: separating ? (l, rr) => {
+        if (hushed()) { l.fill(0); rr.fill(0); hushedSamples += l.length; }
+        sep.worker.postMessage({ type: 'audio', l, r: rr }, [l.buffer, rr.buffer]);
+      } : null,
       onEnd: () => endSource(),
     });
     if (separating) {
@@ -408,7 +422,7 @@ async function start(kind, file) {
     setRunning(true);
     const m = s.mic;
     if (m?.processing.length) say(`Listening to ${m.label || 'the microphone'}, but the browser kept ${m.processing.join(', ')} on, which filters out sound from speakers. For audio on this device use Tab; otherwise try another microphone or turn off the system's voice mode.`, 'error');
-    else if (kind === 'mic' && speaker.on) say(`Listening to ${m?.label || 'the microphone'}. Reading aloud: use headphones, or the microphone hears the reading and captions it again.`);
+    else if (kind === 'mic' && speaker.on) say(`Listening to ${m?.label || 'the microphone'}. ${micEchoText()}`);
     else say(kind === 'mic' ? `Listening to ${m?.label || 'the microphone'}.` : kind === 'tab' ? 'Listening to the shared tab.' : `Playing ${file.name}.`);
   } catch (err) {
     for (const p of ready) { p.worker.postMessage({ type: 'stop' }); }
@@ -551,6 +565,7 @@ function vocalPeak(n) {
   return p;
 }
 function drawScope(t) {
+  $('.level').classList.toggle('hushed', hushed());
   const dpr = devicePixelRatio || 1, w = scope.clientWidth, h = scope.clientHeight;
   if (scope.width !== Math.round(w * dpr)) { scope.width = Math.round(w * dpr); scope.height = Math.round(h * dpr); }
   const W = scope.width, H = scope.height, cols = peaks.length;
@@ -759,6 +774,8 @@ $('#panes').addEventListener('click', (e) => {
   speaker.stop();
   speaker.say(en.textContent, row.dataset.to, row);
 });
+$('#pauseMic').checked = pauseMic;
+$('#pauseMic').addEventListener('change', (e) => { pauseMic = e.target.checked; localStorage.setItem('oye-pause-mic', pauseMic ? '1' : '0'); });
 $('#speakEngine').addEventListener('change', (e) => setSpeakEngine(e.target.value));
 if (systemVoices.available()) speechSynthesis.addEventListener?.('voiceschanged', fillVoices);
 // a saved Supertonic loads with the page; its sound starts on the first click (autoplay rules)
@@ -811,4 +828,4 @@ else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { speaker, voices: VOICES, setSpeakEngine, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };
+window.oye = { get hushedSamples() { return hushedSamples; }, speaker, voices: VOICES, setSpeakEngine, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };
