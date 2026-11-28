@@ -129,6 +129,14 @@ wav(mic, 30, 48000);
     await waitFor(async () => (await lines()).every((l) => !l.pending), 20000);
     await sleep(300);
     const spoken = await ev(`window.__spoken`), mL = (await lines()).slice(before);
+    // tap what was said to hear it in its own language, and the translation in the other
+    await ev(`window.__spoken = []; document.querySelector('.line .es span').click()`);
+    await sleep(200);
+    await ev(`document.querySelector('.line .en').click()`);
+    await sleep(200);
+    const tapped2 = await ev(`window.__spoken`);
+    check('tapping what was said reads it in its language, tapping the translation in the other', tapped2.length === 2 && /^es/.test(tapped2[0].lang) && tapped2[0].text === 'Buenas tardes a todos.' && /^en/.test(tapped2[1].lang), JSON.stringify(tapped2));
+    await ev(`window.__spoken = []`);
     check('each new translation is read aloud, in order', spoken.length >= 2 && spoken.every((x, i) => x.text === mL[i].en), JSON.stringify(spoken.map((x) => x.text)));
     await ev(`document.querySelector('#speakBtn').click()`);
     check('the read-aloud button turns off', await ev(`document.querySelector('#speakBtn').getAttribute('aria-pressed') === 'false' && localStorage.getItem('oye-speak') === '0'`));
@@ -238,6 +246,15 @@ wav(mic, 30, 48000);
     check('auto: each line in its own language, translated into the other', M.map((l) => l.from).join() === 'es,en,es,en'
       && /station/i.test(M[0].tr) && /calle|izquierda/i.test(M[1].tr) && /thank/i.test(M[2].tr) && /bienvenid|nada|día/i.test(M[3].tr), JSON.stringify(M));
     await shot('auto');
+
+    // typed: English typed comes out in Spanish, Spanish typed in English
+    await ev(`(() => { const b = document.querySelector('#typeBox'); b.value = 'Where is the nearest pharmacy?'; document.querySelector('#typeForm').requestSubmit(); })()`);
+    await waitFor(() => ev(`(() => { const r = [...document.querySelectorAll('.line.typed')].at(-1); return r && !r.querySelector('.en').classList.contains('pending'); })()`), 20000);
+    await ev(`(() => { const b = document.querySelector('#typeBox'); b.value = 'Mañana vamos a la playa con mis amigos.'; document.querySelector('#typeForm').requestSubmit(); })()`);
+    await waitFor(() => ev(`[...document.querySelectorAll('.line.typed')].length === 2 && !document.querySelectorAll('.line.typed')[1].querySelector('.en').classList.contains('pending')`), 20000);
+    const Ty = await ev(`[...document.querySelectorAll('.line.typed')].map((l) => ({ from: l.dataset.from, tr: l.querySelector('.en').textContent }))`);
+    check('typed English is translated to Spanish, typed Spanish to English', Ty[0].from === 'en' && /farmacia/i.test(Ty[0].tr) && Ty[1].from === 'es' && /beach/i.test(Ty[1].tr) && await ev(`document.querySelector('#typeBox').value === ''`), JSON.stringify(Ty));
+    await shot('typed');
 
     // the context-aware second pass, from the menu: each finished line is sent again with the lines before it
     check('the context pass defaults to Qwen3.5 2B', await ev(`document.querySelector('#rewriteModel').value === '2b' && document.querySelector('#rewriteRow .size').textContent === '1.4 GB'`));

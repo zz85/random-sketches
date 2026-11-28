@@ -6,7 +6,7 @@
  * separator-worker.js at a pinned revision) cache-first here. After the first run the app works
  * offline. Bump VERSION when the shell changes.
  */
-const VERSION = 'oye-v14';
+const VERSION = 'oye-v15';
 const ASSETS = 'oye-assets-v1';   // pinned third-party files, kept across app updates
 const SHELL = ['./', './index.html', './style.css', './app.js', './audio.js', './segment.js', './speak.js', './lang.js', './rewrite.js', './rewrite-worker.js', './voxtral.js', './assets.js',
   './voxtral-worker.js', './translate-worker.js', './tts-worker.js', './granite.js', './granite-worker.js', './separator.js', './separator-worker.js', './manifest.webmanifest', '../pwa/install.js', './icon.svg', './icon-192.png', './icon-512.png'];

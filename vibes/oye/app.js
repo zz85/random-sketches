@@ -56,6 +56,7 @@ function lineLang(pane, text, peek = false) {
 }
 
 let translator = null, translatorReady = null;
+const loadedPairs = new Set();   // the OPUS-MT pairs the translator holds
 const translations = new Map();   // job id -> callback
 let jobId = 0;
 let source = null;   // { kind, stop, element? }
@@ -69,7 +70,7 @@ function loadTranslator() {
   translatorReady = new Promise((resolve, reject) => {
     translator.onmessage = (e) => {
       const m = e.data;
-      if (m.type === 'ready') resolve();
+      if (m.type === 'ready') { for (const k of m.pairs || []) loadedPairs.add(k); resolve(); }
       else if (m.type === 'error') { reject(new Error(m.message)); say(`Translator: ${m.message}`, 'error'); }
       else if (m.type === 'translation') { const cb = translations.get(m.id); translations.delete(m.id); cb?.(m.en, m); }
     };
@@ -79,7 +80,7 @@ function loadTranslator() {
 }
 
 /** Loads the translators the direction needs, beside those loaded already. */
-function addPairs() {
+function addPairs(pairs = pairsFor(dir)) {
   if (!translator) return Promise.resolve();
   translatorReady = new Promise((resolve, reject) => {
     const on = translator.onmessage;
@@ -89,7 +90,7 @@ function addPairs() {
       if (e.data.type === 'error') { translator.onmessage = on; reject(new Error(e.data.message)); }
     };
   });
-  translator.postMessage({ type: 'load', pairs: pairsFor(dir) });
+  translator.postMessage({ type: 'load', pairs });
   return translatorReady;
 }
 
@@ -181,14 +182,17 @@ function setSpeakEngine(engine) {
   fillVoices();
   if (engine !== 'system') VOICES[engine].load().catch((err) => say(`Supertonic: ${err.message}`, 'error'));
 }
-speaker.onstart = (row) => row?.classList.add('speaking');
-speaker.onend = (row) => { for (const r of document.querySelectorAll('.line.speaking')) if (!row || r === row) r.classList.remove('speaking'); };
+// a spoken item is { row, part }: part 'tr' the translation, 'said' what was said
+speaker.onstart = (it) => it?.row?.classList.add(it.part === 'said' ? 'speaking-said' : 'speaking');
+speaker.onend = (it) => {
+  for (const r of document.querySelectorAll('.line.speaking, .line.speaking-said')) if (!it?.row || r === it.row) r.classList.remove('speaking', 'speaking-said');
+};
 
 /** A line's translation is final: read it aloud, from the first column only (one voice at a time). */
 function finished(pane, row) {
   if (row.dataset.spoken || pane !== panes.values().next().value) return;
   row.dataset.spoken = '1';
-  if (speaker.on) speaker.say(row.querySelector('.en').textContent, row.dataset.to, row);
+  if (speaker.on) speaker.say(row.querySelector('.en').textContent, row.dataset.to, { row, part: 'tr' });
 }
 
 function setSpeak(on) {
@@ -767,12 +771,47 @@ $('#speakRate').addEventListener('input', (e) => {
   localStorage.setItem('oye-speak-rate', e.target.value);
 });
 // tap a translation to hear it, read aloud on or off
+// tap a line's translation to hear it, or what was said under it to hear that, in its own language
 $('#panes').addEventListener('click', (e) => {
-  const en = e.target.closest('.line .en');
-  if (!en || en.classList.contains('pending') || getSelection().toString()) return;
-  const row = en.parentElement;
+  if (getSelection().toString()) return;
+  const en = e.target.closest('.line .en'), said = e.target.closest('.line .es span');
+  const el = en || said;
+  if (!el || el.classList.contains('pending') || !el.textContent.trim() || el.textContent === '…') return;
+  const row = el.closest('.line');
   speaker.stop();
-  speaker.say(en.textContent, row.dataset.to, row);
+  speaker.say(el.textContent, en ? row.dataset.to : row.dataset.from, { row, part: en ? 'tr' : 'said' });
+});
+
+// ---------- typed lines: type in either language, it is translated into the other ----------
+
+async function translateTyped(text) {
+  text = text.trim();
+  const pane = panes.values().next().value;
+  if (!text || !pane) { if (!pane) say('Load an engine first: its column holds the lines.'); return false; }
+  // a typed line is in whatever language it is written in; where that can't be told, the
+  // listener's language (the one translations are shown in), English in automatic
+  const from = detect(text).lang || (dir === 'auto' ? 'en' : dir.split('-')[1]);
+  const pair = `${from}-${other(from)}`;
+  try {
+    await loadTranslator();
+    if (!loadedPairs.has(pair)) { say('Loading the translator…'); await addPairs([pair]); say(''); }
+  } catch { return false; }
+  const enEl = addLine(pane, text, 0, null, from);
+  const row = enEl.parentElement;
+  row.classList.add('typed');
+  row.querySelector('time').textContent = '✎';
+  scrollDown(pane);
+  translate(text, false, (tr) => {
+    enEl.textContent = tr; enEl.classList.remove('pending');
+    if (!refine(row, text, tr, from, () => finished(pane, row))) finished(pane, row);
+  }, from);
+  return true;
+}
+$('#typeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const box = $('#typeBox');
+  if (await translateTyped(box.value)) box.value = '';
+  box.focus();
 });
 $('#pauseMic').checked = pauseMic;
 $('#pauseMic').addEventListener('change', (e) => { pauseMic = e.target.checked; localStorage.setItem('oye-pause-mic', pauseMic ? '1' : '0'); });
@@ -828,4 +867,4 @@ else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { get hushedSamples() { return hushedSamples; }, speaker, voices: VOICES, setSpeakEngine, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };
+window.oye = { translateTyped, get hushedSamples() { return hushedSamples; }, speaker, voices: VOICES, setSpeakEngine, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };

@@ -21,6 +21,11 @@ MDX-Net model by Kimberley Jensen from [Ultimate Vocal Remover](https://github.c
 captions come about 2.6 s later. Over a song it helps a lot (see Checks); on plain speech it only adds
 the delay. The waveform then shows the vocals, as the engines hear them.
 
+**Typing**: the box at the bottom translates what you type, in either language, into the other (its
+language read as a heard line's is; English where it can't tell in automatic). The line joins the first
+column, marked ✎, is read aloud if read-aloud is on, and goes through the context-aware pass like any
+other. Tap a line's translation to hear it, or what was said under it to hear that in its own language.
+
 **Context-aware translation** (the ⋯ menu, off by default) runs a second pass with a small LLM:
 each finished line is translated again with the four lines before it and any keywords in view
 (`rewrite.js`), and the line updates in place a moment later (hover it for OPUS-MT's first

@@ -115,5 +115,10 @@ body.no-es .live .es { display: block; }   /* the words being heard always show 
 .speakopts select, .speakopts .state { grid-column: 2 / -1; }
 .speakopts .state { color: var(--muted); font-size: 12px; margin-top: -4px; }
 .speakopts #speakRate { grid-column: 2; }
-.line .en:not(.pending) { cursor: pointer; }
+.line .en:not(.pending), .line .es span { cursor: pointer; }
+.line.speaking-said .es span { color: var(--fg); text-decoration: underline; text-decoration-color: var(--accent, #f5a623); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
+.line.typed time { opacity: 0.7 !important; }
+#typeForm { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+#typeBox { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--fg); background: #1b1e24; border: 1px solid #333843; border-radius: 8px; padding: 8px 12px; }
+#typeBox:focus { outline: none; border-color: var(--accent); }
 .line.speaking .en { text-decoration: underline; text-decoration-color: var(--accent, #f5a623); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
