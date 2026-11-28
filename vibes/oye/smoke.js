@@ -215,6 +215,10 @@ wav(mic, 30, 48000);
     await shot('auto');
 
     // the context-aware second pass, from the menu: each finished line is sent again with the lines before it
+    check('the context pass defaults to Qwen3.5 2B', await ev(`document.querySelector('#rewriteModel').value === '2b' && document.querySelector('#rewriteRow .size').textContent === '1.4 GB'`));
+    await ev(`(() => { const s = document.querySelector('#rewriteModel'); s.value = '0.8b'; s.dispatchEvent(new Event('change')); })()`);
+    check('and 0.8B can be picked, without ticking the option', await ev(`document.querySelector('#rewriteRow .size').textContent === '470 MB' && !document.querySelector('#rewriteOpt').checked && localStorage.getItem('oye-rewrite-model') === '0.8b'`));
+    await ev(`(() => { const s = document.querySelector('#rewriteModel'); s.value = '2b'; s.dispatchEvent(new Event('change')); })()`);
     await ev(`(() => { const c = document.querySelector('#rewriteOpt'); c.click(); })()`);
     await waitFor(() => ev(`window.oye.rewriterReady`), 20000);
     await ev(`document.querySelector('#clearBtn').click()`);

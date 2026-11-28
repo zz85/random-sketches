@@ -18,7 +18,7 @@
 import { startSource } from './audio.js';
 import { Segmenter } from './segment.js';
 import { detect, LangTracker } from './lang.js';
-import { SEPARATOR } from './assets.js';
+import { SEPARATOR, MODELS } from './assets.js';
 import { Speaker } from './speak.js';
 
 const ENGINES = {
@@ -95,6 +95,8 @@ function addPairs() {
 // ---------- context-aware second pass (rewrite-worker.js) ----------
 
 let rewriter = null, rewriterReady = false;
+const rewriteModel = () => (MODELS.rewrite[$('#rewriteModel').value] ? $('#rewriteModel').value : '2b');
+const showRewriteSize = () => { $('#rewriteRow .size').textContent = MODELS.rewrite[rewriteModel()].size; };
 const rewrites = new Map();   // job id -> callback
 function loadRewriter() {
   if (rewriter) return;
@@ -110,13 +112,13 @@ function loadRewriter() {
     else if (m.type === 'rewritten' || m.type === 'skipped') { const cb = rewrites.get(m.id); rewrites.delete(m.id); cb?.(m.type === 'rewritten' ? m.tr : null); }
     else if (m.type === 'error') { say(`Context-aware translation: ${m.message}`, 'error'); dropRewriter(); $('#rewriteOpt').checked = false; }
   };
-  rewriter.postMessage({ type: 'load' });
+  rewriter.postMessage({ type: 'load', model: rewriteModel() });
 }
 function dropRewriter() {
   rewriter?.terminate(); rewriter = null; rewriterReady = false;
   for (const cb of rewrites.values()) cb(null);
   rewrites.clear();
-  $('#rewriteRow .size').textContent = '470 MB';
+  showRewriteSize();
 }
 
 /**
@@ -689,6 +691,16 @@ function dropEngine(key) {
   if (![...panes.values()].some((q) => ENGINES[q.key].stream) && translator) { translator.terminate(); translator = null; translatorReady = null; }
 }
 
+$('#rewriteModel').value = localStorage.getItem('oye-rewrite-model') || '2b';
+showRewriteSize();
+// the select sits inside the option's label: a click on it mustn't tick the box
+$('#rewriteModel').addEventListener('click', (e) => e.preventDefault(), true);
+$('#rewriteModel').addEventListener('mousedown', (e) => e.stopPropagation());
+$('#rewriteModel').addEventListener('change', () => {
+  localStorage.setItem('oye-rewrite-model', rewriteModel());
+  showRewriteSize();
+  if (rewriter) { dropRewriter(); loadRewriter(); }
+});
 $('#rewriteOpt').checked = localStorage.getItem('oye-rewrite') === '1' || params.get('rewrite') === '1';
 $('#rewriteOpt').addEventListener('change', (e) => {
   localStorage.setItem('oye-rewrite', e.target.checked ? '1' : '0');

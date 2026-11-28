@@ -21,19 +21,28 @@ MDX-Net model by Kimberley Jensen from [Ultimate Vocal Remover](https://github.c
 captions come about 2.6 s later. Over a song it helps a lot (see Checks); on plain speech it only adds
 the delay. The waveform then shows the vocals, as the engines hear them.
 
-**Context-aware translation** (the ⋯ menu, off by default, 470 MB) runs a second pass with
-[Qwen3.5 0.8B](https://huggingface.co/onnx-community/Qwen3.5-0.8B-Text-ONNX): each finished line is
-translated again with the four lines before it and any keywords in view (`rewrite.js`), and the line
-updates in place a moment later (hover it for OPUS-MT's first translation). Replies that copy the line,
-run the line before into it, or come back far longer than OPUS-MT's are dropped. It fixes what OPUS-MT
-can't see from one line: on the Violeta Parra clip "Fue miembro…" and "Su contribución…" become "She
-was a member…" and "Her contribution…", and on the TED talk "paper" becomes "trabajo" instead of
-"periódico". It also rewrites lines that were fine, sometimes worse ("en América del Sur" became "In
-the southern hemisphere"; "That would be the plan" became "Es la planificación que se proponía"), which
-is why it is an option. A slow device skips lines (they keep OPUS-MT's) rather than fall behind.
-`tools/rewrite_eval.mjs` scores models on nine lines that need context: OPUS-MT alone 3, Qwen3.5 0.8B
-7 to 8, LFM2.5 350M 2, LFM3 1.7B 0 (it copied the line); giving the model OPUS-MT's translation as a
-draft made every model copy it.
+**Context-aware translation** (the ⋯ menu, off by default) runs a second pass with a small LLM:
+each finished line is translated again with the four lines before it and any keywords in view
+(`rewrite.js`), and the line updates in place a moment later (hover it for OPUS-MT's first
+translation). Replies that copy the line, run the line before into it, or come back far longer than
+OPUS-MT's are dropped. A slow device skips lines (they keep OPUS-MT's) rather than fall behind.
+
+The model is [Qwen3.5 2B](https://huggingface.co/onnx-community/Qwen3.5-2B-ONNX) (1.4 GB at 4 bits) by
+default, or [Qwen3.5 0.8B](https://huggingface.co/onnx-community/Qwen3.5-0.8B-Text-ONNX) (470 MB) from the
+select beside the option. `tools/rewrite_eval.mjs` scores models on nine lines that need context:
+OPUS-MT alone 3, Qwen3.5 0.8B 7 to 8, Qwen3.5 2B 8, LFM2.5 350M 2, LFM3 1.7B 0 (it copied the line);
+giving the model OPUS-MT's translation as a draft made every model copy it. The difference shows on whole
+talks (`check_node.mjs --dir auto --rewrite`):
+
+- **Violeta Parra (Spanish)**: 2B gets every pronoun for her right ("Her work served as inspiration",
+  "In commemoration of her birthday"; 0.8B still had "His songs") and keeps the lines that were fine
+  ("In South America" stays; 0.8B made it "In the southern hemisphere").
+- **TED talk (English)**: both turn "paper" into "trabajo" where it means an essay; 2B keeps "Eso sería el
+  plan" where 0.8B wrote "Es la planificación que se proponía". 2B's slips are small: "papers" became
+  "tesis", a word order ("Era demasiado grande un proyecto"), and "de repente" added to two lines.
+
+2B takes about 2.2 s a line on this machine's CPU (0.8B about 1 s) and needs about 1.4 GB more of GPU
+memory beside Voxtral's.
 
 The direction button by the name (or `d`) goes round **español ⇄ English** (automatic, the default),
 **español → English** and **English → español**. Automatic reads each line's language from its text

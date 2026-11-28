@@ -1,8 +1,8 @@
 /*
- * rewrite-worker.js - the second pass of translation: Qwen3.5 0.8B translates each finished line
+ * rewrite-worker.js - the second pass of translation: Qwen3.5 (2B, or 0.8B) translates each finished line
  * again with the lines before it in view (rewrite.js), on WebGPU where there is one, else WASM.
  *
- * In:  { type: 'load' }                                       -> progress..., { type: 'ready', device, ms }
+ * In:  { type: 'load', model }                                       -> progress..., { type: 'ready', device, ms }
  *      { type: 'rewrite', id, from, to, text, draft, context, keywords }
  *                                                             -> { type: 'rewritten', id, tr, ms }
  *      { type: 'clear' }                                      drop the lines waiting
@@ -15,11 +15,11 @@ import { messages, clean } from './rewrite.js';
 const MAX_WAITING = 3;
 let gen, queue = [], busy = false;
 
-async function load() {
+async function load(key = '2b') {
   const t0 = performance.now();
   const T = await import(TRANSFORMERS_URL);
   const gpu = !!(await navigator.gpu?.requestAdapter().catch(() => null));
-  const { id, revision } = MODELS.rewrite;
+  const { id, revision } = MODELS.rewrite[key] || MODELS.rewrite['2b'];
   gen = await T.pipeline('text-generation', id, {
     revision, device: gpu ? 'webgpu' : 'wasm', dtype: gpu ? 'q4f16' : 'q4',
     progress_callback: (p) => { if (p.status === 'progress' && p.total) postMessage({ type: 'progress', file: p.file, loaded: p.loaded, total: p.total }); },
@@ -44,7 +44,7 @@ async function pump() {
 self.onmessage = async (e) => {
   const m = e.data;
   try {
-    if (m.type === 'load') { await load(); pump(); }
+    if (m.type === 'load') { await load(m.model); pump(); }
     else if (m.type === 'rewrite') {
       queue.push(m);
       while (queue.length > MAX_WAITING) postMessage({ type: 'skipped', id: queue.shift().id });

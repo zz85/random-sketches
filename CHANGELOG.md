@@ -1,5 +1,8 @@
 # Logs
 
+28 Nov 2026
+- Oye: the context-aware pass uses Qwen3.5 2B (1.4 GB) by default, with 0.8B still a choice beside the option: on whole talks 2B got every pronoun of the Violeta Parra clip right and kept the lines 0.8B made worse ("In South America", "Eso sería el plan"); 8 of 9 context checks, 2.2 s a line on the CPU
+
 27 Nov 2026
 - Oye: context-aware translation, an option in the ⋯ menu: Qwen3.5 0.8B (WebGPU, else WASM) translates each finished line again with the four lines before it, and the line updates in place (OPUS-MT's first translation on hover); replies that copy the line, run the one before in or grow far longer are dropped. It fixes dropped-subject pronouns and word senses (7 to 8 of 9 context checks, OPUS-MT 3) but also rewrites some good lines worse, so it is off by default. `check_node.mjs --rewrite`, `smoke.js` checks it with a fake worker
 - Oye: automatic direction (the new default): each line's language is read from its text (`lang.js`, common words, endings and Spanish marks, no model; 3 wrong of 428 test lines) and translated into the other, with an ES or EN tag, so a conversation in both languages needs no switching. OPUS-MT keeps both pairs loaded; Granite transcribes first, then translates to the other. `node --test oye.test.js` 15, `node smoke.js` checks a mixed conversation

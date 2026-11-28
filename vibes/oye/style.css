@@ -63,6 +63,7 @@ button.stop { background: var(--red); color: #200; border-color: var(--red); fon
 .line { padding: 8px 0; border-bottom: 1px solid #1c1f25; }
 .line .en, .live .en { font-size: var(--en); line-height: 1.25; font-weight: 550; }
 .line .en.pending { color: var(--muted); }
+#rewriteModel { font: inherit; font-size: 12px; color: var(--fg); background: #1b1e24; border: 1px solid #333843; border-radius: 6px; padding: 1px 4px; margin-left: 6px; }
 .line .en.refined { animation: refined 1.2s ease-out; }
 @keyframes refined { from { color: var(--accent); } to { color: inherit; } }
 .line .es, .live .es { font-size: var(--es); color: var(--muted); margin-top: 3px; }

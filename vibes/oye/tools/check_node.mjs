@@ -1,7 +1,7 @@
 // Runs the real models in Node on the CPU over a WAV file, through the same code the browser runs
 // (voxtral.js, segment.js), with the audio fed at `--speed` times real time (0 = as fast as it can).
 //   npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2
-//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir auto|es-en|en-es] [--separate [--source file44.wav]] [--rewrite]
+//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir auto|es-en|en-es] [--separate [--source file44.wav]] [--rewrite [--rewrite-model 2b|0.8b]]
 // --separate takes the vocals out of the music first (separator.js, as the page's "Vocals only"),
 // from the 44.1 kHz stereo source of the same audio: --source, else file44.wav beside file.wav.
 // That needs onnxruntime-node too (npm i --prefix /tmp/oye-node onnxruntime-node); see tools/separate.mjs.
@@ -54,7 +54,7 @@ const translators = {};
 if (engine === 'voxtral') for (const pair of dir === 'auto' ? ['es-en', 'en-es'] : [dir]) translators[pair] = await T.pipeline('translation', MODELS.marian[pair].id, { revision: MODELS.marian[pair].revision, dtype: 'q8', device: 'cpu', session_options });
 const tracker = new LangTracker();
 // --rewrite: the context-aware second pass (rewrite.js) after OPUS-MT, as the page's option runs it
-const rewriter = args.includes('--rewrite') && await T.pipeline('text-generation', MODELS.rewrite.id, { revision: MODELS.rewrite.revision, dtype: 'q4', device: 'cpu', session_options });
+const rewriter = args.includes('--rewrite') && await T.pipeline('text-generation', MODELS.rewrite[opt('--rewrite-model', '2b')].id, { revision: MODELS.rewrite[opt('--rewrite-model', '2b')].revision, dtype: 'q4', device: 'cpu', session_options });
 const lines = [];
 const seg = new Segmenter();
 async function commit(list) {
