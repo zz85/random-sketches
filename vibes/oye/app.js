@@ -17,6 +17,7 @@
  */
 import { startSource } from './audio.js';
 import { Segmenter } from './segment.js';
+import { detect, LangTracker } from './lang.js';
 import { SEPARATOR } from './assets.js';
 
 const ENGINES = {
@@ -38,10 +39,19 @@ const fmtBytes = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${Math.round
 const now = () => performance.now() / 1000;
 const params = new URLSearchParams(location.search);
 
+// auto: each line's language is read from its text (lang.js) and it is translated into the other;
 // es-en: Spanish heard, English shown; en-es the other way
 const LANGS = { es: { name: 'español', code: 'ES' }, en: { name: 'English', code: 'EN' } };
-let dir = ['es-en', 'en-es'].includes(params.get('dir')) ? params.get('dir') : (localStorage.getItem('oye-dir') === 'en-es' ? 'en-es' : 'es-en');
-const [fromLang, toLang] = [() => dir.split('-')[0], () => dir.split('-')[1]];
+const DIRS = ['auto', 'es-en', 'en-es'];
+const other = (l) => (l === 'es' ? 'en' : 'es');
+let dir = DIRS.includes(params.get('dir')) ? params.get('dir') : (DIRS.includes(localStorage.getItem('oye-dir')) ? localStorage.getItem('oye-dir') : 'auto');
+const pairsFor = (d) => (d === 'auto' ? ['es-en', 'en-es'] : [d]);
+/** The language a line is in: read from it in auto, else the fixed one. */
+function lineLang(pane, text, peek = false) {
+  if (dir !== 'auto') return dir.split('-')[0];
+  if (peek) return detect(text).lang || pane.lang.last;
+  return pane.lang.of(text);
+}
 
 let translator = null, translatorReady = null;
 const translations = new Map();   // job id -> callback
@@ -62,14 +72,29 @@ function loadTranslator() {
       else if (m.type === 'translation') { const cb = translations.get(m.id); translations.delete(m.id); cb?.(m.en, m); }
     };
   });
-  translator.postMessage({ type: 'load', pair: dir });
+  translator.postMessage({ type: 'load', pairs: pairsFor(dir) });
   return translatorReady;
 }
 
-function translate(text, draft, cb) {
+/** Loads the translators the direction needs, beside those loaded already. */
+function addPairs() {
+  if (!translator) return Promise.resolve();
+  translatorReady = new Promise((resolve, reject) => {
+    const on = translator.onmessage;
+    translator.onmessage = (e) => {
+      on(e);
+      if (e.data.type === 'ready') { translator.onmessage = on; resolve(); }
+      if (e.data.type === 'error') { translator.onmessage = on; reject(new Error(e.data.message)); }
+    };
+  });
+  translator.postMessage({ type: 'load', pairs: pairsFor(dir) });
+  return translatorReady;
+}
+
+function translate(text, draft, cb, from) {
   const id = ++jobId;
   translations.set(id, cb);
-  translator.postMessage({ type: 'translate', id, text, draft });
+  translator.postMessage({ type: 'translate', id, text, draft, pair: `${from}-${other(from)}` });
   return id;
 }
 
@@ -84,7 +109,7 @@ function makePane(key) {
   $('#panes').append(el);
   const pane = {
     key, def, el, worker: null, ready: false, lines: el.querySelector('.lines'), live: el.querySelector('.live'),
-    meta: el.querySelector('.meta'), seg: new Segmenter(), lastDraft: 0, draftFor: '', count: 0, lag: 0,
+    meta: el.querySelector('.meta'), seg: new Segmenter(), lang: new LangTracker(), lastDraft: 0, draftFor: '', count: 0, lag: 0,
   };
   panes.set(key, pane);
   updateLayout();
@@ -94,12 +119,13 @@ function makePane(key) {
 function updateLayout() { $('#panes').dataset.n = String(panes.size); }
 
 /** Adds a caption line; returns its element so its English can be filled in later. */
-function addLine(pane, es, t, en = null) {
+function addLine(pane, es, t, en = null, from = lineLang(pane, es, true)) {
   const atBottom = isAtBottom(pane);
   const row = document.createElement('div');
   row.className = 'line';
-  row.dataset.from = fromLang(); row.dataset.to = toLang();
-  row.innerHTML = `<div class="en"></div><div class="es"><time></time><span></span></div>`;
+  row.dataset.from = from; row.dataset.to = other(from);
+  row.innerHTML = `<div class="en"></div><div class="es"><time></time><b class="tag"></b><span></span></div>`;
+  row.querySelector('.tag').textContent = LANGS[from].code;
   row.querySelector('time').textContent = fmtTime(t);
   row.querySelector('.es span').textContent = es;
   const enEl = row.querySelector('.en');
@@ -121,8 +147,9 @@ function setLive(pane, es, en) {
 
 function commitLines(pane, list) {
   for (const l of list) {
-    const enEl = addLine(pane, l.text, l.t);
-    translate(l.text, false, (en) => { enEl.textContent = en; enEl.classList.remove('pending'); });
+    const from = lineLang(pane, l.text);
+    const enEl = addLine(pane, l.text, l.t, null, from);
+    translate(l.text, false, (en) => { enEl.textContent = en; enEl.classList.remove('pending'); }, from);
   }
   if (list.length) { pane.draftFor = ''; setLive(pane, pane.seg.tail, ''); }
 }
@@ -135,7 +162,7 @@ function maybeDraft(pane) {
   if (tail.split(/\s+/).length < 3 || tail === pane.draftFor || now() - pane.lastDraft < 0.7) return;
   pane.lastDraft = now();
   pane.draftFor = tail;
-  translate(tail, true, (en) => { if (pane.draftFor === tail) setLive(pane, pane.seg.tail.trim(), en); });
+  translate(tail, true, (en) => { if (pane.draftFor === tail) setLive(pane, pane.seg.tail.trim(), en); }, lineLang(pane, tail, true));
 }
 
 // ---------- engines ----------
@@ -165,11 +192,16 @@ function loadEngine(key) {
         let row = pane.byKey?.get(m.key);
         if (!row) {
           pane.byKey ??= new Map();
-          const enEl = addLine(pane, m.es ?? '', m.t, m.en);
+          const enEl = addLine(pane, m.es ?? '', m.t, m.en, m.from || lineLang(pane, m.es || '', true));
           row = enEl.parentElement;
           pane.byKey.set(m.key, row);
           if (m.es == null) row.querySelector('.es span').textContent = '…';
-        } else if (m.es != null) row.querySelector('.es span').textContent = m.es;
+          if (m.from) { row.dataset.from = m.from; row.dataset.to = other(m.from); row.querySelector('.tag').textContent = LANGS[m.from].code; }
+        } else {
+          if (m.es != null) row.querySelector('.es span').textContent = m.es;
+          const enEl = row.querySelector('.en');
+          if (m.en != null) { enEl.textContent = m.en; enEl.classList.remove('pending'); }
+        }
       } else if (m.type === 'status') {
         if (m.lag != null) { pane.lag = m.lag; showLag(pane); }
       } else if (m.type === 'done') {
@@ -216,6 +248,7 @@ async function start(kind, file) {
   if (!ready.length) return;
   for (const p of ready) {
     p.seg = new Segmenter();
+    p.lang = new LangTracker();
     p.running = true;
     p.el.classList.add('running');
     p.lag = 0;
@@ -319,23 +352,27 @@ function downloadTranscript() {
 }
 
 function showDir() {
-  $('#dirBtn').textContent = `${LANGS[fromLang()].name} → ${LANGS[toLang()].name}`;
-  $('#srcLabel').textContent = LANGS[fromLang()].code;
+  const [a, b] = dir.split('-');
+  $('#dirBtn').textContent = dir === 'auto' ? 'español ⇄ English' : `${LANGS[a].name} → ${LANGS[b].name}`;
+  $('#dirBtn').title = dir === 'auto'
+    ? 'Each line is translated into the other language, from what it is in (d to change)'
+    : 'Which way to translate (d to change)';
+  $('#srcLabel').textContent = dir === 'auto' ? 'Said' : LANGS[a].code;
   document.documentElement.dataset.dir = dir;
 }
 
-/** Turns the translation round: the translator reloads for the other pair, Granite takes new prompts at its next start. */
+/** Changes the direction: automatic, es-en or en-es. The translator loads any pair it lacks; Granite takes it at its next start. */
 async function setDir(d) {
-  if (d === dir || source) return;
+  if (d === dir || source || !DIRS.includes(d)) return;
   dir = d;
   localStorage.setItem('oye-dir', dir);
   showDir();
   if (translator) {
-    translator.terminate(); translator = null; translatorReady = null;
-    say(`Loading the ${LANGS[fromLang()].name} to ${LANGS[toLang()].name} translator…`);
-    try { await loadTranslator(); say(''); } catch { /* said already */ }
+    say('Loading the translator…');
+    try { await addPairs(); say(''); } catch { /* said already */ }
   }
 }
+const nextDir = () => DIRS[(DIRS.indexOf(dir) + 1) % DIRS.length];
 
 function setRunning(on) {
   $('#dirBtn').disabled = on;
@@ -548,7 +585,7 @@ $('#micBtn').addEventListener('click', () => start('mic'));
 $('#tabBtn').addEventListener('click', () => start('tab'));
 $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) start('file', f); });
 $('#stopBtn').addEventListener('click', stop);
-$('#dirBtn').addEventListener('click', () => setDir(dir === 'es-en' ? 'en-es' : 'es-en'));
+$('#dirBtn').addEventListener('click', () => setDir(nextDir()));
 $('#keywords').addEventListener('change', (e) => { for (const p of panes.values()) if (p.key === 'granite' && p.ready) p.worker.postMessage({ type: 'keywords', keywords: e.target.value }); });
 $('#saveBtn').addEventListener('click', downloadTranscript);
 $('#clearBtn').addEventListener('click', () => { for (const p of panes.values()) { p.lines.replaceChildren(); p.count = 0; } });
@@ -576,7 +613,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'm' && !$('#micBtn').disabled && !source) start('mic');
   else if (e.key === 't' && !$('#tabBtn').disabled && !source) start('tab');
   else if (e.key === 'f' && !$('#file').disabled && !source) $('#file').click();
-  else if (e.key === 'd' && !source) setDir(dir === 'es-en' ? 'en-es' : 'es-en');
+  else if (e.key === 'd' && !source) setDir(nextDir());
   else if (e.key === 'Escape') setMenuOpen(false);
 });
 

@@ -21,9 +21,17 @@ MDX-Net model by Kimberley Jensen from [Ultimate Vocal Remover](https://github.c
 captions come about 2.6 s later. Over a song it helps a lot (see Checks); on plain speech it only adds
 the delay. The waveform then shows the vocals, as the engines hear them.
 
-The direction button by the name (or `d`) switches to **English → español**: Voxtral hears either
-language as it is, OPUS-MT swaps to [en-es](https://huggingface.co/Xenova/opus-mt-en-es), and Granite
-gets the English prompts (it translates English to Spanish itself).
+The direction button by the name (or `d`) goes round **español ⇄ English** (automatic, the default),
+**español → English** and **English → español**. Automatic reads each line's language from its text
+(`lang.js`: the share of each language's most common words, word endings, and ñ, accents, ¿ ¡, with a
+capitalised name's accents counting less) and translates it into the other, so a conversation in both
+languages works without touching anything; each line shows an ES or EN tag. A line too short to tell
+("OK", "Sí") takes the language of the one before. On the 428 lines of our test transcripts (Voxtral and
+Granite, Spanish and English, speech and songs) it was wrong on 3, two of them a bare name, and unsure
+on 17, which took the line before's. Voxtral hears either language as it is; OPUS-MT keeps both
+[es-en](https://huggingface.co/Xenova/opus-mt-es-en) and [en-es](https://huggingface.co/Xenova/opus-mt-en-es)
+loaded in automatic. Granite, in automatic, transcribes a piece first and then asks for its
+translation into the other language, so its lines show what was said before the translation.
 
 ## Use
 

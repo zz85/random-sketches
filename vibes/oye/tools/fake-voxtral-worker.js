@@ -9,6 +9,8 @@ const WORDS = ('Buenas tardes a todos. Hoy vamos a hablar de la música popular 
   'de músicos. ¿Quién no conoce sus canciones? Gracias a la vida, que me ha dado tanto.').split(' ');
 const ENGLISH = ('Good afternoon everyone. Today we are going to talk about the popular music of Chile, ' +
   'and about an artist who collected it all over the country. Violeta Parra was born in the south.').split(' ');
+// two people: one asks in Spanish, the other answers in English
+const MIXED = '¿Dónde está la estación de tren, por favor? It is just down the street, on the left. Muchas gracias, eres muy amable. You are welcome, have a nice day.'.split(' ');
 let words = WORDS;
 let heard = 0, said = 0, run = 0, ended = false;
 const SR = 16000;
@@ -31,7 +33,8 @@ self.onmessage = (e) => {
       postMessage({ type: 'progress', loaded, total, files: 3 });
       if (loaded >= total) { clearInterval(tick); postMessage({ type: 'ready', dtype: 'fake', ms: 400 }); }
     }, 100);
-  } else if (m.type === 'start') { heard = 0; said = 0; ended = false; run++; words = m.dir === 'en-es' ? ENGLISH : WORDS; }
+  } else if (m.type === 'start') { heard = 0; said = 0; ended = false; run++; words = m.dir === 'en-es' ? ENGLISH : m.dir === 'auto' && self.mixed ? MIXED : WORDS; }
+  else if (m.type === 'mixed') self.mixed = true;
   else if (m.type === 'audio') {
     heard += m.samples.length;
     speak(false);

@@ -1,7 +1,7 @@
 // Runs the real models in Node on the CPU over a WAV file, through the same code the browser runs
 // (voxtral.js, segment.js), with the audio fed at `--speed` times real time (0 = as fast as it can).
 //   npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2
-//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir es-en|en-es] [--separate [--source file44.wav]]
+//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir auto|es-en|en-es] [--separate [--source file44.wav]]
 // --separate takes the vocals out of the music first (separator.js, as the page's "Vocals only"),
 // from the 44.1 kHz stereo source of the same audio: --source, else file44.wav beside file.wav.
 // That needs onnxruntime-node too (npm i --prefix /tmp/oye-node onnxruntime-node); see tools/separate.mjs.
@@ -13,6 +13,7 @@ import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { AudioBuffer16k, runVoxtral, SR } from '../voxtral.js';
 import { Segmenter } from '../segment.js';
+import { LangTracker } from '../lang.js';
 import { runGranite } from '../granite.js';
 import { MODELS } from '../assets.js';
 import { readWav } from './wav.mjs';
@@ -23,7 +24,7 @@ const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] :
 const file = args.find((a) => a.endsWith('.wav'));
 const speed = Number(opt('--speed', '0'));
 const engine = opt('--engine', 'voxtral');
-const dir = opt('--dir', 'es-en');   // es-en or en-es
+const dir = opt('--dir', 'es-en');   // auto, es-en or en-es
 const lib = process.env.TRANSFORMERS || '/tmp/oye-node/node_modules/@huggingface/transformers/dist/transformers.node.mjs';
 const T = await import(pathToFileURL(lib).href);
 T.env.cacheDir = process.env.HF_CACHE || '/tmp/oye-node/cache';
@@ -48,12 +49,16 @@ console.log(`${path.basename(file)}: ${(samples.length / SR).toFixed(1)} s, engi
 
 const t0 = Date.now();
 const now = () => (Date.now() - t0) / 1000;
-const translator = engine === 'voxtral' && await T.pipeline('translation', MODELS.marian[dir].id, { revision: MODELS.marian[dir].revision, dtype: 'q8', device: 'cpu', session_options });
+const translators = {};
+if (engine === 'voxtral') for (const pair of dir === 'auto' ? ['es-en', 'en-es'] : [dir]) translators[pair] = await T.pipeline('translation', MODELS.marian[pair].id, { revision: MODELS.marian[pair].revision, dtype: 'q8', device: 'cpu', session_options });
+const tracker = new LangTracker();
 const lines = [];
 const seg = new Segmenter();
 async function commit(list) {
   for (const l of list) {
-    const [{ translation_text: en }] = await translator(l.text);
+    const from = dir === 'auto' ? tracker.of(l.text) : dir.split('-')[0];
+    const [{ translation_text: en }] = await translators[`${from}-${from === 'es' ? 'en' : 'es'}`](l.text);
+    l.from = from;
     lines.push({ ...l, en });
     console.log(`[${l.t.toFixed(1).padStart(5)}s @${now().toFixed(1)}s] ${l.text}\n          ${en}`);
   }
@@ -113,7 +118,7 @@ if (engine === 'granite') {
   await runGranite({
     model, processor, audio, shouldStop: () => false, keywords: () => opt('--keywords', ''), dir: () => dir,
     onLine: (l) => {
-      if (l.es == null) return;
+      if (l.es == null || l.en == null) return;
       lines.push({ text: l.es, en: l.en, t: l.t });
       console.log(`[${l.t.toFixed(1).padStart(5)}s +${l.dur.toFixed(1)}s, ${(l.ms / 1000).toFixed(1)} s to read @${now().toFixed(1)}s] ${l.es}\n          ${l.en}`);
     },

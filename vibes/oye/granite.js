@@ -9,6 +9,7 @@
  * line shows a few seconds after it was said, translated by the speech model itself.
  */
 import { SR, AudioBuffer16k } from './voxtral.js';
+import { LangTracker } from './lang.js';
 
 export const MIN_S = 2.5;     // a piece is at least this long before a pause ends it
 export const MAX_S = 9;       // and at most this long
@@ -19,6 +20,7 @@ const SILENT = 0.004;         // a piece quieter than this throughout is skipped
 const LANG = { es: 'Spanish', en: 'English' };
 /** The two prompts for a direction, es-en or en-es (IBM's preferred wording for each task). */
 export function prompts(dir = 'es-en') {
+  if (dir === 'auto') return { transcribe: 'transcribe the speech with proper punctuation and capitalization.' };
   const [from, to] = dir.split('-').map((k) => LANG[k]);
   return {
     translate: `translate the speech to ${to} with proper punctuation and capitalization.`,
@@ -69,12 +71,14 @@ export class Chunker {
 
 /**
  * Reads pieces until shouldStop() or the audio has ended and been read.
- * onLine({ key, en, t, dur, ms }) as a piece's English is ready, then again with its `es`.
+ * onLine({ key, en, t, dur, ms }) as a piece's translation is ready, then again with its `es` (what was
+ * said); in auto, `es` and its language `from` first, then again with `en`.
  */
 export async function runGranite(o) {
   const { model, processor, audio } = o;
   const wait = o.wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const ch = new Chunker(audio);
+  const tracker = new LangTracker();
   const tok = processor.tokenizer;
   const ask = async (prompt, samples) => {
     const text = tok.apply_chat_template([{ role: 'user', content: `<|audio|>${prompt}` }], { add_generation_prompt: true, tokenize: false });
@@ -97,12 +101,25 @@ export async function runGranite(o) {
     const kw = o.keywords?.() || '';
     const P = prompts(o.dir?.() || 'es-en');
     const key = p.a;
-    // the English first, so it shows as soon as it can; the Spanish fills in after
-    const en = await ask(withKeywords(P.translate, kw), samples);
-    const words = /[\p{L}\p{N}]/u.test(en);
-    if (words) o.onLine({ key, en, t: p.a / SR, dur: (p.b - p.a) / SR, ms: Date.now() - t0 });
-    const es = await ask(withKeywords(P.transcribe, kw), samples);
-    if (words || /[\p{L}\p{N}]/u.test(es)) o.onLine({ key, en, es, t: p.a / SR, dur: (p.b - p.a) / SR, ms: Date.now() - t0 });
+    const info = { key, t: p.a / SR, dur: (p.b - p.a) / SR };
+    const has = (x) => /[\p{L}\p{N}]/u.test(x);
+    if (o.dir?.() === 'auto') {
+      // auto: what was said first, then its language picks the translation's
+      const es = await ask(withKeywords(P.transcribe, kw), samples);
+      if (has(es)) {
+        const from = tracker.of(es), to = from === 'es' ? 'en' : 'es';
+        o.onLine({ ...info, es, from, ms: Date.now() - t0 });
+        const en = await ask(withKeywords(prompts(`${from}-${to}`).translate, kw), samples);
+        o.onLine({ ...info, es, en, from, ms: Date.now() - t0 });
+      }
+    } else {
+      // the translation first, so it shows as soon as it can; what was said fills in after
+      const en = await ask(withKeywords(P.translate, kw), samples);
+      const words = has(en);
+      if (words) o.onLine({ ...info, en, ms: Date.now() - t0 });
+      const es = await ask(withKeywords(P.transcribe, kw), samples);
+      if (words || has(es)) o.onLine({ ...info, en, es, ms: Date.now() - t0 });
+    }
     o.onStatus?.({ type: 'lag', lag: (audio.length - p.b) / SR });
   }
   o.onStatus?.({ type: 'done' });

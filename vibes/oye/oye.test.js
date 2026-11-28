@@ -133,3 +133,42 @@ test('the resampler takes the device rate to 44.1 kHz: a tone stays the same ton
   for (let j = 200; j < y.length - 200; j++) err = Math.max(err, Math.abs(y[j] - Math.sin(2 * Math.PI * f * j / SR_IN)));
   assert.ok(err < 1e-3, `max error ${err}`);
 });
+
+import { detect, LangTracker } from './lang.js';
+
+test('the language of a line, from its words and marks', () => {
+  const es = ['Fue miembro de la prolífica familia Parra.', 'y divulgadora de la música popular en su país.', '¿Quién no conoce sus canciones?',
+    'ya no estoy atado, me voy a divertir', 'tengo la camisa negra'];
+  const en = ['And that would happen every single paper.', "So I'd start off light.", 'I knew for a paper like that, my normal workflow was not an option.',
+    'This is how the year would go.', 'Baby, I love you tonight'];
+  for (const t of es) assert.equal(detect(t).lang, 'es', t);
+  for (const t of en) assert.equal(detect(t).lang, 'en', t);
+  // a name with an accent in an English line is no Spanish
+  assert.equal(detect('He grew up in San Fabián with his family.').lang, 'en');
+  // too little to tell
+  assert.equal(detect('OK').lang, null);
+  assert.equal(detect('Violeta Parra').lang, null);
+});
+
+test('a line too short to tell takes the language of the one before', () => {
+  const t = new LangTracker('es');
+  assert.equal(t.of('I was a government major, which means I had to write a lot of papers.'), 'en');
+  assert.equal(t.of('OK.'), 'en');
+  assert.equal(t.of('Muchas gracias por todo, de verdad.'), 'es');
+  assert.equal(t.of('Sí.'), 'es');
+});
+
+import { messages, clean } from './rewrite.js';
+
+test('the LLM prompt holds the context and the line, and a bad reply keeps the draft', () => {
+  const m = messages({ from: 'es', to: 'en', text: 'Fue miembro de la familia Parra.', context: [{ text: 'Violeta Parra fue una artista chilena.', tr: 'Violeta Parra was a Chilean artist.' }], keywords: 'Violeta Parra' });
+  assert.match(m[0].content, /Spanish to English/);
+  assert.match(m[1].content, /Earlier lines:\nVioleta Parra fue una artista chilena\.\n  = Violeta Parra was a Chilean artist\./);
+  assert.match(m[1].content, /LINE: Fue miembro de la familia Parra\.$/);
+  const d = 'He was a member of the Parra family.';
+  assert.equal(clean('Translation: "She was a member of the Parra family."', d, 'es'), 'She was a member of the Parra family.');
+  assert.equal(clean('<think>hm</think>She was a member.\nNote: ...', d, 'es'), 'She was a member.');
+  assert.equal(clean('Fue miembro de la familia Parra.', d, 'es'), d);    // copied, not translated
+  assert.equal(clean('', d, 'es'), d);
+  assert.equal(clean('Violeta Parra was a Chilean artist, and she was a member of the Parra family.', d, 'es', 'Violeta Parra was a Chilean artist.'), d);   // ran the line before in
+});

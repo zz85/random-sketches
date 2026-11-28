@@ -164,6 +164,10 @@ wav(mic, 30, 48000);
     await ev(`(() => { const c = document.querySelectorAll('#engines input')[1]; c.click(); })()`);
     check('unticking Granite removes its column', await ev(`document.querySelectorAll('.pane').length === 1 && document.querySelector('#keywords').hidden && localStorage.getItem('oye-engines') === 'voxtral'`));
 
+    // the direction: automatic by default, then es-en, then en-es
+    check('the direction is automatic by default, each line tagged with its language', await ev(`window.oye.dir === 'auto' && document.querySelector('#dirBtn').textContent === 'español ⇄ English' && getComputedStyle(document.querySelector('.line .tag')).display !== 'none'`));
+    await ev(`document.querySelector('#dirBtn').click()`);
+    check('then Spanish to English', await ev(`window.oye.dir === 'es-en' && getComputedStyle(document.querySelector('.line .tag')).display === 'none'`));
     // English to Spanish: the other translator, and Granite's prompts follow the direction
     await ev(`document.querySelector('#dirBtn').click()`);
     await waitFor(() => ev(`document.querySelector('#status').textContent === ''`), 240000);
@@ -177,8 +181,21 @@ wav(mic, 30, 48000);
     const E = await lines();
     check('English is translated to Spanish', /buenas tardes/i.test(E[0].en) && /m[uú]sica/i.test(E.map((l) => l.en).join(' ')), JSON.stringify(E.slice(0, 2)));
     await shot('en-es');
-    await ev(`window.oye.setDir('es-en')`);
+
+    // automatic: a conversation in both languages, each line translated into the other
+    await ev(`window.oye.setDir('auto')`);
     await waitFor(() => ev(`document.querySelector('#status').textContent === ''`), 60000);
+    await ev(`window.oye.panes.get('voxtral').worker.postMessage({ type: 'mixed' }); document.querySelector('#clearBtn').click()`);
+    const docA = await b.send('DOM.getDocument', {});
+    const inputA = await b.send('DOM.querySelector', { nodeId: docA.result.root.nodeId, selector: '#file' });
+    await b.send('DOM.setFileInputFiles', { nodeId: inputA.result.nodeId, files: [song] });
+    await waitFor(async () => (await ev(`!window.oye.source && ![...window.oye.panes.values()].some((p) => p.running)`)), 40000);
+    await waitFor(async () => (await lines()).length >= 4 && (await lines()).every((l) => !l.pending), 30000);
+    const M = await ev(`[...document.querySelectorAll('.pane .line')].map((l) => ({ from: l.dataset.from, said: l.querySelector('.es span').textContent, tr: l.querySelector('.en').textContent }))`);
+    check('auto: each line in its own language, translated into the other', M.map((l) => l.from).join() === 'es,en,es,en'
+      && /station/i.test(M[0].tr) && /calle|izquierda/i.test(M[1].tr) && /thank/i.test(M[2].tr) && /bienvenid|nada|día/i.test(M[3].tr), JSON.stringify(M));
+    await shot('auto');
+    await ev(`window.oye.panes.get('voxtral').worker.postMessage({ type: 'start', dir: 'es-en' })`);
 
     // vocals only: the separator loads on WASM (no GPU here), and the engines hear its vocals
     check('vocals only is off by default', await ev(`!document.querySelector('#vocals').checked && !window.oye.sep.worker`));

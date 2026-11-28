@@ -66,10 +66,15 @@ button.stop { background: var(--red); color: #200; border-color: var(--red); fon
 .line .es, .live .es { font-size: var(--es); color: var(--muted); margin-top: 3px; }
 .line .es time { font-variant-numeric: tabular-nums; font-size: 11px; opacity: 0.7; margin-right: 8px; }
 body.no-es .line .es, body.no-es .live .es { display: none; }
+.line .tag { display: none; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; color: var(--muted); border: 1px solid #333843; border-radius: 4px; padding: 0 4px; margin-right: 6px; vertical-align: 2px; }
+html[data-dir="auto"] .line .tag { display: inline-block; }
+.line[data-from="en"] .tag { color: #9cc4ff; border-color: #2c3d57; }
 body[data-align="center"] .line, body[data-align="center"] .live { text-align: center; }
 body[data-align="center"] .lines, body[data-align="center"] .live { padding-left: max(18px, calc(50% - 30em)); padding-right: max(18px, calc(50% - 30em)); }
 /* centred, the time sits after the words, out of the way, and shows on hover */
-body[data-align="center"] .line .es { display: flex; flex-direction: row-reverse; justify-content: center; gap: 8px; }
+body[data-align="center"] .line .es { display: flex; justify-content: center; align-items: baseline; gap: 8px; }
+body[data-align="center"] .line .es .tag { margin: 0; }
+body[data-align="center"] .line .es time { order: 3; }
 body[data-align="center"] .line .es time { margin: 0; align-self: center; opacity: 0; transition: opacity 0.15s; }
 body[data-align="center"] .line:hover .es time { opacity: 0.7; }
 body.no-es[data-align="center"] .line .es { display: none; }
