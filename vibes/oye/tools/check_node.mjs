@@ -1,7 +1,7 @@
 // Runs the real models in Node on the CPU over a WAV file, through the same code the browser runs
 // (voxtral.js, segment.js), with the audio fed at `--speed` times real time (0 = as fast as it can).
 //   npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2
-//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir auto|es-en|en-es] [--separate [--source file44.wav]]
+//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir auto|es-en|en-es] [--separate [--source file44.wav]] [--rewrite]
 // --separate takes the vocals out of the music first (separator.js, as the page's "Vocals only"),
 // from the 44.1 kHz stereo source of the same audio: --source, else file44.wav beside file.wav.
 // That needs onnxruntime-node too (npm i --prefix /tmp/oye-node onnxruntime-node); see tools/separate.mjs.
@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { AudioBuffer16k, runVoxtral, SR } from '../voxtral.js';
 import { Segmenter } from '../segment.js';
 import { LangTracker } from '../lang.js';
+import { messages, clean } from '../rewrite.js';
 import { runGranite } from '../granite.js';
 import { MODELS } from '../assets.js';
 import { readWav } from './wav.mjs';
@@ -52,6 +53,8 @@ const now = () => (Date.now() - t0) / 1000;
 const translators = {};
 if (engine === 'voxtral') for (const pair of dir === 'auto' ? ['es-en', 'en-es'] : [dir]) translators[pair] = await T.pipeline('translation', MODELS.marian[pair].id, { revision: MODELS.marian[pair].revision, dtype: 'q8', device: 'cpu', session_options });
 const tracker = new LangTracker();
+// --rewrite: the context-aware second pass (rewrite.js) after OPUS-MT, as the page's option runs it
+const rewriter = args.includes('--rewrite') && await T.pipeline('text-generation', MODELS.rewrite.id, { revision: MODELS.rewrite.revision, dtype: 'q4', device: 'cpu', session_options });
 const lines = [];
 const seg = new Segmenter();
 async function commit(list) {
@@ -59,6 +62,13 @@ async function commit(list) {
     const from = dir === 'auto' ? tracker.of(l.text) : dir.split('-')[0];
     const [{ translation_text: en }] = await translators[`${from}-${from === 'es' ? 'en' : 'es'}`](l.text);
     l.from = from;
+    if (rewriter) {
+      const to = from === 'es' ? 'en' : 'es';
+      const context = lines.slice(-4).map((x) => ({ text: x.text, tr: x.en }));
+      const out = await rewriter(messages({ from, to, text: l.text, context, keywords: opt('--keywords', '') }), { max_new_tokens: 96, do_sample: false, tokenizer_encode_kwargs: { enable_thinking: false } });
+      const tr = clean(out[0].generated_text.at(-1).content, en, from, context.at(-1)?.tr);
+      if (tr !== en) { console.log(`          (OPUS-MT: ${en})`); lines.push({ ...l, en: tr, opus: en }); console.log(`[${l.t.toFixed(1).padStart(5)}s] ${l.text}\n          ${tr}`); continue; }
+    }
     lines.push({ ...l, en });
     console.log(`[${l.t.toFixed(1).padStart(5)}s @${now().toFixed(1)}s] ${l.text}\n          ${en}`);
   }

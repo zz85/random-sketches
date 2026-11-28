@@ -91,6 +91,52 @@ function addPairs() {
   return translatorReady;
 }
 
+// ---------- context-aware second pass (rewrite-worker.js) ----------
+
+let rewriter = null, rewriterReady = false;
+const rewrites = new Map();   // job id -> callback
+function loadRewriter() {
+  if (rewriter) return;
+  rewriter = new Worker(params.get('rewriteWorker') || './rewrite-worker.js', { type: 'module' });
+  const files = new Map();
+  rewriter.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === 'progress') {
+      files.set(m.file, [m.loaded, m.total]);
+      let l = 0, t = 0; for (const [a, b] of files.values()) { l += a; t += b; }
+      $('#rewriteRow .size').textContent = `${fmtBytes(l)} of ${fmtBytes(t)}`;
+    } else if (m.type === 'ready') { rewriterReady = true; $('#rewriteRow .size').textContent = `ready · ${m.device}`; }
+    else if (m.type === 'rewritten' || m.type === 'skipped') { const cb = rewrites.get(m.id); rewrites.delete(m.id); if (m.type === 'rewritten') cb?.(m.tr); }
+    else if (m.type === 'error') { say(`Context-aware translation: ${m.message}`, 'error'); dropRewriter(); $('#rewriteOpt').checked = false; }
+  };
+  rewriter.postMessage({ type: 'load' });
+}
+function dropRewriter() {
+  rewriter?.terminate(); rewriter = null; rewriterReady = false; rewrites.clear();
+  $('#rewriteRow .size').textContent = '470 MB';
+}
+
+/** Sends a finished line to the second pass, with the lines before it in its pane as context. */
+function refine(row, text, draft, from) {
+  if (!rewriterReady) return;
+  const context = [];
+  for (let r = row.previousElementSibling; r && context.length < 4; r = r.previousElementSibling) {
+    if (!r.classList.contains('line')) break;   // a divider: another run, another talk
+    const en = r.querySelector('.en');
+    if (en.classList.contains('pending')) continue;
+    context.unshift({ text: r.querySelector('.es span').textContent, tr: en.textContent });
+  }
+  const id = ++jobId;
+  const enEl = row.querySelector('.en');
+  rewrites.set(id, (tr) => {
+    if (!tr || tr === enEl.textContent) return;
+    enEl.title = `First translation: ${enEl.textContent}`;
+    enEl.textContent = tr;
+    enEl.classList.add('refined');
+  });
+  rewriter.postMessage({ type: 'rewrite', id, from, to: other(from), text, draft, context, keywords: $('#keywords').value });
+}
+
 function translate(text, draft, cb, from) {
   const id = ++jobId;
   translations.set(id, cb);
@@ -149,7 +195,7 @@ function commitLines(pane, list) {
   for (const l of list) {
     const from = lineLang(pane, l.text);
     const enEl = addLine(pane, l.text, l.t, null, from);
-    translate(l.text, false, (en) => { enEl.textContent = en; enEl.classList.remove('pending'); }, from);
+    translate(l.text, false, (en) => { enEl.textContent = en; enEl.classList.remove('pending'); refine(enEl.parentElement, l.text, en, from); }, from);
   }
   if (list.length) { pane.draftFor = ''; setLive(pane, pane.seg.tail, ''); }
 }
@@ -577,6 +623,13 @@ function dropEngine(key) {
   if (![...panes.values()].some((q) => ENGINES[q.key].stream) && translator) { translator.terminate(); translator = null; translatorReady = null; }
 }
 
+$('#rewriteOpt').checked = localStorage.getItem('oye-rewrite') === '1' || params.get('rewrite') === '1';
+$('#rewriteOpt').addEventListener('change', (e) => {
+  localStorage.setItem('oye-rewrite', e.target.checked ? '1' : '0');
+  if (e.target.checked) loadRewriter(); else dropRewriter();
+});
+if ($('#rewriteOpt').checked && (navigator.gpu || params.has('nogpucheck'))) loadRewriter();
+
 function setEngineToggles() { for (const cb of document.querySelectorAll('#engines input')) cb.disabled = !!source; }
 
 // ---------- controls ----------
@@ -633,4 +686,4 @@ else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };
+window.oye = { get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };

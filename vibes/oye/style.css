@@ -63,6 +63,8 @@ button.stop { background: var(--red); color: #200; border-color: var(--red); fon
 .line { padding: 8px 0; border-bottom: 1px solid #1c1f25; }
 .line .en, .live .en { font-size: var(--en); line-height: 1.25; font-weight: 550; }
 .line .en.pending { color: var(--muted); }
+.line .en.refined { animation: refined 1.2s ease-out; }
+@keyframes refined { from { color: var(--accent); } to { color: inherit; } }
 .line .es, .live .es { font-size: var(--es); color: var(--muted); margin-top: 3px; }
 .line .es time { font-variant-numeric: tabular-nums; font-size: 11px; opacity: 0.7; margin-right: 8px; }
 body.no-es .line .es, body.no-es .live .es { display: none; }

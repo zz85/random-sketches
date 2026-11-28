@@ -127,7 +127,7 @@ wav(mic, 30, 48000);
     await b.send('Emulation.clearDeviceMetricsOverride', {});
 
     // both engines side by side on the same file
-    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/oye/?nogpucheck&voxtralWorker=./tools/fake-voxtral-worker.js&graniteWorker=./tools/fake-granite-worker.js&engines=voxtral,granite` });
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/oye/?nogpucheck&voxtralWorker=./tools/fake-voxtral-worker.js&rewriteWorker=./tools/fake-rewrite-worker.js&graniteWorker=./tools/fake-granite-worker.js&engines=voxtral,granite` });
     await waitFor(() => ev(`!!document.querySelector('.pane')`), 10000);
     await ev(`document.querySelector('#moreBtn').click()`);
     await shot('menu');
@@ -195,6 +195,20 @@ wav(mic, 30, 48000);
     check('auto: each line in its own language, translated into the other', M.map((l) => l.from).join() === 'es,en,es,en'
       && /station/i.test(M[0].tr) && /calle|izquierda/i.test(M[1].tr) && /thank/i.test(M[2].tr) && /bienvenid|nada|día/i.test(M[3].tr), JSON.stringify(M));
     await shot('auto');
+
+    // the context-aware second pass, from the menu: each finished line is sent again with the lines before it
+    await ev(`(() => { const c = document.querySelector('#rewriteOpt'); c.click(); })()`);
+    await waitFor(() => ev(`window.oye.rewriterReady`), 20000);
+    await ev(`document.querySelector('#clearBtn').click()`);
+    const docR = await b.send('DOM.getDocument', {});
+    const inputR = await b.send('DOM.querySelector', { nodeId: docR.result.root.nodeId, selector: '#file' });
+    await b.send('DOM.setFileInputFiles', { nodeId: inputR.result.nodeId, files: [song] });
+    await waitFor(async () => (await ev(`!window.oye.source && ![...window.oye.panes.values()].some((p) => p.running)`)), 40000);
+    await waitFor(() => ev(`document.querySelectorAll('.line .en.refined').length >= 4`), 20000);
+    const R = await ev(`[...document.querySelectorAll('.pane .line .en')].map((e) => ({ tr: e.textContent, first: e.title }))`);
+    check('context-aware translation updates each line, with the lines before it', /\[ctx 0\]$/.test(R[0].tr) && /\[ctx [1-4]\]$/.test(R.at(-1).tr) && R[0].first.startsWith('First translation: '), JSON.stringify(R.slice(0, 2)));
+    await ev(`(() => { const c = document.querySelector('#rewriteOpt'); c.click(); })()`);
+    check('and it is kept off once unticked', await ev(`!window.oye.rewriterReady && localStorage.getItem('oye-rewrite') === '0'`));
     await ev(`window.oye.panes.get('voxtral').worker.postMessage({ type: 'start', dir: 'es-en' })`);
 
     // vocals only: the separator loads on WASM (no GPU here), and the engines hear its vocals

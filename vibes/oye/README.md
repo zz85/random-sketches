@@ -21,6 +21,20 @@ MDX-Net model by Kimberley Jensen from [Ultimate Vocal Remover](https://github.c
 captions come about 2.6 s later. Over a song it helps a lot (see Checks); on plain speech it only adds
 the delay. The waveform then shows the vocals, as the engines hear them.
 
+**Context-aware translation** (the ⋯ menu, off by default, 470 MB) runs a second pass with
+[Qwen3.5 0.8B](https://huggingface.co/onnx-community/Qwen3.5-0.8B-Text-ONNX): each finished line is
+translated again with the four lines before it and any keywords in view (`rewrite.js`), and the line
+updates in place a moment later (hover it for OPUS-MT's first translation). Replies that copy the line,
+run the line before into it, or come back far longer than OPUS-MT's are dropped. It fixes what OPUS-MT
+can't see from one line: on the Violeta Parra clip "Fue miembro…" and "Su contribución…" become "She
+was a member…" and "Her contribution…", and on the TED talk "paper" becomes "trabajo" instead of
+"periódico". It also rewrites lines that were fine, sometimes worse ("en América del Sur" became "In
+the southern hemisphere"; "That would be the plan" became "Es la planificación que se proponía"), which
+is why it is an option. A slow device skips lines (they keep OPUS-MT's) rather than fall behind.
+`tools/rewrite_eval.mjs` scores models on nine lines that need context: OPUS-MT alone 3, Qwen3.5 0.8B
+7 to 8, LFM2.5 350M 2, LFM3 1.7B 0 (it copied the line); giving the model OPUS-MT's translation as a
+draft made every model copy it.
+
 The direction button by the name (or `d`) goes round **español ⇄ English** (automatic, the default),
 **español → English** and **English → español**. Automatic reads each line's language from its text
 (`lang.js`: the share of each language's most common words, word endings, and ñ, accents, ¿ ¡, with a
