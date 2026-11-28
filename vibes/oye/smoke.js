@@ -121,6 +121,20 @@ wav(mic, 30, 48000);
     check('each new translation is read aloud, in order', spoken.length >= 2 && spoken.every((x, i) => x.text === mL[i].en), JSON.stringify(spoken.map((x) => x.text)));
     await ev(`document.querySelector('#speakBtn').click()`);
     check('the read-aloud button turns off', await ev(`document.querySelector('#speakBtn').getAttribute('aria-pressed') === 'false' && localStorage.getItem('oye-speak') === '0'`));
+    // Supertonic 2 on this device (real model on WASM, from Hugging Face on the first run)
+    await ev(`window.oye.setSpeakEngine('supertonic')`);
+    await waitFor(() => ev(`window.oye.voices.supertonic.loaded`), 300000);
+    check('Supertonic loads, with its ten voices', await ev(`document.querySelector('#speakState').textContent === 'ready' && document.querySelectorAll('#voice-es option').length === 11`));
+    await ev(`document.querySelector('.line .en').click()`);
+    await waitFor(() => ev(`!!window.oye.voices.supertonic.last`), 60000);
+    const st = await ev(`window.oye.voices.supertonic.last`);
+    check('Supertonic reads a tapped line', st.text === (await lines())[0].en && st.lang === 'en' && st.seconds > 0.5 && st.seconds < 6, JSON.stringify(st));
+    await ev(`(() => { window.oye.voices.supertonic.last = null; const s = document.querySelector('#voice-en'); s.value = 'M2'; s.dispatchEvent(new Event('change')); })()`);
+    await ev(`window.oye.speaker.say('Hoy vamos a hablar de la música popular de Chile.', 'es')`);
+    await waitFor(() => ev(`!!window.oye.voices.supertonic.last`), 60000);
+    const st2 = await ev(`window.oye.voices.supertonic.last`);
+    check('Supertonic reads Spanish, and each language keeps its voice', st2.lang === 'es' && st2.voice === '' && await ev(`localStorage.getItem('oye-voice-supertonic-en') === 'M2'`), JSON.stringify(st2));
+    await ev(`window.oye.speaker.stop(); window.oye.setSpeakEngine('system')`);
     check('the microphone is heard, and Stop finishes it', (await lines()).length >= before + 2 && await ev(`!!document.querySelector('.divider')`));
 
     // text size and the Spanish toggle

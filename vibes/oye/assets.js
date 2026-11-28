@@ -29,3 +29,11 @@ export const SEPARATOR = {
   frames: 128,   // window length in STFT frames (README: "How it is built")
   url(name) { return `https://huggingface.co/${this.id}/resolve/${this.revision}/${name}`; },
 };
+
+// read aloud on this device: Supertonic 2 (Supertone, OpenRAIL), 5 languages, 10 preset voices
+export const TTS = {
+  id: 'onnx-community/Supertonic-TTS-2-ONNX', revision: '68d4d9420d0e0e51d14656e1ec5c9b091490b49e',
+  langs: ['en', 'ko', 'es', 'pt', 'fr'], voices: ['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5'],
+  steps: 5,   // denoising steps: 5 is the model card's default; more is slower, a little cleaner
+  size: '260 MB',
+};

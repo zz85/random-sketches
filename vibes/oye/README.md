@@ -77,6 +77,17 @@ Needs WebGPU: Chrome or Edge on a desktop, or Safari 26. Voxtral uses `q4f16` wh
 `shader-f16`, otherwise `q4` (3.2 GB). Granite's ONNX build only ships fp16 weights, so it needs
 `shader-f16`. Both together want about 5 GB of GPU memory.
 
+**Read aloud**: the speaker button (or `r`) reads each translation once it is finished, from the first
+column; tap any line to hear it again. Lines come faster than a voice reads, so only the newest two
+wait their turn. The voices, chosen in the ⋯ menu with a voice per language and a speed:
+- **Built-in**: the browser's own voices, nothing to download. They are as good as the system's: Apple's
+  Premium and Enhanced voices (System Settings > Accessibility > Spoken Content), Edge's Natural ones
+  and Chrome's Google ones (online) are good; the rest are flat.
+- **Supertonic 2**, on this device: 260 MB once, then offline, ten voices that read Spanish and English
+  alike everywhere. It runs on WASM next to the speech model and makes a line in about half the time
+  it takes to say, starting on the next line while one is read.
+With the microphone, use headphones: from the speakers, the reading is heard and captioned again.
+
 ## How it is built
 
 - `audio.js`: the sources, through an AudioWorklet at the device's rate that resamples to 16 kHz mono in 100 ms pieces. (A 16 kHz AudioContext would play files back muffled, and Firefox refuses to connect a microphone to one.) With Vocals only it sends 100 ms stereo pieces at the device's rate instead.

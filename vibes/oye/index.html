@@ -43,10 +43,11 @@
         <label class="engine" id="rewriteRow"><input id="rewriteOpt" type="checkbox"><span class="name">Context-aware <select id="rewriteModel" title="The model: 2B is better, 0.8B is a third the size"><option value="2b">Qwen3.5 2B</option><option value="0.8b">Qwen3.5 0.8B</option></select></span><span class="size">1.4 GB</span><span class="what">A small LLM translates each finished line again with the lines before it in view, for the right pronouns and word senses. Lines update a moment after they show; hover one to see the first translation.</span></label>
         <div class="head">Read aloud</div>
         <div class="speakopts">
+          <label>Voices <select id="speakEngine"><option value="system">Built-in (this system's)</option><option value="supertonic">Supertonic 2, on this device</option></select><span id="speakState" class="state"></span></label>
           <label>Spanish voice <select id="voice-es"></select></label>
           <label>English voice <select id="voice-en"></select></label>
           <label>Speed <input id="speakRate" type="range" min="0.7" max="1.8" step="0.1" value="1"><output id="speakRateOut">1.0×</output></label>
-          <p class="small">🔊 reads each translation as it is finished, from the first column; tap a line to hear it again. The best voices are Apple's Premium and Enhanced ones (System Settings &gt; Accessibility &gt; Spoken Content), Edge's Natural ones and Chrome's Google ones. With the microphone, use headphones.</p>
+          <p class="small">The speaker button in the bar reads each translation as it is finished, from the first column; tap a line to hear it again. Built-in voices depend on the system: the good ones are Apple's Premium and Enhanced voices (System Settings &gt; Accessibility &gt; Spoken Content), Edge's Natural ones and Chrome's Google ones. Supertonic 2 downloads once and sounds the same everywhere. With the microphone, use headphones.</p>
         </div>
         <p class="small">Load a second engine to compare the two side by side on the same sound. Each downloads once and is kept on this device.</p>
       </div>

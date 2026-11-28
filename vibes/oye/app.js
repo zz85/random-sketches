@@ -19,7 +19,8 @@ import { startSource } from './audio.js';
 import { Segmenter } from './segment.js';
 import { detect, LangTracker } from './lang.js';
 import { SEPARATOR, MODELS } from './assets.js';
-import { Speaker } from './speak.js';
+import { Speaker, systemVoices, supertonicVoices } from './speak.js';
+import { TTS } from './assets.js';
 
 const ENGINES = {
   voxtral: {
@@ -157,9 +158,29 @@ function translate(text, draft, cb, from) {
 
 // ---------- read aloud ----------
 
-const speaker = new Speaker();
+// the voices: the system's (nothing to download) or Supertonic 2 on this device (TTS.size, once)
+const VOICES = {
+  system: systemVoices,
+  supertonic: supertonicVoices({ worker: params.get('ttsWorker') || './tts-worker.js', voices: TTS.voices, size: TTS.size, onstate: (t) => { $('#speakState').textContent = t; fillVoices(); } }),
+};
+const voiceKey = (engine, lang) => (engine === 'system' ? `oye-voice-${lang}` : `oye-voice-${engine}-${lang}`);
+let speakEngine = VOICES[localStorage.getItem('oye-speak-engine')] ? localStorage.getItem('oye-speak-engine') : 'system';
+const speaker = new Speaker(VOICES[speakEngine]);
 speaker.rate = Number(localStorage.getItem('oye-speak-rate')) || 1;
-speaker.voice = { es: localStorage.getItem('oye-voice-es') || '', en: localStorage.getItem('oye-voice-en') || '' };
+const loadVoicePrefs = () => { speaker.voice = { es: localStorage.getItem(voiceKey(speakEngine, 'es')) || '', en: localStorage.getItem(voiceKey(speakEngine, 'en')) || '' }; };
+loadVoicePrefs();
+
+function setSpeakEngine(engine) {
+  speaker.stop();
+  speakEngine = engine;
+  speaker.backend = VOICES[engine];
+  localStorage.setItem('oye-speak-engine', engine);
+  $('#speakEngine').value = engine;
+  loadVoicePrefs();
+  $('#speakState').textContent = engine === 'system' ? 'nothing to download' : VOICES[engine].loaded ? 'ready' : TTS.size;
+  fillVoices();
+  if (engine !== 'system') VOICES[engine].load().catch((err) => say(`Supertonic: ${err.message}`, 'error'));
+}
 speaker.onstart = (row) => row?.classList.add('speaking');
 speaker.onend = (row) => { for (const r of document.querySelectorAll('.line.speaking')) if (!row || r === row) r.classList.remove('speaking'); };
 
@@ -721,7 +742,7 @@ $('#keywords').addEventListener('change', (e) => { for (const p of panes.values(
 $('#saveBtn').addEventListener('click', downloadTranscript);
 $('#speakBtn').addEventListener('click', () => setSpeak(!speaker.on));
 for (const lang of ['es', 'en']) {
-  $(`#voice-${lang}`).addEventListener('change', (e) => { speaker.voice[lang] = e.target.value; localStorage.setItem(`oye-voice-${lang}`, e.target.value); });
+  $(`#voice-${lang}`).addEventListener('change', (e) => { speaker.voice[lang] = e.target.value; localStorage.setItem(voiceKey(speakEngine, lang), e.target.value); });
 }
 $('#speakRate').value = String(speaker.rate);
 $('#speakRateOut').textContent = `${speaker.rate.toFixed(1)}×`;
@@ -738,7 +759,11 @@ $('#panes').addEventListener('click', (e) => {
   speaker.stop();
   speaker.say(en.textContent, row.dataset.to, row);
 });
-if (speaker.backend.available()) { fillVoices(); speechSynthesis.addEventListener?.('voiceschanged', fillVoices); }
+$('#speakEngine').addEventListener('change', (e) => setSpeakEngine(e.target.value));
+if (systemVoices.available()) speechSynthesis.addEventListener?.('voiceschanged', fillVoices);
+// a saved Supertonic loads with the page; its sound starts on the first click (autoplay rules)
+setSpeakEngine(speakEngine);
+addEventListener('pointerdown', () => { if (speakEngine !== 'system' && VOICES[speakEngine].loaded) VOICES[speakEngine].load(); }, { once: true });
 setSpeak(localStorage.getItem('oye-speak') === '1' && speaker.backend.available());
 $('#clearBtn').addEventListener('click', () => { speaker.stop(); for (const p of panes.values()) { p.lines.replaceChildren(); p.count = 0; } });
 $('#showEs').addEventListener('change', (e) => document.body.classList.toggle('no-es', !e.target.checked));
@@ -786,4 +811,4 @@ else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { speaker, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };
+window.oye = { speaker, voices: VOICES, setSpeakEngine, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };

@@ -1,9 +1,11 @@
 /*
  * speak.js - reads the translations aloud. One queue of lines, spoken in order by a voice backend:
- *   system  the browser's own voices (Web Speech API): nothing to download, starts at once; how
- *           good they sound depends on the system (Apple's Premium / Enhanced voices, Edge's
- *           Natural ones and Chrome's Google voices are the good ones).
- * A backend has say(text, lang, opts) -> Promise (resolves when the line ends) and stop().
+ *   system      the browser's own voices (Web Speech API): nothing to download, starts at once; how
+ *               good they sound depends on the system (Apple's Premium / Enhanced voices, Edge's
+ *               Natural ones and Chrome's Google voices are the good ones).
+ *   supertonic  Supertonic 2 on this device (tts-worker.js), the same voices everywhere.
+ * A backend has say(text, lang, opts) -> Promise (resolves when the line ends) and stop(); one that
+ * makes its own sound also has prepare(text, lang, opts), which starts it as the line is queued.
  * Live captions come faster than a voice reads, so the queue keeps the newest few lines and drops
  * the older ones: what is read stays close to what is being said.
  */
@@ -65,7 +67,10 @@ export class Speaker {
   /** Adds a line to read; `item` is passed back to onstart / onend. */
   say(text, lang, item = null) {
     if (!text?.trim()) return;
-    this.queue.push({ text, lang, item });
+    const opts = { voice: this.voice[lang], rate: this.rate };
+    // a backend that makes the sound itself starts on it now, so it is ready when its turn comes
+    const prepared = this.backend.prepare?.(text, lang, opts);
+    this.queue.push({ text, lang, item, opts, prepared });
     while (this.queue.length > MAX_WAITING) this.queue.shift();
     this.next();
   }
@@ -76,7 +81,7 @@ export class Speaker {
     const job = this.queue.shift();
     const token = this.token;
     this.onstart?.(job.item);
-    try { await this.backend.say(job.text, job.lang, { voice: this.voice[job.lang], rate: this.rate }); } catch { /* the next line */ }
+    try { await this.backend.say(job.text, job.lang, { ...job.opts, prepared: job.prepared }); } catch { /* the next line */ }
     if (token !== this.token) return;   // stopped meanwhile: stop() reset the queue
     this.onend?.(job.item);
     this.busy = false;
@@ -91,4 +96,72 @@ export class Speaker {
     this.backend.stop();
     if (busy) this.onend?.(null);
   }
+}
+
+/**
+ * Supertonic 2 on this device (tts-worker.js): the same voice on every system, Spanish that sounds
+ * like Spanish where the system's voices don't, and offline once downloaded (TTS.size).
+ * `onstate(text)` hears how its download and loading go.
+ */
+export function supertonicVoices({ worker: url = './tts-worker.js', voices: names = [], size = '', onstate = null } = {}) {
+  let w = null, ready = null, ctx = null, id = 0, gen = 0, playing = null;
+  const jobs = new Map();
+  return {
+    name: 'Supertonic 2',
+    available: () => true,
+    loaded: false,
+    voices(lang) {
+      return names.map((v) => ({ voiceURI: v, name: `${v[0] === 'F' ? 'Female' : 'Male'} ${v.slice(1)}`, lang, localService: true }));
+    },
+    /** Starts the download and load; call it from a click, so its AudioContext may play. */
+    load() {
+      ctx ??= new AudioContext();
+      ctx.resume().catch(() => {});
+      if (ready) return ready;
+      w = new Worker(url, { type: 'module' });
+      const files = new Map();
+      ready = new Promise((resolve, reject) => {
+        w.onmessage = (e) => {
+          const m = e.data;
+          if (m.type === 'progress') {
+            files.set(m.file, [m.loaded, m.total]);
+            let l = 0, t = 0; for (const [a, b] of files.values()) { l += a; t += b; }
+            onstate?.(`${Math.round(l / 1e6)} of ${Math.round(t / 1e6)} MB`);
+          } else if (m.type === 'ready') { this.loaded = true; onstate?.('ready'); resolve(); }
+          else if (m.type === 'audio') { const cb = jobs.get(m.id); jobs.delete(m.id); cb?.(m); }
+          else if (m.type === 'error') { onstate?.(`error: ${m.message}`); ready = null; w.terminate(); w = null; reject(new Error(m.message)); }
+        };
+      });
+      onstate?.(`loading · ${size}`);
+      w.postMessage({ type: 'load' });
+      return ready;
+    },
+    /** Makes a line's sound: resolves to { samples, rate } (samples null where it was cancelled). */
+    async prepare(text, lang, { voice = '', rate = 1 } = {}) {
+      await this.load();
+      return new Promise((resolve) => { const i = ++id; jobs.set(i, resolve); w.postMessage({ type: 'say', id: i, text, lang, voice, speed: Math.min(1.6, Math.max(0.7, 1.05 * rate)) }); });
+    },
+    async say(text, lang, { voice = '', rate = 1, prepared = null } = {}) {
+      const g = gen;
+      const out = await (prepared || this.prepare(text, lang, { voice, rate }));
+      if (g !== gen || !out?.samples?.length) return;
+      this.last = { text, lang, voice, seconds: out.samples.length / out.rate, ms: out.ms };
+      await ctx.resume().catch(() => {});
+      const buf = ctx.createBuffer(1, out.samples.length, out.rate);
+      buf.copyToChannel(out.samples, 0);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      await new Promise((resolve) => {
+        playing = { src, resolve };
+        src.onended = () => { if (playing?.src === src) playing = null; resolve(); };
+        src.start();
+      });
+    },
+    stop() {
+      gen++;
+      w?.postMessage({ type: 'cancel' });
+      if (playing) { const p = playing; playing = null; try { p.src.stop(); } catch { /* not started */ } p.resolve(); }
+    },
+  };
 }

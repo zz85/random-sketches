@@ -6,12 +6,13 @@
  * separator-worker.js at a pinned revision) cache-first here. After the first run the app works
  * offline. Bump VERSION when the shell changes.
  */
-const VERSION = 'oye-v12';
+const VERSION = 'oye-v13';
 const ASSETS = 'oye-assets-v1';   // pinned third-party files, kept across app updates
 const SHELL = ['./', './index.html', './style.css', './app.js', './audio.js', './segment.js', './speak.js', './lang.js', './rewrite.js', './rewrite-worker.js', './voxtral.js', './assets.js',
-  './voxtral-worker.js', './translate-worker.js', './granite.js', './granite-worker.js', './separator.js', './separator-worker.js', './manifest.webmanifest', '../pwa/install.js', './icon.svg', './icon-192.png', './icon-512.png'];
+  './voxtral-worker.js', './translate-worker.js', './tts-worker.js', './granite.js', './granite-worker.js', './separator.js', './separator-worker.js', './manifest.webmanifest', '../pwa/install.js', './icon.svg', './icon-192.png', './icon-512.png'];
 const PINNED = [/^https:\/\/cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers@\d+\.\d+\.\d+\//, /^https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@[\w.-]+\//,
-  /^https:\/\/huggingface\.co\/uddompang\/kamvox-voice-separator\/resolve\/[0-9a-f]{40}\//];
+  /^https:\/\/huggingface\.co\/uddompang\/kamvox-voice-separator\/resolve\/[0-9a-f]{40}\//,
+  /^https:\/\/huggingface\.co\/onnx-community\/Supertonic-TTS-2-ONNX\/resolve\/[0-9a-f]{40}\/voices\//];   // read-aloud voices
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
