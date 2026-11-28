@@ -87,9 +87,21 @@ wav(mic, 30, 48000);
     check('the player bar hides at the end', await ev(`document.querySelector('#player').hidden`));
     await shot('file');
 
+    // read aloud with the built-in voices: headless Chrome has none, so record what would be read
+    await ev(`(() => { window.__spoken = []; speechSynthesis.speak = (u) => { window.__spoken.push({ text: u.text, lang: u.lang }); setTimeout(() => u.onend?.(), 30); }; speechSynthesis.cancel = () => {}; })()`);
+    await ev(`document.querySelector('.line .en').click()`);
+    await sleep(100);
+    const tapped = await ev(`window.__spoken`);
+    check('tapping a line reads its translation', tapped.length === 1 && tapped[0].text === L[0].en && /^en/.test(tapped[0].lang), JSON.stringify(tapped));
+    await ev(`document.querySelector('#speakBtn').click()`);
+    check('the read-aloud button turns on, and is kept', await ev(`document.querySelector('#speakBtn').getAttribute('aria-pressed') === 'true' && localStorage.getItem('oye-speak') === '1'`));
+    await ev(`window.__spoken = []`);
+
     // the microphone (Chrome's fake capture plays a WAV)
     const before = L.length;
     await ev(`document.querySelector('#micBtn').click()`);
+    await waitFor(() => ev(`window.oye.source?.kind === 'mic'`), 10000);
+    check('with the microphone, read aloud asks for headphones', /headphones/.test(await ev(`document.querySelector('#status').textContent`)));
     await waitFor(() => ev(`window.oye.source?.kind === 'mic'`), 10000);
     check('the stop button replaces the sources', await ev(`!document.querySelector('#stopBtn').hidden && document.querySelector('#micBtn').hidden`));
     await waitFor(async () => (await lines()).length >= before + 2, 30000);
@@ -103,6 +115,12 @@ wav(mic, 30, 48000);
     await ev(`(() => { const g = document.querySelector('#gain'); g.value = '0'; g.dispatchEvent(new Event('input')); })()`);
     await ev(`document.querySelector('#stopBtn').click()`);
     await waitFor(async () => (await ev(`![...window.oye.panes.values()].some((p) => p.running)`)), 15000);
+    await waitFor(async () => (await lines()).every((l) => !l.pending), 20000);
+    await sleep(300);
+    const spoken = await ev(`window.__spoken`), mL = (await lines()).slice(before);
+    check('each new translation is read aloud, in order', spoken.length >= 2 && spoken.every((x, i) => x.text === mL[i].en), JSON.stringify(spoken.map((x) => x.text)));
+    await ev(`document.querySelector('#speakBtn').click()`);
+    check('the read-aloud button turns off', await ev(`document.querySelector('#speakBtn').getAttribute('aria-pressed') === 'false' && localStorage.getItem('oye-speak') === '0'`));
     check('the microphone is heard, and Stop finishes it', (await lines()).length >= before + 2 && await ev(`!!document.querySelector('.divider')`));
 
     // text size and the Spanish toggle

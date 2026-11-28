@@ -19,6 +19,7 @@ import { startSource } from './audio.js';
 import { Segmenter } from './segment.js';
 import { detect, LangTracker } from './lang.js';
 import { SEPARATOR } from './assets.js';
+import { Speaker } from './speak.js';
 
 const ENGINES = {
   voxtral: {
@@ -106,19 +107,24 @@ function loadRewriter() {
       let l = 0, t = 0; for (const [a, b] of files.values()) { l += a; t += b; }
       $('#rewriteRow .size').textContent = `${fmtBytes(l)} of ${fmtBytes(t)}`;
     } else if (m.type === 'ready') { rewriterReady = true; $('#rewriteRow .size').textContent = `ready · ${m.device}`; }
-    else if (m.type === 'rewritten' || m.type === 'skipped') { const cb = rewrites.get(m.id); rewrites.delete(m.id); if (m.type === 'rewritten') cb?.(m.tr); }
+    else if (m.type === 'rewritten' || m.type === 'skipped') { const cb = rewrites.get(m.id); rewrites.delete(m.id); cb?.(m.type === 'rewritten' ? m.tr : null); }
     else if (m.type === 'error') { say(`Context-aware translation: ${m.message}`, 'error'); dropRewriter(); $('#rewriteOpt').checked = false; }
   };
   rewriter.postMessage({ type: 'load' });
 }
 function dropRewriter() {
-  rewriter?.terminate(); rewriter = null; rewriterReady = false; rewrites.clear();
+  rewriter?.terminate(); rewriter = null; rewriterReady = false;
+  for (const cb of rewrites.values()) cb(null);
+  rewrites.clear();
   $('#rewriteRow .size').textContent = '470 MB';
 }
 
-/** Sends a finished line to the second pass, with the lines before it in its pane as context. */
-function refine(row, text, draft, from) {
-  if (!rewriterReady) return;
+/**
+ * Sends a finished line to the second pass, with the lines before it in its pane as context.
+ * `done()` is called once the line's translation is final; false where there is no second pass.
+ */
+function refine(row, text, draft, from, done) {
+  if (!rewriterReady) return false;
   const context = [];
   for (let r = row.previousElementSibling; r && context.length < 4; r = r.previousElementSibling) {
     if (!r.classList.contains('line')) break;   // a divider: another run, another talk
@@ -129,12 +135,15 @@ function refine(row, text, draft, from) {
   const id = ++jobId;
   const enEl = row.querySelector('.en');
   rewrites.set(id, (tr) => {
-    if (!tr || tr === enEl.textContent) return;
-    enEl.title = `First translation: ${enEl.textContent}`;
-    enEl.textContent = tr;
-    enEl.classList.add('refined');
+    if (tr && tr !== enEl.textContent) {
+      enEl.title = `First translation: ${enEl.textContent}`;
+      enEl.textContent = tr;
+      enEl.classList.add('refined');
+    }
+    done?.();
   });
   rewriter.postMessage({ type: 'rewrite', id, from, to: other(from), text, draft, context, keywords: $('#keywords').value });
+  return true;
 }
 
 function translate(text, draft, cb, from) {
@@ -142,6 +151,48 @@ function translate(text, draft, cb, from) {
   translations.set(id, cb);
   translator.postMessage({ type: 'translate', id, text, draft, pair: `${from}-${other(from)}` });
   return id;
+}
+
+// ---------- read aloud ----------
+
+const speaker = new Speaker();
+speaker.rate = Number(localStorage.getItem('oye-speak-rate')) || 1;
+speaker.voice = { es: localStorage.getItem('oye-voice-es') || '', en: localStorage.getItem('oye-voice-en') || '' };
+speaker.onstart = (row) => row?.classList.add('speaking');
+speaker.onend = (row) => { for (const r of document.querySelectorAll('.line.speaking')) if (!row || r === row) r.classList.remove('speaking'); };
+
+/** A line's translation is final: read it aloud, from the first column only (one voice at a time). */
+function finished(pane, row) {
+  if (row.dataset.spoken || pane !== panes.values().next().value) return;
+  row.dataset.spoken = '1';
+  if (speaker.on) speaker.say(row.querySelector('.en').textContent, row.dataset.to, row);
+}
+
+function setSpeak(on) {
+  speaker.on = on;
+  $('#speakBtn').setAttribute('aria-pressed', String(on));
+  $('#speakBtn').title = on ? 'Reading the translations aloud: click to stop (r)' : 'Read the translations aloud (r)';
+  localStorage.setItem('oye-speak', on ? '1' : '0');
+  if (!on) speaker.stop();
+  else {
+    if (!speaker.backend.available()) { say('This browser has no voices to read aloud with.', 'error'); return; }
+    if (source?.kind === 'mic') micEchoHint();
+  }
+}
+
+// with the microphone, the voice from the speakers is heard and captioned again
+function micEchoHint() { say('Reading aloud: use headphones, or the microphone hears the reading and captions it again.'); }
+
+/** The voice pickers in the menu, one per language. */
+function fillVoices() {
+  for (const lang of ['es', 'en']) {
+    const sel = $(`#voice-${lang}`);
+    const list = speaker.backend.voices(lang);
+    sel.replaceChildren(new Option(list.length ? `Best (${list[0].name})` : 'None on this device', ''));
+    for (const v of list) sel.append(new Option(`${v.name} · ${v.lang}${v.localService ? '' : ' · online'}`, v.voiceURI));
+    sel.value = list.some((v) => v.voiceURI === speaker.voice[lang]) ? speaker.voice[lang] : '';
+    sel.disabled = !list.length;
+  }
 }
 
 // ---------- panes ----------
@@ -195,7 +246,11 @@ function commitLines(pane, list) {
   for (const l of list) {
     const from = lineLang(pane, l.text);
     const enEl = addLine(pane, l.text, l.t, null, from);
-    translate(l.text, false, (en) => { enEl.textContent = en; enEl.classList.remove('pending'); refine(enEl.parentElement, l.text, en, from); }, from);
+    translate(l.text, false, (en) => {
+      enEl.textContent = en; enEl.classList.remove('pending');
+      const row = enEl.parentElement;
+      if (!refine(row, l.text, en, from, () => finished(pane, row))) finished(pane, row);
+    }, from);
   }
   if (list.length) { pane.draftFor = ''; setLive(pane, pane.seg.tail, ''); }
 }
@@ -243,10 +298,11 @@ function loadEngine(key) {
           pane.byKey.set(m.key, row);
           if (m.es == null) row.querySelector('.es span').textContent = '…';
           if (m.from) { row.dataset.from = m.from; row.dataset.to = other(m.from); row.querySelector('.tag').textContent = LANGS[m.from].code; }
+          if (m.en != null) finished(pane, row);
         } else {
           if (m.es != null) row.querySelector('.es span').textContent = m.es;
           const enEl = row.querySelector('.en');
-          if (m.en != null) { enEl.textContent = m.en; enEl.classList.remove('pending'); }
+          if (m.en != null) { enEl.textContent = m.en; enEl.classList.remove('pending'); finished(pane, row); }
         }
       } else if (m.type === 'status') {
         if (m.lag != null) { pane.lag = m.lag; showLag(pane); }
@@ -329,6 +385,7 @@ async function start(kind, file) {
     setRunning(true);
     const m = s.mic;
     if (m?.processing.length) say(`Listening to ${m.label || 'the microphone'}, but the browser kept ${m.processing.join(', ')} on, which filters out sound from speakers. For audio on this device use Tab; otherwise try another microphone or turn off the system's voice mode.`, 'error');
+    else if (kind === 'mic' && speaker.on) say(`Listening to ${m?.label || 'the microphone'}. Reading aloud: use headphones, or the microphone hears the reading and captions it again.`);
     else say(kind === 'mic' ? `Listening to ${m?.label || 'the microphone'}.` : kind === 'tab' ? 'Listening to the shared tab.' : `Playing ${file.name}.`);
   } catch (err) {
     for (const p of ready) { p.worker.postMessage({ type: 'stop' }); }
@@ -598,7 +655,16 @@ function buildMenu() {
   }
 }
 
-function setMenuOpen(open) { $('#moreMenu').hidden = !open; $('#moreBtn').setAttribute('aria-expanded', String(open)); }
+function setMenuOpen(open) {
+  const m = $('#moreMenu');
+  m.hidden = !open;
+  $('#moreBtn').setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  // keep it on screen where the toolbar wraps and the button sits near the left edge
+  m.style.transform = '';
+  const r = m.getBoundingClientRect();
+  if (r.left < 8) m.style.transform = `translateX(${8 - r.left}px)`;
+}
 $('#moreBtn').addEventListener('click', (e) => { e.stopPropagation(); setMenuOpen($('#moreMenu').hidden); });
 addEventListener('click', (e) => { if (!e.target.closest('.menu')) setMenuOpen(false); });
 
@@ -641,7 +707,28 @@ $('#stopBtn').addEventListener('click', stop);
 $('#dirBtn').addEventListener('click', () => setDir(nextDir()));
 $('#keywords').addEventListener('change', (e) => { for (const p of panes.values()) if (p.key === 'granite' && p.ready) p.worker.postMessage({ type: 'keywords', keywords: e.target.value }); });
 $('#saveBtn').addEventListener('click', downloadTranscript);
-$('#clearBtn').addEventListener('click', () => { for (const p of panes.values()) { p.lines.replaceChildren(); p.count = 0; } });
+$('#speakBtn').addEventListener('click', () => setSpeak(!speaker.on));
+for (const lang of ['es', 'en']) {
+  $(`#voice-${lang}`).addEventListener('change', (e) => { speaker.voice[lang] = e.target.value; localStorage.setItem(`oye-voice-${lang}`, e.target.value); });
+}
+$('#speakRate').value = String(speaker.rate);
+$('#speakRateOut').textContent = `${speaker.rate.toFixed(1)}×`;
+$('#speakRate').addEventListener('input', (e) => {
+  speaker.rate = Number(e.target.value);
+  $('#speakRateOut').textContent = `${speaker.rate.toFixed(1)}×`;
+  localStorage.setItem('oye-speak-rate', e.target.value);
+});
+// tap a translation to hear it, read aloud on or off
+$('#panes').addEventListener('click', (e) => {
+  const en = e.target.closest('.line .en');
+  if (!en || en.classList.contains('pending') || getSelection().toString()) return;
+  const row = en.parentElement;
+  speaker.stop();
+  speaker.say(en.textContent, row.dataset.to, row);
+});
+if (speaker.backend.available()) { fillVoices(); speechSynthesis.addEventListener?.('voiceschanged', fillVoices); }
+setSpeak(localStorage.getItem('oye-speak') === '1' && speaker.backend.available());
+$('#clearBtn').addEventListener('click', () => { speaker.stop(); for (const p of panes.values()) { p.lines.replaceChildren(); p.count = 0; } });
 $('#showEs').addEventListener('change', (e) => document.body.classList.toggle('no-es', !e.target.checked));
 // captions centred (the default, as subtitles are) or left-aligned (easier to read a long transcript)
 const ALIGN_ICON = {
@@ -667,6 +754,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 't' && !$('#tabBtn').disabled && !source) start('tab');
   else if (e.key === 'f' && !$('#file').disabled && !source) $('#file').click();
   else if (e.key === 'd' && !source) setDir(nextDir());
+  else if (e.key === 'r') setSpeak(!speaker.on);
   else if (e.key === 'Escape') setMenuOpen(false);
 });
 
@@ -686,4 +774,4 @@ else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };
+window.oye = { speaker, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };

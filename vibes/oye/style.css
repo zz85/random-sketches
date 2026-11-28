@@ -22,7 +22,7 @@ button.stop { background: var(--red); color: #200; border-color: var(--red); fon
 .dir { font-size: 13px; font-weight: 500; color: var(--muted); background: none; border: 1px solid transparent; padding: 3px 8px; margin-left: 4px; }
 .dir:hover:not(:disabled) { border-color: #333843; color: var(--fg); background: #1b1e24; }
 .menu { position: relative; }
-.popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: min(380px, 92vw); background: var(--panel); border: 1px solid #333843; border-radius: 12px; padding: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.5); }
+.popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: min(380px, 92vw); background: var(--panel); border: 1px solid #333843; border-radius: 12px; padding: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.5); max-height: calc(100vh - 120px); overflow-y: auto; }
 .popover .head { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 8px; }
 .popover .small { color: var(--muted); font-size: 12px; margin: 8px 2px 0; }
 .sources, .tools { display: flex; gap: 6px; align-items: center; }
@@ -97,3 +97,14 @@ body.no-es .live .es { display: block; }   /* the words being heard always show 
 .engine:has(input[hidden]) { grid-template-columns: 1fr auto; }
 .engine:has(input[hidden]) .what { grid-column: 1 / 3; }
 .engine:has(input[hidden]) .size { grid-column: 2; }
+
+/* read aloud */
+#speakBtn .wave { opacity: 0.35; }
+#speakBtn[aria-pressed="true"] { color: var(--accent, #f5a623); border-color: currentColor; }
+#speakBtn[aria-pressed="true"] .wave { opacity: 1; }
+.speakopts { display: grid; gap: 8px; margin-bottom: 10px; }
+.speakopts label { display: grid; grid-template-columns: 7.5em 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
+.speakopts select { min-width: 0; width: 100%; background: var(--line); color: var(--fg); border: 1px solid #333843; border-radius: 6px; padding: 4px 6px; font: inherit; }
+.speakopts .small { margin: 0; }
+.line .en:not(.pending) { cursor: pointer; }
+.line.speaking .en { text-decoration: underline; text-decoration-color: var(--accent, #f5a623); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }

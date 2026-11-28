@@ -6,9 +6,9 @@
  * separator-worker.js at a pinned revision) cache-first here. After the first run the app works
  * offline. Bump VERSION when the shell changes.
  */
-const VERSION = 'oye-v10';
+const VERSION = 'oye-v11';
 const ASSETS = 'oye-assets-v1';   // pinned third-party files, kept across app updates
-const SHELL = ['./', './index.html', './style.css', './app.js', './audio.js', './segment.js', './lang.js', './rewrite.js', './rewrite-worker.js', './voxtral.js', './assets.js',
+const SHELL = ['./', './index.html', './style.css', './app.js', './audio.js', './segment.js', './speak.js', './lang.js', './rewrite.js', './rewrite-worker.js', './voxtral.js', './assets.js',
   './voxtral-worker.js', './translate-worker.js', './granite.js', './granite-worker.js', './separator.js', './separator-worker.js', './manifest.webmanifest', '../pwa/install.js', './icon.svg', './icon-192.png', './icon-512.png'];
 const PINNED = [/^https:\/\/cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers@\d+\.\d+\.\d+\//, /^https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@[\w.-]+\//,
   /^https:\/\/huggingface\.co\/uddompang\/kamvox-voice-separator\/resolve\/[0-9a-f]{40}\//];
