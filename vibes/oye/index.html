@@ -32,7 +32,16 @@
     <button id="sizeBtn" title="Text size">Aa</button>
     <button id="alignBtn" title="Captions centred or left-aligned" aria-label="Text alignment"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 10h10M4 14h16M8 18h8"/></svg></button>
     <button id="speakBtn" aria-pressed="false" title="Read the translations aloud (r)" aria-label="Read aloud"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg></button>
-    <button id="saveBtn" title="Download the transcript and translation as a text file">⇩</button>
+    <div class="menu" id="saveWrap">
+      <button id="saveBtn" title="Download the captions: a transcript, or subtitles" aria-haspopup="true" aria-expanded="false">⇩</button>
+      <div id="saveMenu" class="popover save" hidden>
+        <div class="head">Download</div>
+        <button data-kind="txt">Transcript and translation <span>.txt</span></button>
+        <button data-kind="srt">Subtitles, the translation <span>.srt</span></button>
+        <button data-kind="srt-both">Subtitles, both languages <span>.srt</span></button>
+        <p class="small">Subtitles are timed to the audio, so a file's subtitles line up with it in a video player. Both languages puts what was said under the translation. They come from the first column.</p>
+      </div>
+    </div>
     <button id="clearBtn" title="Clear the captions">⌫</button>
     <div class="menu">
       <button id="moreBtn" title="Engines" aria-haspopup="true" aria-expanded="false">⋯</button>

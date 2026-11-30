@@ -205,11 +205,30 @@ wav(mic, 30, 48000);
       const orig = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function () { got = { name: this.download, href: this.href }; };
       document.querySelector('#saveBtn').click();
+      document.querySelector('#saveMenu [data-kind="txt"]').click();
       HTMLAnchorElement.prototype.click = orig;
       return got && { name: got.name, text: await (await fetch(got.href)).text() };
     })()`);
     check('the download button saves the transcript and translation', dl && /^oye-transcript-.*\.txt$/.test(dl.name)
       && /== Voxtral/.test(dl.text) && /== Granite/.test(dl.text) && /\[0:\d\d\] ES: Buenas tardes/.test(dl.text) && /EN: Good afternoon/.test(dl.text), dl && dl.text.slice(0, 300));
+
+    const srtOf = (kind) => ev(`(async () => {
+      let got = null;
+      const orig = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { got = { name: this.download, href: this.href }; };
+      document.querySelector('#saveBtn').click();
+      document.querySelector('#saveMenu [data-kind="${kind}"]').click();
+      HTMLAnchorElement.prototype.click = orig;
+      return got && { name: got.name, text: await (await fetch(got.href)).text(), menuHidden: document.querySelector('#saveMenu').hidden };
+    })()`);
+    const srt = await srtOf('srt'), srt2 = await srtOf('srt-both');
+    const cues = srt.text.trim().split(/\n\n/).map((c) => c.split('\n'));
+    const secs = (x) => { const [h, m, s] = x.replace(',', '.').split(':').map(Number); return h * 3600 + m * 60 + s; };
+    const times = cues.map((c) => c[1].split(' --> ').map(secs));
+    check('subtitles download as .srt, numbered and timed in order', /^oye-subtitles-.*\.srt$/.test(srt.name) && srt.menuHidden
+      && cues.every((c, i) => c[0] === String(i + 1) && /^\d\d:\d\d:\d\d,\d{3} --> \d\d:\d\d:\d\d,\d{3}$/.test(c[1]))
+      && times.every(([a, b], i) => b > a && (i === 0 || a >= times[i - 1][1])) && cues[0][2] === 'Good afternoon, everyone.' && cues[0].length === 3, `${cues.length} cues`);
+    check('subtitles with both languages put what was said under the translation', /^oye-subtitles-.*-both\.srt$/.test(srt2.name) && /Good afternoon, everyone\.\nBuenas tardes a todos\./.test(srt2.text), srt2.text.slice(0, 120));
 
     // Granite off from the menu: its column goes, and the next visit remembers
     await ev(`(() => { const c = document.querySelectorAll('#engines input')[1]; c.click(); })()`);

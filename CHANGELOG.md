@@ -1,5 +1,8 @@
 # Logs
 
+30 Nov 2026
+- Oye: subtitles. ⇩ is now a menu: the transcript (.txt), or SubRip subtitles (.srt) of the translation or of both languages from the first column, timed to the audio (a line shows until the next starts, at most as long as it takes to say; Granite's pieces carry their length), later sessions following on, typed lines left out. `node smoke.js` 58 checks
+
 28 Nov 2026
 - Oye: a box at the bottom translates typed English to Spanish (or Spanish to English, from the text's language) into the first column, marked ✎; tap what was said under a line to hear it in its own language, as the translation already could be. `node smoke.js` checks both
 - Oye: the context-aware pass uses Qwen3.5 2B (1.4 GB) by default, with 0.8B still a choice beside the option: on whole talks 2B got every pronoun of the Violeta Parra clip right and kept the lines 0.8B made worse ("In South America", "Eso sería el plan"); 8 of 9 context checks, 2.2 s a line on the CPU

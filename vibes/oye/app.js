@@ -261,6 +261,7 @@ function addLine(pane, es, t, en = null, from = lineLang(pane, es, true)) {
   row.innerHTML = `<div class="en"></div><div class="es"><time></time><b class="tag"></b><span></span></div>`;
   row.querySelector('.tag').textContent = LANGS[from].code;
   row.querySelector('time').textContent = fmtTime(t);
+  row.dataset.t = String(t);
   row.querySelector('.es span').textContent = es;
   const enEl = row.querySelector('.en');
   if (en == null) { enEl.textContent = '…'; enEl.classList.add('pending'); } else enEl.textContent = en;
@@ -332,6 +333,7 @@ function loadEngine(key) {
           pane.byKey ??= new Map();
           const enEl = addLine(pane, m.es ?? '', m.t, m.en, m.from || lineLang(pane, m.es || '', true));
           row = enEl.parentElement;
+          if (m.dur) row.dataset.dur = String(m.dur);
           pane.byKey.set(m.key, row);
           if (m.es == null) row.querySelector('.es span').textContent = '…';
           if (m.from) { row.dataset.from = m.from; row.dataset.to = other(m.from); row.querySelector('.tag').textContent = LANGS[m.from].code; }
@@ -484,13 +486,61 @@ function transcriptText() {
   return out.length > 1 ? out.join('\n').replace(/\n----\n\n$/, '\n') : '';
 }
 
-function downloadTranscript() {
-  const text = transcriptText();
+const srtTime = (s) => {
+  const ms = Math.max(0, Math.round(s * 1000));
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+};
+
+/**
+ * The captions as SubRip subtitles, from the first column with lines: the translation, and with
+ * `both` what was said under it. A line shows from its start until the next one starts, at most as
+ * long as it takes to say (Granite's pieces carry their length). Times are the audio's own: a file's
+ * subtitles line up with the file. Later listening sessions follow on after the one before, 2 s on;
+ * typed lines have no time and are left out.
+ */
+function subtitlesText(both = false) {
+  const p = [...panes.values()].find((q) => q.lines.querySelector('.line:not(.typed)'));
+  if (!p) return '';
+  const sessions = [[]];
+  for (const r of p.lines.children) {
+    if (r.classList.contains('divider')) { if (sessions.at(-1).length) sessions.push([]); continue; }
+    if (!r.classList.contains('line') || r.classList.contains('typed')) continue;
+    const en = r.querySelector('.en');
+    sessions.at(-1).push({
+      t: Number(r.dataset.t) || 0, dur: Number(r.dataset.dur) || 0,
+      tr: en.classList.contains('pending') ? '' : en.textContent.trim(), said: r.querySelector('.es span').textContent.trim(),
+    });
+  }
+  const out = [];
+  let offset = 0, n = 0;
+  for (const lines of sessions) {
+    let end = offset;
+    let prev = -Infinity;
+    lines.forEach((l, i) => {
+      // lines cut close together keep at least 0.3 s each, pushing the next one on a little
+      const start = Math.max(offset + l.t, prev + 0.05);
+      const words = (l.said || l.tr).split(/\s+/).length;
+      const say = l.dur || Math.min(8, Math.max(1.5, 0.8 + words * 0.4));
+      const next = lines[i + 1] ? offset + lines[i + 1].t : Infinity;
+      const stop = Math.max(start + 0.3, Math.min(start + say, next - 0.05));
+      prev = stop;
+      end = Math.max(end, stop);
+      const text = [l.tr || l.said, both && l.tr && l.said ? l.said : ''].filter(Boolean).join('\n');
+      if (text) out.push(`${++n}\n${srtTime(start)} --> ${srtTime(stop)}\n${text}\n`);
+    });
+    offset = end + 2;
+  }
+  return out.join('\n');
+}
+
+function downloadTranscript(kind = 'txt') {
+  const text = kind === 'txt' ? transcriptText() : subtitlesText(kind === 'srt-both');
   if (!text) { say('Nothing to download yet.'); return; }
   const a = document.createElement('a');
   const stamp = new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-  a.download = `oye-transcript-${stamp}.txt`;
+  a.href = URL.createObjectURL(new Blob([text], { type: kind === 'txt' ? 'text/plain;charset=utf-8' : 'application/x-subrip;charset=utf-8' }));
+  a.download = kind === 'txt' ? `oye-transcript-${stamp}.txt` : `oye-subtitles-${stamp}${kind === 'srt-both' ? '-both' : ''}.srt`;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
@@ -697,17 +747,19 @@ function buildMenu() {
   }
 }
 
-function setMenuOpen(open) {
-  const m = $('#moreMenu');
-  m.hidden = !open;
-  $('#moreBtn').setAttribute('aria-expanded', String(open));
-  if (!open) return;
-  // keep it on screen where the toolbar wraps and the button sits near the left edge
+// keep a popover on screen where the toolbar wraps and its button sits near the left edge
+function onScreen(m) {
   m.style.transform = '';
   const r = m.getBoundingClientRect();
   if (r.left < 8) m.style.transform = `translateX(${8 - r.left}px)`;
 }
-$('#moreBtn').addEventListener('click', (e) => { e.stopPropagation(); setMenuOpen($('#moreMenu').hidden); });
+function setMenuOpen(open) {
+  const m = $('#moreMenu');
+  m.hidden = !open;
+  $('#moreBtn').setAttribute('aria-expanded', String(open));
+  if (open) onScreen(m);
+}
+$('#moreBtn').addEventListener('click', (e) => { e.stopPropagation(); setSaveOpen(false); setMenuOpen($('#moreMenu').hidden); });
 addEventListener('click', (e) => { if (!e.target.closest('.menu')) setMenuOpen(false); });
 
 async function bringUp(key) {
@@ -758,7 +810,10 @@ $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.ta
 $('#stopBtn').addEventListener('click', stop);
 $('#dirBtn').addEventListener('click', () => setDir(nextDir()));
 $('#keywords').addEventListener('change', (e) => { for (const p of panes.values()) if (p.key === 'granite' && p.ready) p.worker.postMessage({ type: 'keywords', keywords: e.target.value }); });
-$('#saveBtn').addEventListener('click', downloadTranscript);
+function setSaveOpen(open) { $('#saveMenu').hidden = !open; $('#saveBtn').setAttribute('aria-expanded', String(open)); if (open) onScreen($('#saveMenu')); }
+$('#saveBtn').addEventListener('click', (e) => { e.stopPropagation(); setMenuOpen(false); setSaveOpen($('#saveMenu').hidden); });
+for (const b of document.querySelectorAll('#saveMenu [data-kind]')) b.addEventListener('click', () => { setSaveOpen(false); downloadTranscript(b.dataset.kind); });
+addEventListener('click', (e) => { if (!e.target.closest('#saveWrap')) setSaveOpen(false); });
 $('#speakBtn').addEventListener('click', () => setSpeak(!speaker.on));
 for (const lang of ['es', 'en']) {
   $(`#voice-${lang}`).addEventListener('change', (e) => { speaker.voice[lang] = e.target.value; localStorage.setItem(voiceKey(speakEngine, lang), e.target.value); });
@@ -848,7 +903,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'f' && !$('#file').disabled && !source) $('#file').click();
   else if (e.key === 'd' && !source) setDir(nextDir());
   else if (e.key === 'r') setSpeak(!speaker.on);
-  else if (e.key === 'Escape') setMenuOpen(false);
+  else if (e.key === 'Escape') { setMenuOpen(false); setSaveOpen(false); }
 });
 
 // commit a line after a pause in the speech
@@ -867,4 +922,4 @@ else for (const k of wanted) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test
-window.oye = { translateTyped, get hushedSamples() { return hushedSamples; }, speaker, voices: VOICES, setSpeakEngine, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };
+window.oye = { subtitlesText, translateTyped, get hushedSamples() { return hushedSamples; }, speaker, voices: VOICES, setSpeakEngine, get rewriterReady() { return rewriterReady; }, panes, transcriptText, start, stop, peaks, setDir, sep, get dir() { return dir; }, get source() { return source; } };
