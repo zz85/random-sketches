@@ -4,9 +4,9 @@
  * versions) and Chronos-Bolt's weights (Hugging Face, an exact commit) are kept cache-first once
  * fetched, so after the first visit it works offline. Bump VERSION when the shell changes.
  */
-const VERSION = 'outliers-v1';
+const VERSION = 'outliers-v2';
 const ASSETS = 'outliers-assets-v1';   // pinned third-party files, kept across app updates
-const SHELL = ['./', './index.html', './style.css', './app.js', './db.js', './assets.js', './chronos.js', './mp.js', './score.js', './tables.js', './samples.js', './detectors.js',
+const SHELL = ['./', './index.html', './style.css', './app.js', './db.js', './assets.js', './chronos.js', './mp.js', './rcf.js', './score.js', './tables.js', './samples.js', './detectors.js',
   './detect-worker.js', './model/chronos-bolt-tiny.onnx', './manifest.webmanifest', '../pwa/install.js', './icon.svg', './icon-192.png', './icon-512.png'];
 // jsDelivr files at an exact version (npm/pkg@1.2.3/... or npm/@scope/pkg@1.2.3/...), and the model at a commit
 const PINNED = [/^https:\/\/cdn\.jsdelivr\.net\/npm\/(@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+[\w.-]*\//,

@@ -5,7 +5,8 @@ import { matrixProfile, guessPeriod } from './mp.js';
 import { prepare, rollingPlan, packBatch, unpackBatch, patchesFor, PATCH, HORIZON } from './chronos.js';
 import { detections, score } from './score.js';
 import { SAMPLES, sampleCsv } from './samples.js';
-import { bandCsv, mpCsv } from './tables.js';
+import { bandCsv, mpCsv, rcfCsv } from './tables.js';
+import { randomCutForest } from './rcf.js';
 
 function bruteMp(x, m) {
   const l = x.length - m + 1, ex = Math.ceil(m / 4), out = [];
@@ -90,4 +91,21 @@ test('table CSVs leave out what was not computed', () => {
   const band = new Float32Array(27).fill(NaN); band.fill(1, 9, 18);
   assert.equal(bandCsv(band).split('\n').length, 2);
   assert.equal(mpCsv(Float64Array.from([1, NaN, 2]), 4), 'i,len,dist\n0,4,1.000000\n2,4,2.000000');
+});
+
+test('random cut forest: an outlier scores far above the rest; seeded; missing shingles unscored', () => {
+  let u = 3; const r = () => ((u = (u * 16807) % 2147483647) / 2147483647 - 0.5);
+  const x = Array.from({ length: 1500 }, (_, i) => Math.sin(i / 8) + r() * 0.1);
+  x[1200] += 4; x[700] = NaN;
+  const sc = randomCutForest(x, { shingle: 4, trees: 30, treeSize: 256 });
+  const at = sc[1200], rest = [...sc].filter((v, i) => !Number.isNaN(v) && Math.abs(i - 1201) > 4);
+  const mu = rest.reduce((a, b) => a + b) / rest.length, sd = Math.sqrt(rest.reduce((a, b) => a + (b - mu) ** 2, 0) / rest.length);
+  assert.ok(at > mu + 5 * sd, `${at} vs ${mu} + 5 * ${sd}`);
+  for (let i = 700; i < 704; i++) assert.ok(Number.isNaN(sc[i]));
+  assert.ok(Number.isNaN(sc[2]) && Number.isNaN(sc[100]));   // before a full shingle, and in the warm-up
+  assert.deepEqual([...randomCutForest(x, { shingle: 4, trees: 5, treeSize: 64 })].map(String), [...randomCutForest(x, { shingle: 4, trees: 5, treeSize: 64 })].map(String));
+  // a flat run makes duplicate shingles, which share a leaf and must forget cleanly
+  const flat = Array.from({ length: 600 }, (_, i) => (i > 200 && i < 400 ? 1 : Math.sin(i)));
+  assert.ok(randomCutForest(flat, { shingle: 3, trees: 5, treeSize: 50 }).some((v) => v > 0));
+  assert.equal(rcfCsv(Float64Array.from([NaN, NaN, 2.5]), 3), 'i,len,score\n0,3,2.500000');
 });

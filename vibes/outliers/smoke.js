@@ -52,7 +52,7 @@ const csv = path.join(os.tmpdir(), 'outliers-smoke.csv');
   const shot = async (name) => { const r = await b.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(DIR, `smoke_${name}.png`), Buffer.from(r.result.data, 'base64')); };
   const ev = (js) => b.evaluate(js);
   const card = (id) => ev(`(() => { const c = document.querySelector('#card-${id}'), s = window.outliers.state.det['${id}']; return { stats: c.querySelector('.stats').textContent, err: c.querySelector('.err').textContent, flags: s.flags.length, score: s.score || null }; })()`);
-  const settled = (ms = 240000) => waitFor(() => ev(`window.outliers && window.outliers.ready && !!window.outliers.state.band && !!window.outliers.state.mp`), ms);
+  const settled = (ms = 240000) => waitFor(() => ev(`window.outliers && window.outliers.ready && !!window.outliers.state.band && !!window.outliers.state.mp && !!window.outliers.state.rcf`), ms);
   try {
     const url = `http://127.0.0.1:${PORT}/outliers/`;
     await b.send('Page.navigate', { url });
@@ -93,6 +93,8 @@ const csv = path.join(os.tmpdir(), 'outliers-smoke.csv');
     check('flatline catches the hung agent and nothing else', fl.score?.caught[1] && fl.score.falseAlarms === 0, fl.stats);
     check('variance shift catches the noisy neighbour', va.score?.caught[4], va.stats);
     check('Chronos catches 4 of 5 with few false alarms', ch.score?.hits >= 4 && ch.score.falseAlarms <= 8, ch.stats);
+    const rc = await card('rcf');
+    check('Random Cut Forest runs and catches the level shift and the noisy neighbour', rc.score?.caught[2] && rc.score.caught[4] && !rc.err, rc.stats);
     check('Chronos catches the missing afternoon peak', ch.score?.caught[3]);
 
     // the heartbeat: the matrix profile finds both shape anomalies and nothing else

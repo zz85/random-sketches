@@ -21,3 +21,10 @@ export function mpCsv(dist, m) {
   for (let i = 0; i < dist.length; i++) if (!Number.isNaN(dist[i])) rows.push(`${i},${m},${dist[i].toPrecision(7)}`);
   return rows.join('\n');
 }
+
+// the forest scores each shingle at its last point; the table puts it at the shingle's first
+export function rcfCsv(score, shingle) {
+  const rows = ['i,len,score'];
+  for (let i = 0; i < score.length; i++) if (!Number.isNaN(score[i])) rows.push(`${i - shingle + 1},${shingle},${score[i].toPrecision(7)}`);
+  return rows.join('\n');
+}

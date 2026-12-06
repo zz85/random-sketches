@@ -3,6 +3,7 @@
  *   series(i INTEGER, ts, value DOUBLE)                 the series, i counting from 0
  *   forecast(i, q10, q20, ..., q90)                     Chronos-Bolt's band for each point it forecast
  *   mp(i, len, dist)                                    the matrix profile: window i..i+len, distance to its nearest match
+ *   rcf(i, len, score)                                  Random Cut Forest: the shingle i..i+len's collusive displacement
  * that returns one row per flag: `i`, and optionally `len` (a span of points) and `score`.
  * Edit them in the page; these are the defaults.
  */
@@ -68,6 +69,19 @@ FROM mp a, s
 WHERE a.dist > s.mu + 2 * s.sd
   AND NOT EXISTS (SELECT 1 FROM mp b
                   WHERE b.i BETWEEN a.i - a.len AND a.i + a.len AND b.dist > a.dist)
+ORDER BY score DESC`,
+  },
+  {
+    id: 'rcf', name: 'Random Cut Forest', color: '#c3e88d', cost: '0 MB', needs: 'rcf',
+    about: 'Amazon\'s streaming detector (Kinesis, OpenSearch): 50 random trees of the last 1024 shingles (16 points each). A shingle cut off alone near the roots displaces many others: a stretch unlike the recent ones.',
+    sql: `-- shingles whose displacement score is a local peak
+-- at least 3 standard deviations above the mean
+WITH s AS (SELECT AVG(score) AS mu, STDDEV(score) AS sd FROM rcf)
+SELECT a.i, a.len, a.score
+FROM rcf a, s
+WHERE a.score > s.mu + 3 * s.sd
+  AND NOT EXISTS (SELECT 1 FROM rcf b
+                  WHERE b.i BETWEEN a.i - a.len AND a.i + a.len AND b.score > a.score)
 ORDER BY score DESC`,
   },
   {

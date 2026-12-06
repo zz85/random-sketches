@@ -41,7 +41,7 @@
   <section id="cards" class="cards"></section>
 
   <details id="consoleBox" class="box">
-    <summary>SQL console <span class="small">query <code>series</code>, <code>forecast</code>, <code>mp</code> or a file you opened</span></summary>
+    <summary>SQL console <span class="small">query <code>series</code>, <code>forecast</code>, <code>mp</code>, <code>rcf</code> or a file you opened</span></summary>
     <textarea id="console" spellcheck="false" rows="4">SELECT date_trunc('day', ts) AS day, count(*) AS n, round(avg(value), 2) AS mean, round(stddev(value), 2) AS sd
 FROM series GROUP BY ALL ORDER BY day</textarea>
     <div class="row"><button id="consoleRun">Run</button><span id="consoleMsg" class="small"></span></div>
@@ -52,7 +52,7 @@ FROM series GROUP BY ALL ORDER BY day</textarea>
     Runs on this device. <a href="https://duckdb.org/docs/api/wasm/overview">DuckDB-WASM</a> runs every detector's SQL.
     <a href="https://huggingface.co/amazon/chronos-bolt-tiny">Chronos-Bolt Tiny</a> (Amazon, Apache 2.0) runs on
     <a href="https://onnxruntime.ai/docs/tutorials/web/">ONNX Runtime Web</a>, its weights fetched once from Amazon's Hugging Face repo (35 MB).
-    The matrix profile is STOMP in a worker. Nothing is uploaded. <a href="README.md">How it works</a>
+    The matrix profile (STOMP) and the Random Cut Forest run in a worker. Nothing is uploaded. <a href="README.md">How it works</a>
   </footer>
 </main>
 

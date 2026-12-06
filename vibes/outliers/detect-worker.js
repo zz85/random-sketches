@@ -1,13 +1,15 @@
 /*
  * detect-worker.js - the work kept off the page: Chronos-Bolt Tiny on ONNX Runtime Web (WASM), and
  * the matrix profile. Messages in: {id, type: 'load'} | {id, type: 'forecast', values, context,
- * horizon, warmup} | {id, type: 'raw', patches, mask, B, nPatches} | {id, type: 'mp', values, m}.
+ * horizon, warmup} | {id, type: 'raw', patches, mask, B, nPatches} | {id, type: 'mp', values, m} |
+ * {id, type: 'rcf', values, shingle, trees, treeSize}.
  * Out: {id, type: 'progress', loaded, total} while the weights download, then {id, ok, ...}.
  */
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs';
 import { CHRONOS, ORT_URL } from './assets.js';
 import { rollingPlan, packBatch, unpackBatch, QUANTILES } from './chronos.js';
 import { matrixProfile } from './mp.js';
+import { randomCutForest } from './rcf.js';
 
 ort.env.wasm.wasmPaths = ORT_URL;
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
@@ -72,9 +74,10 @@ self.onmessage = async ({ data: msg }) => {
     if (msg.type === 'load') r = await load(msg.id);
     else if (msg.type === 'forecast') r = await forecast(msg);
     else if (msg.type === 'raw') { await load(msg.id); r = { q: await run(msg.patches, msg.mask, msg.B, msg.nPatches) }; }
+    else if (msg.type === 'rcf') { const t0 = performance.now(); r = { score: randomCutForest(msg.values, msg) }; r.ms = performance.now() - t0; }
     else if (msg.type === 'mp') { const t0 = performance.now(); r = matrixProfile(msg.values, msg.m); r.ms = performance.now() - t0; }
     else throw new Error('unknown message ' + msg.type);
-    postMessage({ id: msg.id, ok: true, ...r }, [r.band, r.dist, r.index].filter(Boolean).map((a) => a.buffer).filter((b) => b instanceof ArrayBuffer));
+    postMessage({ id: msg.id, ok: true, ...r }, [r.band, r.dist, r.index, r.score].filter(Boolean).map((a) => a.buffer).filter((b) => b instanceof ArrayBuffer));
   } catch (e) {
     postMessage({ id: msg.id, ok: false, error: String(e && e.message || e) });
   }

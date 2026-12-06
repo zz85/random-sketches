@@ -9,9 +9,9 @@ detector flags, and on the example series each is scored against the anomalies p
 
 ```
 python3 -m http.server              # any static server, from vibes/, then open /outliers/
-node --test                         # matrix profile against brute force, scaling and patching, the rolling plan, scoring (8 tests)
+node --test                         # matrix profile against brute force, the forest, scaling and patching, the rolling plan, scoring (9 tests)
 node smoke.js                       # headless Chromium, everything real: DuckDB-WASM, the model from Hugging Face,
-                                    # the samples scored, SQL edits, a CSV file, the console, a phone, offline (24 checks)
+                                    # the samples scored, SQL edits, a CSV file, the console, a phone, offline (25 checks)
 ```
 
 ## Detectors
@@ -26,6 +26,7 @@ edits are kept in the browser.
 | Flatline | 0 | runs of 8 or more identical readings (gaps and islands) | a hung agent, a stuck sensor |
 | Missing data | 0 | runs of NULL or NaN | dropouts |
 | Variance shift | 0 | the spread of first differences over the next 24 points against the 96 before | noise bursts, a failing sensor |
+| Random Cut Forest | 0 | `rcf(i, len, score)`: Robust Random Cut Forest (Guha et al. 2016), the detector in Kinesis Data Analytics and OpenSearch: 50 trees of the last 1024 shingles of 16 points, each new shingle scored by its collusive displacement; local peaks 3 standard deviations above the mean | a stretch unlike the recent past: level shifts, noise bursts |
 | Matrix profile discords | 0 | `mp(i, len, dist)`: each window's z-normalised distance to its nearest match (STOMP, exact); local peaks 2 standard deviations above the mean | a dropped beat, a broken rhythm, a day that looks like no other |
 | Chronos-Bolt forecast | 35 MB | `forecast(i, q10..q90)`: the forecast's quantiles at every point; values further outside the 10-90% band than the band is wide | anything the history didn't predict: level shifts, a missing daily peak, spikes |
 
@@ -43,14 +44,39 @@ is forecast once, as if it were the future.
 | Missing data | 0 | 0 | 1 (dropout), 0 false |
 | Variance shift | 2, 0 false | 1, 30 false | 2, 1 false |
 | Matrix profile | 1 (the missing peak), 0 false | **2, 0 false** | 4, 0 false |
-| Chronos-Bolt | **4, 6 false** | 1, 37 false | **4, 2 false** |
+| Random Cut Forest | 2-3, 1-3 false | 1, 9-13 false | 1-2, 0-1 false |
+| Chronos-Bolt Tiny | **4, 6 false** | 1, 37 false | **4, 2 false** |
+| Chronos-2 (not in the page) | **5, 3 false** | 1, 40 false | **4, 1 false** |
 
 No detector does it all. Chronos is the best general one on the seasonal series: it sees the
 holiday afternoon with no peak, whose every point is a normal value for some time of day, with 6
 false alarms where the z-score needs 11 to catch the same five. On the heartbeat it fails: sharp beats that come a few samples early or
 late fall outside any band, while the matrix profile finds both odd beats and nothing else. A flat
 reading at the last value stays inside Chronos' band, which the flatline query catches for free.
-`tools/check_node.mjs` prints this table from Node with the same queries and model.
+`tools/check_node.mjs` prints this table from Node with the same queries and model. The forest's
+results move with its random seed: the ranges are over seeds 1 to 5. Its trees hold 1024 shingles of
+16 points, the best of a sweep of shingles 4 to 32, 256 or 1024 per tree and thresholds of 2 to 4
+standard deviations; the shorter memory of 256 (Kinesis' default sample size) sees each day's peak as
+new. The `rcf.js` scores agree with the `rrcf` Python library as closely as two seeds of either agree
+(rank correlation 0.82 against 0.81).
+
+### Chronos-2 against Chronos-Bolt Tiny
+
+[Chronos-2](https://huggingface.co/amazon/chronos-2) (Amazon, Apache 2.0) is 14 times the size (120M
+parameters, 478 MB) and reads covariates and several series at once. Through the official pipelines,
+same rolling plan, same queries (`tools/compare_forecasters.py`, then `check_node.mjs --band chronos-2`),
+on the points with no anomaly put in:
+
+| | Bolt Tiny: 10-90% holds | width | pinball | Chronos-2: holds | width | pinball |
+|---|---|---|---|---|---|---|
+| Server CPU | 78.5% | 0.55 sd | 0.147 | 79.4% | **0.51 sd** | **0.141** |
+| Heartbeat | 78.4% | 0.90 | 0.440 | 69.0% | 0.39 | **0.317** |
+| Greenhouse | 83.0% | 0.32 | **0.078** | 74.5% | 0.26 | 0.087 |
+
+Chronos-2's band is narrower everywhere; on the CPU series that comes with the same coverage, so it
+catches all five with half the false alarms. On the other two it is narrower than its coverage
+earns (69% and 75% inside a band meant to hold 80%). On a CPU, 248 forecasts take 1.7 s against
+0.2 s. It isn't in the page: 478 MB of weights is a lot to download for that.
 
 ## How it is built
 
@@ -99,6 +125,6 @@ outside) at a similar size under Apache 2.0, and the matrix profile is about 60 
 
 `app.js` page and chart · `db.js` DuckDB-WASM · `detectors.js` the default queries · `detect-worker.js`
 ONNX Runtime and the matrix profile · `chronos.js` scaling, patching, rolling plan · `mp.js` STOMP,
-period guess · `score.js` detections and scoring · `samples.js` the example series · `tables.js` the
+period guess · `rcf.js` Random Cut Forest · `score.js` detections and scoring · `samples.js` the example series · `tables.js` the
 computed tables as CSV · `assets.js` pinned URLs and the weights' digest · `tools/export_onnx.py` the
-graph and the reference · `tools/check_node.mjs` the detectors in Node
+graph and the reference · `tools/check_node.mjs` the detectors in Node · `tools/compare_forecasters.py` other Chronos models' bands

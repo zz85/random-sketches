@@ -7,7 +7,7 @@ import * as db from './db.js';
 import { SAMPLES, sampleCsv } from './samples.js';
 import { DETECTORS } from './detectors.js';
 import { score, detections } from './score.js';
-import { bandCsv, mpCsv } from './tables.js';
+import { bandCsv, mpCsv, rcfCsv } from './tables.js';
 import { guessPeriod } from './mp.js';
 import { QUANTILES } from './chronos.js';
 
@@ -35,9 +35,9 @@ function ask(msg, progress, transfer = []) {
 // --- state ---------------------------------------------------------------------------------------
 const state = {
   name: '', sample: null, events: [], values: new Float64Array(0), ts: null, timeAxis: false,
-  band: null, mp: null, gen: 0,
+  band: null, mp: null, rcf: null, gen: 0,
   det: Object.fromEntries(DETECTORS.map((d) => [d.id, { sql: localStorage.getItem('outliers.sql.' + d.id) || d.sql, show: true, flags: [], dets: [], ms: 0, error: '', running: false }])),
-  params: { m: 0, context: +(localStorage.getItem('outliers.context') || 512), horizon: +(localStorage.getItem('outliers.horizon') || 16) },
+  params: { m: 0, shingle: +(localStorage.getItem('outliers.shingle') || 16), treeSize: +(localStorage.getItem('outliers.treeSize') || 1024), context: +(localStorage.getItem('outliers.context') || 512), horizon: +(localStorage.getItem('outliers.horizon') || 16) },
   view: [0, 1], showBand: true, showTruth: true,
   model: 'idle',   // idle | loading | ready | error
 };
@@ -57,6 +57,7 @@ function buildCards() {
       <header><input type="checkbox" class="show" checked title="Show on the chart"><h3>${d.name}</h3><span class="cost" title="Model weights to download">${d.cost}</span></header>
       <p class="what">${d.about}</p>
       ${d.id === 'mp' ? `<div class="params"><label title="Subsequence length in points; the series' period by default">Window <input type="number" class="m" min="4" max="2000" step="1"></label><span class="pinfo"></span></div>` : ''}
+      ${d.id === 'rcf' ? `<div class="params"><label title="Points in each shingle, the vector the trees cut">Shingle <input type="number" class="sh" min="1" max="64" step="1"></label><label title="Shingles each tree holds: the recent past a point is compared with">Trees hold <input type="number" class="ts" min="64" max="4096" step="64"></label><span class="pinfo"></span></div>` : ''}
       ${d.id === 'chronos' ? `<div class="params"><label title="Points of history each forecast reads (up to 2048)">Context <input type="number" class="ctx" min="16" max="2048" step="16"></label><label title="Points forecast at a time from one context (up to 64). Fewer is closer to one step ahead, and slower.">Horizon <input type="number" class="hor" min="1" max="64" step="1"></label></div><div class="bar"><div></div></div>` : ''}
       <div class="stats"></div>
       <div class="events"></div>
@@ -69,6 +70,11 @@ function buildCards() {
     el.querySelector('.reset').onclick = () => { ta.value = d.sql; applySql(d, d.sql); };
     el.querySelector('.show').onchange = (e) => { st.show = e.target.checked; el.classList.toggle('off', !st.show); draw(); };
     if (d.id === 'mp') el.querySelector('.m').onchange = (e) => { state.params.m = Math.max(4, Math.min(2000, Math.round(+e.target.value) || 32)); computeMp(state.gen); };
+    if (d.id === 'rcf') {
+      el.querySelector('.sh').value = state.params.shingle; el.querySelector('.ts').value = state.params.treeSize;
+      el.querySelector('.sh').onchange = (e) => { state.params.shingle = Math.max(1, Math.min(64, Math.round(+e.target.value) || 16)); localStorage.setItem('outliers.shingle', state.params.shingle); computeRcf(state.gen); };
+      el.querySelector('.ts').onchange = (e) => { state.params.treeSize = Math.max(64, Math.min(4096, Math.round(+e.target.value) || 1024)); localStorage.setItem('outliers.treeSize', state.params.treeSize); computeRcf(state.gen); };
+    }
     if (d.id === 'chronos') {
       el.querySelector('.ctx').value = state.params.context; el.querySelector('.hor').value = state.params.horizon;
       el.querySelector('.ctx').onchange = (e) => { state.params.context = Math.max(16, Math.min(2048, Math.round(+e.target.value) || 512)); localStorage.setItem('outliers.context', state.params.context); computeForecast(state.gen); };
@@ -116,9 +122,10 @@ SELECT (row_number() OVER (ORDER BY ts) - 1)::INTEGER AS i, ts, TRY_CAST(value A
     state.values = c.value || new Float64Array(0);
     state.ts = c.ts || null; state.timeAxis = !!(c.ts && c.ts.time);
     state.sample = sample; state.events = sample ? sample.events : []; state.name = name;
-    state.band = null; state.mp = null;
+    state.band = null; state.mp = null; state.rcf = null;
     await db.exec('CREATE OR REPLACE TABLE forecast (i INTEGER, ' + QUANTILES.map((q) => `q${Math.round(q * 100)} DOUBLE`).join(', ') + ')');
     await db.exec('CREATE OR REPLACE TABLE mp (i INTEGER, len INTEGER, dist DOUBLE)');
+    await db.exec('CREATE OR REPLACE TABLE rcf (i INTEGER, len INTEGER, score DOUBLE)');
     state.view = [0, Math.max(1, state.values.length - 1)];
     state.params.m = Math.max(4, Math.min(1000, guessPeriod(state.values) || 32));
     const mIn = $('#card-mp .m'); if (mIn) mIn.value = state.params.m;
@@ -177,12 +184,14 @@ function addFileOption(name) {
 async function runAll(gen) {
   for (const d of DETECTORS) if (!d.needs) runDetector(d, gen);
   computeMp(gen);
+  computeRcf(gen);
   computeForecast(gen);
 }
 
 async function runDetector(d, gen) {
   const st = state.det[d.id];
   if (d.needs === 'forecast' && !state.band) { st.waiting = state.model === 'error' ? 'The model did not load' : 'Waiting for the forecast...'; renderCard(d); return; }
+  if (d.needs === 'rcf' && !state.rcf) { st.waiting = 'Growing the forest...'; renderCard(d); return; }
   if (d.needs === 'mp' && !state.mp) { st.waiting = state.mpSkip || 'Computing the matrix profile...'; renderCard(d); return; }
   st.waiting = ''; st.error = '';
   const t0 = performance.now();
@@ -213,6 +222,20 @@ async function computeMp(gen) {
   $('#card-mp .pinfo').textContent = `profile in ${r.ms.toFixed(0)} ms`;
   await db.putText('mp.csv', mpCsv(r.dist, m));
   await db.exec(`CREATE OR REPLACE TABLE mp AS SELECT * FROM read_csv('mp.csv', header = true, columns = {'i': 'INTEGER', 'len': 'INTEGER', 'dist': 'DOUBLE'})`);
+  if (gen === state.gen) runDetector(d, gen);
+}
+
+async function computeRcf(gen) {
+  const d = DETECTORS.find((x) => x.id === 'rcf');
+  state.rcf = null;
+  runDetector(d, gen);
+  const { shingle, treeSize } = state.params;
+  const r = await ask({ type: 'rcf', values: state.values, shingle, treeSize, trees: 50 });
+  if (gen !== state.gen || shingle !== state.params.shingle || treeSize !== state.params.treeSize) return;
+  state.rcf = { score: r.score, ms: r.ms };
+  $('#card-rcf .pinfo').textContent = `forest in ${(r.ms / 1000).toFixed(1)} s`;
+  await db.putText('rcf.csv', rcfCsv(r.score, shingle));
+  await db.exec(`CREATE OR REPLACE TABLE rcf AS SELECT * FROM read_csv('rcf.csv', header = true, columns = {'i': 'INTEGER', 'len': 'INTEGER', 'score': 'DOUBLE'})`);
   if (gen === state.gen) runDetector(d, gen);
 }
 
