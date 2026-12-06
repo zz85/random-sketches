@@ -14,6 +14,7 @@ from chronos import BaseChronosPipeline
 MODELS = {
     'bolt-tiny': ('amazon/chronos-bolt-tiny', 'a0e552de83495b5c28c14c71c374f3e33280b340'),
     'chronos-2': ('amazon/chronos-2', '29ec3766d36d6f73f0696f85560a422f50e8498c'),
+    'chronos-3-tiny': ('amazon/chronos-3-tiny', '2e83f1493447bff4ff28c9e810298afca3d52273'),
 }
 OUT = os.environ.get('BANDS', '/tmp/bands')
 CTX, H, WARM = int(os.environ.get('CTX', 512)), int(os.environ.get('H', 16)), 64

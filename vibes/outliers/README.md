@@ -47,11 +47,14 @@ is forecast once, as if it were the future.
 | Random Cut Forest | 2-3, 1-3 false | 1, 9-13 false | 1-2, 0-1 false |
 | Chronos-Bolt Tiny | **4, 6 false** | 1, 37 false | **4, 2 false** |
 | Chronos-2 (not in the page) | **5, 3 false** | 1, 40 false | **4, 1 false** |
+| Chronos-3 Tiny (not in the page) | 4, 2 false | **2, 9 false** | **4, 1 false** |
 
 No detector does it all. Chronos is the best general one on the seasonal series: it sees the
 holiday afternoon with no peak, whose every point is a normal value for some time of day, with 6
 false alarms where the z-score needs 11 to catch the same five. On the heartbeat it fails: sharp beats that come a few samples early or
-late fall outside any band, while the matrix profile finds both odd beats and nothing else. A flat
+late fall outside any band, while the matrix profile finds both odd beats and nothing else. Chronos-3
+Tiny does better here than either older model: its tighter, well-calibrated band leaves both odd beats
+outside it with 9 false alarms, not 37, the only forecaster here to catch the pair. A flat
 reading at the last value stays inside Chronos' band, which the flatline query catches for free.
 `tools/check_node.mjs` prints this table from Node with the same queries and model. The forest's
 results move with its random seed: the ranges are over seeds 1 to 5. Its trees hold 1024 shingles of
@@ -60,23 +63,31 @@ standard deviations; the shorter memory of 256 (Kinesis' default sample size) se
 new. The `rcf.js` scores agree with the `rrcf` Python library as closely as two seeds of either agree
 (rank correlation 0.82 against 0.81).
 
-### Chronos-2 against Chronos-Bolt Tiny
+### Chronos-2 and Chronos-3 Tiny against Chronos-Bolt Tiny
 
-[Chronos-2](https://huggingface.co/amazon/chronos-2) (Amazon, Apache 2.0) is 14 times the size (120M
-parameters, 478 MB) and reads covariates and several series at once. Through the official pipelines,
-same rolling plan, same queries (`tools/compare_forecasters.py`, then `check_node.mjs --band chronos-2`),
-on the points with no anomaly put in:
+Two larger Amazon models, both Apache 2.0, run through the official pipelines on the same rolling
+plan and scored by the same queries (`tools/compare_forecasters.py`, then `check_node.mjs --band ...`),
+on the points with no anomaly put in. [Chronos-2](https://huggingface.co/amazon/chronos-2) is 120M
+parameters (478 MB); [Chronos-3 Tiny](https://huggingface.co/amazon/chronos-3-tiny) is 25M (47 MB),
+barely more to download than Bolt Tiny's 35 MB. Each cell is *10-90% band holds / width in sd /
+pinball in sd*; the band is meant to hold about 80% of normal points, and lower pinball is better:
 
-| | Bolt Tiny: 10-90% holds | width | pinball | Chronos-2: holds | width | pinball |
-|---|---|---|---|---|---|---|
-| Server CPU | 78.5% | 0.55 sd | 0.147 | 79.4% | **0.51 sd** | **0.141** |
-| Heartbeat | 78.4% | 0.90 | 0.440 | 69.0% | 0.39 | **0.317** |
-| Greenhouse | 83.0% | 0.32 | **0.078** | 74.5% | 0.26 | 0.087 |
+| | Bolt Tiny (9M) | Chronos-2 (120M) | Chronos-3 Tiny (25M) |
+|---|---|---|---|
+| Server CPU | 78.5% / 0.55 / 0.147 | 79.4% / 0.51 / 0.141 | 85.5% / 0.59 / **0.134** |
+| Heartbeat | 78.4% / 0.90 / 0.440 | 69.0% / 0.39 / 0.317 | 77.9% / 0.42 / **0.200** |
+| Greenhouse | 83.0% / 0.32 / **0.078** | 74.5% / 0.26 / 0.087 | 89.9% / 0.37 / 0.080 |
 
-Chronos-2's band is narrower everywhere; on the CPU series that comes with the same coverage, so it
-catches all five with half the false alarms. On the other two it is narrower than its coverage
-earns (69% and 75% inside a band meant to hold 80%). On a CPU, 248 forecasts take 1.7 s against
-0.2 s. It isn't in the page: 478 MB of weights is a lot to download for that.
+Chronos-2's band is the narrowest, but on two of the three series it is narrower than its coverage
+earns (69% and 75% inside a band meant to hold 80%), so it is overconfident there. Chronos-3 Tiny's
+band is the best-calibrated of the three: coverage sits at or above 80% on every series, and it has
+the lowest pinball on the CPU and heartbeat series. The heartbeat is the clear win: its band is tight
+enough to put both odd beats outside it yet honest enough to leave only 9 normal points out, where
+Bolt Tiny and Chronos-2 each caught one beat with about 40 false alarms. On a CPU, its 248 forecasts
+take 2.7 s, against 1.7 s for Chronos-2 and 0.2 s for Bolt Tiny: slower per forecast than Chronos-2
+despite being a fifth its size, because of Chronos-3's block-by-block decoding. With 12 planted
+anomalies in all, these gaps are too small to rank the models with confidence. Neither is in the
+page; at 47 MB, Chronos-3 Tiny is the first of the two that would be reasonable to add as an option.
 
 ## How it is built
 
