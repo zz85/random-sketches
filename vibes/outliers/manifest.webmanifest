@@ -1,0 +1,17 @@
+{
+  "name": "Outliers - time-series anomaly detection",
+  "short_name": "Outliers",
+  "description": "Find anomalies in a time series on this device: DuckDB-WASM runs the detectors as SQL, Chronos-Bolt Tiny forecasts each point, a matrix profile finds unusual shapes.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f1115",
+  "theme_color": "#0f1115",
+  "categories": ["developer", "utilities", "productivity"],
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

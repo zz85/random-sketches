@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Outliers - time-series anomaly detection in DuckDB and Chronos-Bolt</title>
+<meta name="description" content="Find anomalies in a time series in the browser: DuckDB-WASM runs the detectors as SQL you can edit, Chronos-Bolt Tiny forecasts each point with no training, a matrix profile finds shapes seen nowhere else.">
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script src="../pwa/install.js"></script>
+</head>
+<body>
+<header id="bar">
+  <div class="brand"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 15l4-3 3 2 3-6 3 4 3-1 4 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="8" r="2.6" fill="#ff5d5d"/></svg>Outliers</div>
+  <label class="pick">Data <select id="dataset"></select></label>
+  <label class="btn" title="Open a CSV, Parquet or JSON file (or drop it on the page)">Open file<input id="file" type="file" accept=".csv,.tsv,.txt,.parquet,.json,.jsonl,.ndjson" hidden></label>
+  <button id="runBtn" title="Run every detector again (r)">Run all</button>
+  <span id="status" class="status">Starting DuckDB...</span>
+  <button data-pwa-install style="display:none" class="install">Install</button>
+</header>
+
+<main>
+  <p id="about" class="about"></p>
+
+  <details id="sourceBox" class="box">
+    <summary>Source <span class="small">the SQL that makes the <code>series</code> table</span></summary>
+    <textarea id="source" spellcheck="false" rows="3"></textarea>
+    <div class="row"><button id="sourceRun">Load</button><span id="sourceMsg" class="small"></span></div>
+  </details>
+
+  <section class="chartbox">
+    <div class="legend" id="legend"></div>
+    <canvas id="chart"></canvas>
+    <div id="tip" class="tip" hidden></div>
+    <div class="hint small">Scroll or pinch to zoom, drag to pan, double-click to see it all. Click a mark in a lane to zoom to it.</div>
+  </section>
+
+  <section id="cards" class="cards"></section>
+
+  <details id="consoleBox" class="box">
+    <summary>SQL console <span class="small">query <code>series</code>, <code>forecast</code>, <code>mp</code> or a file you opened</span></summary>
+    <textarea id="console" spellcheck="false" rows="4">SELECT date_trunc('day', ts) AS day, count(*) AS n, round(avg(value), 2) AS mean, round(stddev(value), 2) AS sd
+FROM series GROUP BY ALL ORDER BY day</textarea>
+    <div class="row"><button id="consoleRun">Run</button><span id="consoleMsg" class="small"></span></div>
+    <div id="consoleOut" class="table"></div>
+  </details>
+
+  <footer class="small">
+    Runs on this device. <a href="https://duckdb.org/docs/api/wasm/overview">DuckDB-WASM</a> runs every detector's SQL.
+    <a href="https://huggingface.co/amazon/chronos-bolt-tiny">Chronos-Bolt Tiny</a> (Amazon, Apache 2.0) runs on
+    <a href="https://onnxruntime.ai/docs/tutorials/web/">ONNX Runtime Web</a>, its weights fetched once from Amazon's Hugging Face repo (35 MB).
+    The matrix profile is STOMP in a worker. Nothing is uploaded. <a href="README.md">How it works</a>
+  </footer>
+</main>
+
+<div id="drop" class="drop" hidden>Drop a CSV, Parquet or JSON file</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

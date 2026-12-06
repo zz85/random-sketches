@@ -1,5 +1,8 @@
 # Logs
 
+6 Dec 2026
+- Add [Outliers](vibes/outliers/): time-series anomaly detection in the browser. DuckDB-WASM 1.32.0 holds the series and runs six detectors as editable SQL over `series`, `forecast` and `mp`; Chronos-Bolt Tiny forecasts each point from the 512 before it in blocks of 16 on ONNX Runtime Web 1.31.1, from `model/chronos-bolt-tiny.onnx`, a 300 KB graph whose 101 initializers point by offset into Amazon's own model.safetensors (fetched at a pinned commit, SHA-256 checked) as external data (`tools/export_onnx.py`; 9e-7 from the official pipeline); a STOMP matrix profile in a worker. Example series with anomalies put in (server CPU, heartbeat, greenhouse sensor) score each detector: Chronos 4 of 5 with 6 false alarms on the CPU series, the matrix profile both odd beats with none. `node --test` 8, `node smoke.js` 24 checks with everything real, offline included
+
 30 Nov 2026
 - Oye: subtitles. ⇩ is now a menu: the transcript (.txt), or SubRip subtitles (.srt) of the translation or of both languages from the first column, timed to the audio (a line shows until the next starts, at most as long as it takes to say; Granite's pieces carry their length), later sessions following on, typed lines left out. `node smoke.js` 58 checks
 
