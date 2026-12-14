@@ -87,6 +87,8 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     // ---- a scripted game to the end: rallies are scored and the result is shown ----
     await open('play&server=0&level=easy&bestOf=1');
     check('your serve: the hint says so', await ev(`/Your serve/.test(document.getElementById('hint').textContent)`));
+    check('on a computer the default is swipes with the mouse, and the help teaches them', await ev(`__squash.opts.input === 'swipe' && /with the mouse/.test(document.getElementById('hint').textContent) && !document.getElementById('helpSwipe').hidden && document.getElementById('helpKeys').hidden`), await ev(`document.getElementById('hint').textContent`));
+    check('Options › Play with › Keyboard teaches the keys instead, remembered', await ev(`(() => { document.querySelector('[data-k="input"] [data-v="keys"]').click(); const r = document.getElementById('helpSwipe').hidden && !document.getElementById('helpKeys').hidden && document.getElementById('rowSwipe').hidden && JSON.parse(localStorage.getItem('squash')).input === 'keys'; document.querySelector('[data-k="input"] [data-v="swipe"]').click(); return r; })()`));
     await key('keydown', 'ArrowLeft'); await key('keyup', 'ArrowLeft');
     check('an arrow changes the service box', await ev(`__squash.game.match.box === 'L'`));
     await key('keydown', 'KeyA'); await sleep(60); await key('keyup', 'KeyA');

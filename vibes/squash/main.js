@@ -9,7 +9,7 @@ import { drawWall, drawCoverage, drawEnds, SHOW, PRESETS } from './statsview.js'
 const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const store = (() => { try { return JSON.parse(localStorage.getItem('squash') || '{}'); } catch (e) { return {}; } })();
-const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', dive: true, endShow: PRESETS.strike.show, ...store };
+const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', input: 'swipe', dive: true, endShow: PRESETS.strike.show, ...store };
 if (!Array.isArray(opts.endShow)) opts.endShow = PRESETS.strike.show;
 if (q.has('level')) opts.opp = q.get('level');
 for (const k of ['opp', 'self', 'cam']) if (q.has(k)) opts[k] = q.get(k);
@@ -18,6 +18,8 @@ if (q.has('assist')) opts.assist = q.get('assist') !== '0';
 if (q.has('swipe')) opts.swipe = q.get('swipe');
 if (q.has('racket')) opts.racket = q.get('racket');
 if (q.has('control')) opts.control = q.get('control');
+if (q.has('input')) opts.input = q.get('input');
+opts.input = opts.input === 'keys' ? 'keys' : 'swipe';      // what the hints and the help teach: swipes (touch or mouse) or the keyboard. Both work either way
 if (q.has('dive')) opts.dive = q.get('dive') !== '0';
 opts.control = opts.control === 'turn' ? 'turn' : 'live';
 // Touch profiles: what each swipe plays. Sideways is the boast in all of them.
@@ -37,6 +39,7 @@ const view = new View($('c'), { tin: opts.tin });
 const sound = new Sound(); sound.on = opts.sound;
 let game, demo = true, paused = false, hintT = 0, callT = 0, shotT = 0, firstRally = true;
 const coarse = matchMedia('(pointer: coarse)').matches;
+const sw = () => opts.input === 'swipe', mouse = coarse ? '' : ' with the mouse';
 
 let shownCard = 'opp', letHinted = false, diveHinted = false;
 const PROS = OPPONENTS.filter((id) => PLAYERS[id].nick);
@@ -101,8 +104,8 @@ function handle() {
     } else if (e.type === 'game') { score(); call(`Game to ${who(e.winner)}`, `Games ${e.games[0]} – ${e.games[1]}`, 3); } else if (e.type === 'serve-ready') {
       score();
       const G = TOUCH[opts.swipe], lc = (t) => t[0].toLowerCase() + t.slice(1);
-      if (!demo && e.server === 0) hint(coarse ? `Your serve: ${lc(G.drive)} for a hard one, ${lc(G.lob)} for a lob${e.choose ? ' · tap the other box to serve from it' : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
-      else if (!demo && firstRally && e.server === 1) hint(coarse ? `${G.drive} to drive, ${lc(G.lob)} to lob, as the ring on the ball turns green` : 'Hold S, let go as the ring on the ball turns green', 12);
+      if (!demo && e.server === 0) hint(sw() ? `Your serve: ${lc(G.drive)}${mouse} for a hard one, ${lc(G.lob)} for a lob${e.choose ? ` · ${coarse ? 'tap' : 'click'} the other box to serve from it` : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
+      else if (!demo && firstRally && e.server === 1) hint(sw() ? `${G.drive}${mouse} to drive, ${lc(G.lob)} to lob, as the ring on the ball turns green` : 'Hold S, let go as the ring on the ball turns green', 12);
       firstRally = false;
     } else if (e.type === 'match') {
       if (demo) { start(false); return; }
@@ -132,7 +135,7 @@ let aim = null;
 function beginAim(timed) {
   if (aim) return;
   aim = { timed, key: '' }; charge = null; down = null;
-  hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : 'Point at the front wall, the floor, or a side wall for a boast, and click. Or press S D A W E', 600);
+  hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
   if (!coarse && aimAt) showAim(aimAt.x, aimAt.y);
 }
 // while aiming, the shot under the pointer is flown ahead and drawn
@@ -267,10 +270,11 @@ function syncMenu() {
   const p = PLAYERS[opts[shownCard]], card = $('pcard');
   card.querySelector('p').textContent = p.blurb;
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
+  $('rowSwipe').hidden = !sw(); $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
   $('touchHelp').innerHTML = [[G.drive, 'Drive. Faster is harder; lean it left or right to pick the side'], [G.drop, 'Drop'], [G.kill, 'Kill (needs a ball that sits up)'], [G.lob, 'Lob'],
-    ['Swipe sideways', 'Boast, off the side wall'], ['Tap the floor', 'Run there'], ['Double-tap', 'Dive for a ball out of reach (when Dives is off; it is automatic otherwise)'], ['Let button', 'Ask for a let, when it shows'], ['Options › Touch', `${G.label}. The others: ${Object.values(TOUCH).filter((t) => t !== G).map((t) => t.label).join(', ')}`]].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+    ['Swipe sideways', 'Boast, off the side wall'], ['Tap or click the floor', 'Run there'], ['Double-tap', 'Dive for a ball out of reach (when Dives is off; it is automatic otherwise)'], ['Let button', 'Ask for a let, when it shows'], ['Options › Touch', `${G.label}. The others: ${Object.values(TOUCH).filter((t) => t !== G).map((t) => t.label).join(', ')}`]].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
 }
 for (const el of document.querySelectorAll('.pick')) {
   const k = el.dataset.k, ids = PICKS[k], sel = el.querySelector('select');
@@ -285,7 +289,7 @@ for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click
   const k = seg.dataset.k, v = b.dataset.v;
   opts[k] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
   if (!demo && (k === 'assist' || k === 'markers')) game.o.assist = opts.assist;   // these apply at once, as does the swipe; the rest at the next match
-  if (k === 'swipe') hint('', 0);
+  if (k === 'swipe' || k === 'input') hint('', 0);
   if (k === 'racket') view.racket = opts.racket;
   if (k === 'dive' && !demo) game.o.autoDive = opts.dive;
   if (k === 'control' && aim) { aim = null; hint('', 0); }
@@ -367,8 +371,8 @@ function hud(dt) {
   $('bLet').classList.toggle('show', offer);
   const dv = playing() && game.phase === 'rally' && !aim && !!game.players[0].diveOffer;
   $('bDive').classList.toggle('show', dv);
-  if (dv && !diveHinted) { diveHinted = true; hint(coarse ? 'Out of reach? Double-tap to dive' : 'Out of reach? Press X to dive', 4); }
-  if (offer && !letHinted) { letHinted = true; hint(coarse ? 'Held up? Tap Let, please' : 'Held up? Press F to ask for a let', 5); }
+  if (dv && !diveHinted) { diveHinted = true; hint(sw() ? `Out of reach? Double-${coarse ? 'tap' : 'click'} to dive` : 'Out of reach? Press X to dive', 4); }
+  if (offer && !letHinted) { letHinted = true; hint(sw() ? `Held up? ${coarse ? 'Tap' : 'Click'} Let, please` : 'Held up? Press F to ask for a let', 5); }
   document.body.classList.toggle('aiming', !!aim);
   if (!aim && view.pathOn) view.setPath(null);
   $('power').classList.toggle('show', !!charge && playing());
