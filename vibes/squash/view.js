@@ -3,6 +3,7 @@
 // and the camera looks from behind the glass back wall towards the front wall.
 import * as THREE from 'three';
 import { W, L, LINE, FRONT_OUT, BACK_OUT, SERVICE, CEIL, BALL_R, floorLines } from './court.js';
+import { buildFigure, disposeFigure, poseFigure } from './figure.js';
 
 const RED = 0xc5262c;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -108,45 +109,6 @@ function buildCourt(tin) {
   return g;
 }
 
-const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
-function capsule(r, len, m) { return new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 3, 10), m); }
-
-// A player: about 1.78 m, right-handed, facing the front wall (-Z). Limbs hang from pivots so that a pose is a
-// handful of angles.
-function buildFigure(shirt, shorts, band) {
-  const root = new THREE.Group(), rig = new THREE.Group(), body = new THREE.Group(), legs = new THREE.Group();
-  root.add(rig); rig.add(body, legs);
-  const skin = lam(0xd9a57e), shoe = lam(0xf4f4f4);
-  const torso = capsule(0.155, 0.36, lam(shirt)); torso.position.y = 1.22; torso.scale.z = 0.7; body.add(torso);
-  const hips = capsule(0.15, 0.08, lam(shorts)); hips.position.y = 0.95; hips.scale.z = 0.74; body.add(hips);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 10), skin); head.position.y = 1.64; body.add(head);
-  const hb = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.02, 6, 16), lam(band)); hb.rotation.x = Math.PI / 2; hb.position.y = 1.68; body.add(hb);
-  const limb = (parent, x, y, r, m1, m2, l1, l2) => {
-    const a = new THREE.Group(); a.position.set(x, y, 0); parent.add(a);
-    const u = capsule(r, l1 - 2 * r, m1); u.position.y = -l1 / 2; a.add(u);
-    const b = new THREE.Group(); b.position.y = -l1; a.add(b);
-    const f = capsule(r * 0.85, l2 - 1.7 * r, m2); f.position.y = -l2 / 2; b.add(f);
-    return { a, b };
-  };
-  const leg = [-1, 1].map((s) => { const q = limb(legs, s * 0.1, 0.93, 0.066, lam(shorts), skin, 0.45, 0.44); const sh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.075, 0.26), shoe); sh.position.set(0, -0.45, -0.05); q.b.add(sh); return q; });
-  const arm = [-1, 1].map((s) => limb(body, s * 0.215, 1.44, 0.047, lam(shirt), skin, 0.29, 0.27));
-  // the racket: 686 mm, in the right hand
-  const racket = new THREE.Group(); racket.position.y = -0.27; arm[1].b.add(racket);
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.4, 6), lam(0x222428)); shaft.position.y = -0.2; racket.add(shaft);
-  const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.009, 6, 20), lam(band)); hoop.scale.y = 1.5; hoop.position.y = -0.53; racket.add(hoop);
-  const strings = new THREE.Mesh(new THREE.CircleGeometry(0.088, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false })); strings.scale.y = 1.5; strings.position.y = -0.53; racket.add(strings);
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.36, 20), basic({ color: 0x1a1208, transparent: true, opacity: 0.26, depthWrite: false })); shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.006; root.add(shadow);
-  return { root, rig, body, legs, leg, arm, racket, heading: 0, twist: 0, crouch: 0, low: 0, pose: [0.5, 0.25, 1.2] };
-}
-
-// arm poses as [shoulder forward, shoulder out, elbow] and the body's twist, by stroke side (1 forehand, -1 backhand)
-const POSE = {
-  ready: { arm: [0.55, 0.2, 1.25], twist: 0 },
-  1: { back: { arm: [-0.7, 1.35, 1.5], twist: -0.95 }, hit: { arm: [0.45, 0.95, 0.15], twist: 0.1 }, through: { arm: [1.7, -0.45, 1.0], twist: 0.75 } },
-  '-1': { back: { arm: [0.95, -1.0, 1.7], twist: 1.25 }, hit: { arm: [0.75, 0.25, 0.12], twist: 0.2 }, through: { arm: [0.7, 1.55, 0.3], twist: -0.45 } },
-};
-const mix = (p, q, t) => ({ arm: p.arm.map((v, i) => lerp(v, q.arm[i], t)), twist: lerp(p.twist, q.twist, t) });
-
 export class View {
   constructor(canvas, { tin = 0.48 } = {}) {
     this.canvas = canvas;
@@ -157,8 +119,7 @@ export class View {
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb49a78, 2.4));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(2, 8, 12); this.scene.add(sun);
     this.court = buildCourt(tin); this.scene.add(this.court); this.tin = tin;
-    this.figures = [buildFigure(0x2f6fdb, 0x1d2333, 0x2f6fdb), buildFigure(0xd8452f, 0xf2f2f2, 0xd8452f)];
-    for (const f of this.figures) this.scene.add(f.root);
+    this.figures = [null, null];
     // ball, its halo, its shadow and a short trail
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 14, 10), basic({ color: 0x15171a })); this.scene.add(this.ball);
     this.halo = new THREE.Mesh(new THREE.RingGeometry(1.5, 2.1, 28), basic({ color: 0xffd84a, transparent: true, opacity: 0.55, depthTest: false, depthWrite: false })); this.halo.renderOrder = 5; this.scene.add(this.halo);
@@ -227,52 +188,16 @@ export class View {
     m.position.set(x, z, 0.006); m.material.opacity = 0.12 + 0.28 * strength; m.scale.setScalar(0.7 + 0.5 * strength);
   }
 
-  poseFigure(f, p, game, dt, myTurn) {
-    const t = game.t, sp = Math.hypot(p.vx, p.vy), b = game.ball;
-    f.root.position.set(p.x, 0, p.y);
-    // the legs run where the player is going; going backwards they backpedal
-    let th = Math.atan2(p.vx, -p.vy), dir = 1;
-    if (Math.abs(th) > 1.75) { th += th > 0 ? -Math.PI : Math.PI; dir = -1; }
-    if (sp > 0.6) f.heading = lerp(f.heading, th, 1 - Math.exp(-dt * 10)); else f.heading = lerp(f.heading, 0, 1 - Math.exp(-dt * 4));
-    f.legs.rotation.y = -f.heading;
-    const ph = p.run * 2.6 * dir, amp = Math.min(1, sp / 3.2);
-    // swing: wind up as the ball arrives (or while a person holds a shot key), then through the ball
-    const since = t - p.swingT, side = p.swingSide;
-    let pose = POSE.ready, low = 0;
-    if (since < 0.45) {
-      const S = POSE[side];
-      pose = since < 0.07 ? mix(S.back, S.hit, since / 0.07) : since < 0.24 ? mix(S.hit, S.through, ease((since - 0.07) / 0.17)) : mix(S.through, POSE.ready, ease((since - 0.24) / 0.21));
-      low = (1 - since / 0.45) * f.low;
-    } else {
-      let w = 0, s = b.x >= p.x ? 1 : -1;
-      if (game.phase === 'rally' && myTurn && p.plan) { w = clamp(1 - (p.plan.t - t) / 0.4, 0, 1); s = p.plan.c.x >= p.x ? 1 : -1; f.low = clamp((0.75 - p.plan.c.z) / 0.6, 0, 1); low = w * f.low; }
-      if (p.windup) { w = Math.max(w, p.windup); }
-      if (game.phase === 'serve' && game.match.server === p.id) { s = game.match.box === 'R' ? -1 : 1; w = Math.max(w, 0.25); f.low = 0; }
-      pose = mix(POSE.ready, POSE[s].back, ease(w));
-    }
-    const k = 1 - Math.exp(-dt * 30);
-    for (let i = 0; i < 3; i++) f.pose[i] = lerp(f.pose[i], pose.arm[i], k);
-    f.twist = lerp(f.twist, pose.twist, k);
-    f.crouch = lerp(f.crouch, Math.max(low, 0.12 + 0.2 * amp), 1 - Math.exp(-dt * 14));
-    const c = f.crouch;
-    f.body.rotation.set(0.1 + 0.25 * c + 0.12 * amp, f.twist, 0);
-    f.arm[1].a.rotation.set(f.pose[0], 0, f.pose[1]); f.arm[1].b.rotation.x = f.pose[2];
-    f.arm[0].a.rotation.set(-Math.sin(ph) * 0.5 * amp + 0.2, 0, -0.18 - 0.3 * c); f.arm[0].b.rotation.x = 0.7 + 0.4 * c;
-    for (let i = 0; i < 2; i++) {
-      const s = i ? 1 : -1, sw = Math.sin(ph + (i ? Math.PI : 0)), lift = Math.max(0, Math.cos(ph + (i ? Math.PI : 0)));
-      // a low ball is a lunge: the leading leg forward and bent, the other trailing
-      const hip = 0.75 * amp * sw + (i ? 0.95 : -0.35) * c * (low > 0.2 ? 1 : 0.5) + 0.35 * c, knee = -(0.25 + 1.0 * lift) * amp - (i ? 1.0 : 0.5) * c;
-      f.leg[i].a.rotation.set(hip, 0, s * 0.05); f.leg[i].b.rotation.x = knee;
-    }
-    f.rig.position.y = -0.9 * (1 - Math.cos(0.62 * c)) - 0.03 * amp * Math.abs(Math.sin(ph));
-  }
-
   render(game, dt, o = {}) {
     const cam = this.camera, b = game.ball, t = game.t;
     // a little life in the camera: it leans after the ball
     if (this.base) { cam.position.x = lerp(cam.position.x, this.base.x + (b.x - W / 2) * 0.05, 1 - Math.exp(-dt * 2)); }
     const turn = game.phase === 'rally' ? 1 - game.rally.striker : -1;
-    game.players.forEach((p, i) => this.poseFigure(this.figures[i], p, game, dt, i === turn));
+    game.players.forEach((p, i) => {
+      // a figure is built for whoever is playing: their kit and their height
+      if (!this.figures[i] || this.figures[i].st !== p.st) { if (this.figures[i]) { this.scene.remove(this.figures[i].root); disposeFigure(this.figures[i]); } this.figures[i] = buildFigure(p.st); this.scene.add(this.figures[i].root); }
+      poseFigure(this.figures[i], p, game, Math.max(dt, 1e-3), i === turn);
+    });
     // the ball, drawn at least a few pixels wide however far away it is
     const dist = cam.position.distanceTo(this.v.set(b.x, b.z, b.y)), pxm = this.h / (2 * dist * Math.tan(cam.fov * Math.PI / 360));
     const s = Math.max(1.25, 3.4 / (BALL_R * pxm));

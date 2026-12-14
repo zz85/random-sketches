@@ -178,6 +178,15 @@ export function stroke(kind, side, pace, p0) {
   }
 }
 
+// How close to the side wall a player dares aim: the surer the racket, the tighter the line. The strokes above
+// are set for a tour professional (err 0.95); a marksman takes 6 cm off that, a club player adds 25.
+export function tighten(spec, err) {
+  if (!spec.land) return spec;
+  const wall = spec.land.x < W / 2 ? 0 : W, gap = Math.abs(spec.land.x - wall);
+  if (gap < 0.6) { const g = Math.max(0.1, gap + 0.2 * (Math.min(err, 2.5) - 0.95)); spec.land.x = wall ? W - g : g; }
+  return spec;
+}
+
 // Name a shot the way a commentator would.
 export function shotName(kind, contact, land, volley) {
   const cross = land && (land.x - W / 2) * (contact.x - W / 2) < 0;

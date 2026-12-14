@@ -1,29 +1,29 @@
-// The match itself, with no drawing in it: two players, the ball, the marker and the score, advanced in
-// fixed steps of 1/240 s. The page draws it and feeds it swings; `node --test` and the bots play it headless.
-import { W, L, SHORT, LINE, SERVICE, TIN_WSF } from './court.js';
+// The match itself, with no drawing in it: two players, the ball, the marker, the referee and the score,
+// advanced in fixed steps of 1/240 s. The page draws it and feeds it swings; `node --test` and the bots play
+// it headless.
+import { W, L, SHORT, LINE, SERVICE, TIN_WSF, BALL_R } from './court.js';
 import { stepBall, makeBall, speedOf } from './physics.js';
 import { Rally, Match } from './rules.js';
-import { DT, solveShot, stroke, launch, shotName } from './shots.js';
-import { predict, planIntercept, stretchOf, travelTime, scatter, Thinker, LUNGE } from './ai.js';
+import { DT, solveShot, stroke, launch, shotName, tighten } from './shots.js';
+import { predict, planIntercept, stretchOf, travelTime, scatter, Thinker } from './ai.js';
+import { PLAYERS, profile } from './players.js';
+import { BODY, CORRIDOR, HEAD, segDist, inFan, swingSpace, access, flightHits, decide, ballHit } from './interference.js';
 
 export { DT };
-
-// How the players move: top speed and acceleration (a first step off a split step is about 6 m/s2), how long
-// they take to read a shot, how far their shots scatter, and how far up the court they wait behind a short ball.
-export const LEVELS = {
-  easy: { label: 'Club', vmax: 4.2, accel: 5.2, react: 0.3, err: 2.2, loose: 0.28, smart: 0.2, aggression: 0.15, read: 0.2 },
-  medium: { label: 'County', vmax: 4.6, accel: 6.3, react: 0.22, err: 1.4, loose: 0.1, smart: 0.7, aggression: 0.5, read: 0.38 },
-  hard: { label: 'Pro', vmax: 5.1, accel: 7.3, react: 0.17, err: 0.95, loose: 0, smart: 0.97, aggression: 0.8, read: 0.45 },
-};
-export const HUMAN = { label: 'You', vmax: 4.7, accel: 6.5, react: 0.2, err: 1.15, loose: 0.04, smart: 0.8, aggression: 0.45, read: 0.38 };
+// the three levels of the first version, by their old names
+export const LEVELS = { easy: PLAYERS.club, medium: PLAYERS.county, hard: PLAYERS.pro };
+export const HUMAN = PLAYERS.you;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 const serveSpot = (box) => ({ x: box === 'R' ? W - 0.8 : 0.8, y: SHORT + 0.8 });
 const receiveSpot = (box) => ({ x: box === 'R' ? 1.6 : W - 1.6, y: 7.6 });
+const inCourt = (x, y) => x > 0.35 && x < W - 0.35 && y > 0.5 && y < L - 0.4;
 
 export class Game {
+  // o.players: profile ids for the two players (see players.js). o.bots: which of them the computer plays.
+  // o.assist: for a person, run to the ball, clear and ask for lets for them.
   constructor(o = {}) {
     this.o = { tin: TIN_WSF, bestOf: 3, level: 'medium', bots: [false, true], assist: true, seed: (Math.random() * 2 ** 31) | 0, ...o };
     this.rnd = mulberry32(this.o.seed);
@@ -31,11 +31,13 @@ export class Game {
     this.ball = makeBall();
     this.players = [0, 1].map((id) => {
       const bot = this.o.bots[id];
-      return { id, bot, st: bot ? LEVELS[(this.o.levels && this.o.levels[id]) || this.o.level] : HUMAN, x: W / 2, y: 7, vx: 0, vy: 0, legs: 1, reserve: 1,
-        goto: null, manual: null, tap: null, plan: null, planT: 0, reactUntil: 0, queued: null, queuedAt: 0, cooldown: 0, think: null, swingT: -9, swingSide: 1, swingKind: 'drive', run: 0 };
+      const st = profile((this.o.players && this.o.players[id]) || (bot ? (this.o.levels && this.o.levels[id]) || this.o.level : 'you'));
+      return { id, bot, st, x: W / 2, y: 7, vx: 0, vy: 0, legs: 1, reserve: 1, goto: null, manual: null, tap: null, plan: null, planT: 0, reactUntil: 0,
+        queued: null, queuedAt: 0, cooldown: 0, think: null, swingT: -9, swingSide: 1, swingKind: 'drive', hitAt: null, splitT: -9, run: 0,
+        from: null, impeded: 0, lineBlocked: false, vcap: Infinity, letOffer: null, clearT: 0, clearTo: null, boxed: false };
     });
     this.match = new Match({ bestOf: this.o.bestOf, server: this.o.server ?? (this.rnd() < 0.5 ? 0 : 1) });
-    this.stats = { rallies: 0, longest: 0, top: 0, won: [{}, {}] };
+    this.stats = { rallies: 0, longest: 0, top: 0, won: [{}, {}], lets: 0, strokes: 0, noLets: 0 };
     this.last = null;
     this.toServe(true);
   }
@@ -48,7 +50,7 @@ export class Game {
     const s = this.match.server, box = this.match.box;
     for (const p of this.players) {
       p.goto = p.id === s ? serveSpot(box) : receiveSpot(box);
-      p.plan = null; p.queued = null; p.think = null; p.tap = null;
+      p.plan = null; p.queued = null; p.think = null; p.tap = null; p.impeded = 0; p.letOffer = null; p.from = null;
       if (snap) { p.x = p.goto.x; p.y = p.goto.y; p.vx = p.vy = 0; }
     }
     const b = this.ball; b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0; b.rolling = false;
@@ -84,6 +86,7 @@ export class Game {
     const r = this.rally, b = this.ball;
     return this.phase === 'rally' && !r.over && r.striker !== p.id && r.front && r.floor <= 1 && !b.rolling && p.cooldown <= 0 && b.z <= 2.6 && stretchOf(p, b) <= 1.25;
   }
+  legsOf(p) { return { vmax: p.st.vmax * (0.62 + 0.38 * p.legs), accel: p.st.accel * (0.7 + 0.3 * p.legs), reach: p.st.reach, lunge: p.st.lunge, overrun: p.st.overrun }; }
 
   // ---- one step of 1/240 s ----
   step() {
@@ -100,90 +103,193 @@ export class Game {
       this.movePlayers(0.5);
       const ev = []; stepBall(this.ball, DT, ev);
       for (const e of ev) if (e.vn > 0.8) this.emit({ type: 'bounce', dead: true, ...e });
-      if (this.phaseT > (this.phase === 'break' ? 3.2 : 1.9)) this.next();
+      if (this.phaseT > (this.phase === 'break' ? 3.2 : this.pending && this.pending.let ? 2.4 : 1.9)) this.next();
     }
   }
 
   stepRally() {
-    const r = this.rally, b = this.ball, turn = 1 - r.striker;
-    for (const p of this.players) this.control(p, p.id === turn);
+    const r = this.rally, b = this.ball, turn = 1 - r.striker, S = this.players[turn], N = this.players[1 - turn];
+    this.control(S, true);
+    if (this.phase !== 'rally') return;          // a let was asked for
+    this.control(N, false);
     this.movePlayers(1);
-    // players do not stand in each other: whoever is not about to play gives way
-    const [me, other] = [this.players[turn], this.players[1 - turn]];
-    const dx = other.x - me.x, dy = other.y - me.y, d = Math.hypot(dx, dy);
-    if (d < 0.75) { const k = (0.75 - d) / (d || 1); other.x = clamp(other.x + (d ? dx : 0.1) * k, 0.3, W - 0.3); other.y = clamp(other.y + (d ? dy : 0.1) * k, 0.4, L - 0.35); }
-    if (me.queued && this.canHit(me) && (!me.plan || this.t >= me.plan.t - DT || me.plan.late)) this.playShot(me);
+    if (S.queued && this.canHit(S) && (!S.plan || this.t >= S.plan.t - DT || S.plan.late)) { this.playShot(S); if (this.phase !== 'rally') return; }
     const ev = [];
     stepBall(b, DT, ev);
     for (const e of ev) { r.onEvent(e); this.emit({ type: 'bounce', ...e }); }
-    if (r.over) this.finish(r.over.winner, r.over.call, r.over.at);
+    if (r.over) return this.finish(r.over.winner, r.over.call, r.over.at);
+    this.ballOnPlayer();
   }
 
   // where a player wants to be, and (for the computer) what it means to play
   control(p, myTurn) {
-    p.cooldown -= DT;
-    const other = this.players[1 - p.id];
+    p.cooldown -= DT; p.letOffer = null; p.vcap = Infinity;
+    const other = this.players[1 - p.id], auto = p.bot || this.o.assist;
     if (myTurn && this.pred) {
       if (this.t >= p.planT) {
         p.planT = this.t + 0.08;
-        const el = this.t - this.predT, vmax = p.st.vmax * (0.62 + 0.38 * p.legs), accel = p.st.accel * (0.7 + 0.3 * p.legs), old = p.plan;
+        const el = this.t - this.predT, st = this.legsOf(p), old = p.plan;
         // a plan that can still be made is kept, so the player (and the ring on the ball) does not dither
         const keep = old && !old.late && old.t > this.t + 0.03
-          && travelTime(Math.max(0, Math.hypot(old.stand.x - p.x, old.stand.y - p.y) - 0.3 - LUNGE), vmax, accel) <= old.t - this.t + 0.04;
+          && travelTime(Math.max(0, Math.hypot(old.stand.x - p.x, old.stand.y - p.y) - 0.3 - st.lunge), st.vmax, st.accel) <= old.t - this.t + 0.04;
         if (!keep) {
-          const plan = planIntercept(this.pred, p, { vmax, accel }, el + Math.max(0, p.reactUntil - this.t), p.st.aggression);
+          const plan = planIntercept(this.pred, p, st, el + Math.max(0, p.reactUntil - this.t), p.st.aggression);
           if (plan) plan.t += this.predT;
           p.plan = plan;
         }
       }
-      const auto = p.bot || this.o.assist;
-      if (auto && this.t >= p.reactUntil) p.goto = p.plan ? p.plan.stand : null;
+      if (auto && this.t >= p.reactUntil) {
+        p.goto = p.plan ? this.wayTo(p, p.plan.stand, other) : null;
+        // no faster than it takes to be set a moment before the ball arrives: gliding, not sprinting, when there is time
+        // Rule 9.2.3: not standing on the ball's way in
+        const b = this.ball, sp = Math.hypot(b.vx, b.vy);
+        if (p.plan && p.plan.t - this.t > 0.3 && this.rally.front && sp > 3 && b.z < HEAD + 0.3) {
+          const hx = b.vx / sp, hy = b.vy / sp, ax = (p.x - b.x) * hx + (p.y - b.y) * hy, off = (p.y - b.y) * hx - (p.x - b.x) * hy;
+          if (ax > 0 && ax < sp * 0.6 && Math.abs(off) < 0.5) { const side = Math.sign((p.plan.stand.y - b.y) * hx - (p.plan.stand.x - b.x) * hy) || Math.sign(off) || 1; p.goto = { x: clamp(p.x - hy * side * 0.8, 0.3, W - 0.3), y: clamp(p.y + hx * side * 0.8, 0.4, L - 0.35) }; }
+        }
+        if (p.plan) { const left = p.plan.t - this.t - 0.2, d = Math.hypot(p.plan.stand.x - p.x, p.plan.stand.y - p.y); p.vcap = left > 0.05 ? Math.max(1.8, 1.3 * d / left) : Infinity; }
+      }
       if (p.bot && p.plan) {
         // leave a ball that is going out or down by itself
         const leave = this.pred.over && this.pred.over.winner === p.id && p.st.smart > 0.3;
         p.queued = leave ? null : { bot: true };
-        if ((!p.think || Math.hypot(p.think.c.x - p.plan.c.x, p.think.c.y - p.plan.c.y) > 1.2) && this.t >= p.reactUntil) p.think = new Thinker(p, other, p.plan.c, this.o.tin, this.rnd, p.plan.volley, p.plan.t - this.t);
+        if ((!p.think || Math.hypot(p.think.c.x - p.plan.c.x, p.think.c.y - p.plan.c.y) > 1.2) && this.t >= p.reactUntil) p.think = new Thinker(p, other, p.plan.c, this.o.tin, this.rnd, p.plan.volley, p.plan.t - this.t, p.plan.stand);
         if (p.think && (this.tick & 3) === 0) p.think.step(clamp(p.st.loose + (p.plan.late ? 0.6 : 0), 0, 1));
       }
-    } else if (p.bot || this.o.assist) {
-      // back to the T, leaving the striker room to swing and the whole front wall to hit
-      let x = W / 2, y = SHORT + 0.4;
-      const c = other.plan && other.plan.c;
-      if (c) {
-        // the T moves a little with the ball: up the court behind a short one, a step across towards a wide one
-        y -= p.st.read * Math.max(0, y - 1 - c.y); x += 0.6 * p.st.read * (c.x - x);
-        const d = Math.hypot(x - c.x, y - c.y);
-        if (d < 1.7) { const ux = x - c.x, uy = y - c.y + 0.6, u = Math.hypot(ux, uy) || 1; x = c.x + ux / u * 1.7; y = c.y + uy / u * 1.7; }
-        if (y < c.y - 0.2) {
-          // in front of the striker: stand outside the fan of lines from the ball to the two front corners
-          const f = (c.y - y) / c.y, xl = c.x - f * (c.x - 0.2) - 0.7, xr = c.x + f * (W - 0.2 - c.x) + 0.7;
-          if (x > xl && x < xr) x = (x - xl < xr - x ? xl : xr);
-          if (x < 0.4 || x > W - 0.4) { x = clamp(x, 0.4, W - 0.4); y = Math.min(L - 0.5, c.y + 1.2); }   // no room beside it: get behind
+      // Rule 8.1.2: is the way to the ball clear?
+      if (p.plan && this.t >= p.reactUntil) {
+        const to = p.plan.stand, a = access(p, to, other, null);
+        if (p.from && segDist(other.x, other.y, p.from.x, p.from.y, to.x, to.y) < CORRIDOR) p.lineBlocked = true;
+        // held up: up against them, with the ball beyond
+        const d = Math.hypot(other.x - p.x, other.y - p.y), held = d < 2 * BODY + 0.07 && (other.x - p.x) * (to.x - p.x) + (other.y - p.y) * (to.y - p.y) > 0 && Math.hypot(to.x - p.x, to.y - p.y) > 0.4;
+        if (held) p.impeded += DT;
+        if (held || a.blocked) p.letOffer = 'access';
+        // ask once the hold-up threatens the return; with time in hand it is minimal, and played through (8.6.4)
+        if (held && auto && p.impeded > 0.12 && (p.plan.slack < 0.3 || p.impeded > 0.5)) { this.askLet(p.id, 'access'); return; }
+        if (!p.bot && !p.letOffer) {
+          const dt = p.plan.t - this.t, at = { x: other.x + other.vx * clamp(dt, 0, 0.5), y: other.y + other.vy * clamp(dt, 0, 0.5) };
+          if (dt < 0.5 && (swingSpace(at, p.plan.c, p.plan.stand) || inFan(at, p.plan.c, BODY - 0.1))) p.letOffer = 'swing';
         }
       }
-      p.goto = { x: clamp(x, 0.4, W - 0.4), y: clamp(y, 0.6, L - 0.5) };
-    } else p.goto = null;
+    } else if (auto) p.goto = this.clearGoal(p, other);
+    else p.goto = null;
     if (p.tap) p.goto = p.tap;
     if (p.manual) p.goto = { x: clamp(p.x + p.manual.x * 1.5, 0.3, W - 0.3), y: clamp(p.y + p.manual.y * 1.5, 0.4, L - 0.35) };
   }
 
+  // The striker's way to the ball is the straight line, and they are entitled to it. But a player still on
+  // that line while there is time in hand is gone round, as players do, and no let is asked for (8.6.4).
+  wayTo(p, to, other) {
+    const dx = to.x - p.x, dy = to.y - p.y, d = Math.hypot(dx, dy);
+    if (d < 0.6 || !p.plan || p.plan.slack < 0.12) return to;
+    const ux = dx / d, uy = dy / d, ax = (other.x - p.x) * ux + (other.y - p.y) * uy, off = (other.y - p.y) * ux - (other.x - p.x) * uy;
+    if (ax <= 0.1 || ax > Math.min(d + BODY, 2.4) || Math.abs(off) > 2 * BODY + 0.22) return to;
+    // pass on the side they are leaving: against the way they are moving across the line, else the nearer side
+    const vl = other.vy * ux - other.vx * uy, w = 2 * BODY + 0.32;
+    let side = Math.abs(vl) > 0.5 ? -Math.sign(vl) : off > 0 ? -1 : 1;
+    if (!inCourt(other.x - uy * side * w, other.y + ux * side * w)) side = -side;
+    return { x: clamp(other.x - uy * side * w + ux * 0.9, 0.3, W - 0.3), y: clamp(other.y + ux * side * w + uy * 0.9, 0.4, L - 0.35) };
+  }
+
+  // Rule 8.1: after the follow-through, clear. Back towards the T, but never by way of the striker's line to
+  // the ball, the room they need to swing, the front wall they are entitled to hit, or the ball itself. A
+  // step is chosen twenty times a second from a ring of places a stride away: the least in the way, then the
+  // nearest to where this player wants to end up.
+  clearGoal(p, S) {
+    if (this.t < p.clearT && p.clearTo) return p.clearTo;
+    p.clearT = this.t + 0.05;
+    let tx = W / 2, ty = SHORT + 0.4;
+    const plan = S.plan, c = plan && plan.c, stand = plan && plan.stand;
+    if (c) {
+      // the T moves a little with the ball: up the court behind a short one, a step across towards a wide one
+      ty -= p.st.read * Math.max(0, ty - 1 - c.y); tx += 0.6 * p.st.read * (c.x - tx);
+      const d = Math.hypot(tx - c.x, ty - c.y);
+      if (d < 1.7) { const ux = tx - c.x, uy = ty - c.y + 0.6, u = Math.hypot(ux, uy) || 1; tx = c.x + ux / u * 1.7; ty = c.y + uy / u * 1.7; }
+      if (ty < c.y - 0.2) {
+        // in front of the striker: stand outside the fan of lines from the ball to the two front corners
+        const f = (c.y - ty) / c.y, xl = c.x - f * (c.x - 0.2) - 0.7, xr = c.x + f * (W - 0.2 - c.x) + 0.7;
+        if (tx > xl && tx < xr) tx = (tx - xl < xr - tx ? xl : xr);
+        if (tx < 0.4 || tx > W - 0.4) { tx = clamp(tx, 0.4, W - 0.4); ty = Math.min(L - 0.5, c.y + 1.2); }   // no room beside it: get behind
+      }
+    }
+    // my own shot on its way back, as far as where it will be played (Rule 9.2.1)
+    const path = [];
+    if (this.pred && this.rally.striker === p.id) {
+      const el = this.t - this.predT, until = plan ? plan.t - this.predT + 0.05 : el + 1.2;
+      for (const q of this.pred.samples) {
+        if (q.t < el) continue;
+        if (q.t > until || q.floor > 1) break;
+        if (q.front && q.z < HEAD + 0.3 && (!path.length || q.t - path[path.length - 1].t > 0.045)) path.push(q);
+      }
+    }
+    const hazard = (x, y) => {
+      if (!inCourt(x, y)) return 50;
+      let h = 0;
+      if (plan) {
+        const d = segDist(x, y, S.x, S.y, stand.x, stand.y);
+        if (d < CORRIDOR) h += 3 + 5 * (1 - d / CORRIDOR);                           // 8.1.2 access
+        const q = { x, y }, sw = swingSpace(q, c, stand), dc = Math.hypot(x - c.x, y - c.y);
+        h += sw === 2 ? 10 : sw === 1 ? 5 : 0;                                       // 8.1.3 swing
+        if (dc < 1.5) h += 3 * (1 - dc / 1.5);
+        if (inFan(q, c, 0.45)) h += 5;                                               // 8.1.4 front wall
+      }
+      const ds = Math.hypot(x - S.x, y - S.y);
+      if (ds < 0.9) h += 4 * (1 - ds / 0.9);
+      let db = 9; for (const q of path) db = Math.min(db, Math.hypot(x - q.x, y - q.y));
+      if (db < 0.7) h += 2 + 8 * (1 - db / 0.7);
+      return h;
+    };
+    let best = null, bestJ = Infinity;
+    const tryAt = (x, y, bias) => {
+      x = clamp(x, 0.36, W - 0.36); y = clamp(y, 0.52, L - 0.42);
+      const J = Math.max(hazard(x, y), 0.7 * hazard((x + p.x) / 2, (y + p.y) / 2)) + Math.hypot(tx - x, ty - y) + bias;
+      if (J < bestJ) { bestJ = J; best = { x, y }; }
+    };
+    const dT = Math.hypot(tx - p.x, ty - p.y), was = p.clearTo;
+    if (was && Math.hypot(was.x - p.x, was.y - p.y) > 0.25) tryAt(was.x, was.y, -0.3);       // keep going where I was going, unless somewhere is clearly better
+    tryAt(p.x, p.y, 0.05);
+    if (dT > 0.05) tryAt(p.x + (tx - p.x) * Math.min(1, 1 / dT), p.y + (ty - p.y) * Math.min(1, 1 / dT), -0.1);
+    for (let k = 0; k < 16; k++) tryAt(p.x + 0.9 * Math.cos(k * Math.PI / 8), p.y + 0.9 * Math.sin(k * Math.PI / 8), 0);
+    // nowhere better to go, and still in the way: that is every effort made
+    p.boxed = best.x === p.x && best.y === p.y && hazard(p.x, p.y) > 1;
+    return (p.clearTo = best);
+  }
+
   movePlayers(scale) {
     for (const p of this.players) {
-      const vmax = p.st.vmax * (0.62 + 0.38 * p.legs) * scale, a = p.st.accel * (0.7 + 0.3 * p.legs);
+      const vmax = Math.min(p.vcap ?? Infinity, p.st.vmax * (0.62 + 0.38 * p.legs) * scale), a = p.st.accel * (0.7 + 0.3 * p.legs);
       let wx = 0, wy = 0;
       if (p.goto) {
         const dx = p.goto.x - p.x, dy = p.goto.y - p.y, d = Math.hypot(dx, dy);
-        if (d > 0.02) { const sp = Math.min(vmax, Math.sqrt(1.6 * a * d)); wx = dx / d * sp; wy = dy / d * sp; }
+        // a player who overruns brakes late and arrives on top of the ball
+        if (d > 0.02) { const sp = Math.min(vmax, Math.sqrt(1.6 * a * d * (1 + 2 * p.st.overrun))); wx = dx / d * sp; wy = dy / d * sp; }
       }
       const ax = wx - p.vx, ay = wy - p.vy, am = Math.hypot(ax, ay), lim = a * DT;
       if (am > lim) { p.vx += ax / am * lim; p.vy += ay / am * lim; } else { p.vx = wx; p.vy = wy; }
       p.x = clamp(p.x + p.vx * DT, 0.3, W - 0.3); p.y = clamp(p.y + p.vy * DT, 0.4, L - 0.35);
       // legs: running empties them, the faster the more and the longer the rally the more; standing gives a little
       // back; part of it is gone until the break
-      const v = Math.hypot(p.vx, p.vy), use = v * DT * 0.0032 * (0.35 + (v / p.st.vmax) ** 2) * (this.phase === 'rally' ? 1 + this.rally.shots / 8 : 1);
+      const v = Math.hypot(p.vx, p.vy), use = p.st.stamina * v * DT * 0.0032 * (0.35 + (v / p.st.vmax) ** 2) * (this.phase === 'rally' ? 1 + this.rally.shots / 8 : 1);
       p.run += v * DT;
       p.reserve = Math.max(0.45, p.reserve - use * 0.04);
       p.legs = v < 1 ? Math.min(p.reserve, p.legs + 0.022 * DT) : Math.max(0.05, p.legs - use);
+    }
+    // two bodies cannot share a floor: they stop each other
+    const [a, b] = this.players;
+    for (let pass = 0; pass < 2; pass++) {
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+      if (d >= 2 * BODY) break;
+      const ux = d > 1e-6 ? dx / d : 1, uy = d > 1e-6 ? dy / d : 0, push = (2 * BODY - d) / 2 + 1e-4;
+      const ax0 = a.x, ay0 = a.y, bx0 = b.x, by0 = b.y;
+      a.x = clamp(a.x - ux * push, 0.3, W - 0.3); a.y = clamp(a.y - uy * push, 0.4, L - 0.35);
+      b.x = clamp(b.x + ux * push, 0.3, W - 0.3); b.y = clamp(b.y + uy * push, 0.4, L - 0.35);
+      // against a wall, the other one gives all of it
+      const left = 2 * BODY - Math.hypot(b.x - a.x, b.y - a.y);
+      if (left > 1e-6) { if (Math.hypot(a.x - ax0, a.y - ay0) < push * 0.9) { b.x += ux * left; b.y += uy * left; } else if (Math.hypot(b.x - bx0, b.y - by0) < push * 0.9) { a.x -= ux * left; a.y -= uy * left; } }
+      const va = a.vx * ux + a.vy * uy, vb = b.vx * ux + b.vy * uy;
+      if (va > 0) { a.vx -= va * ux; a.vy -= va * uy; }
+      if (vb < 0) { b.vx -= vb * ux; b.vy -= vb * uy; }
+      this.touchT = this.t;
     }
   }
 
@@ -191,22 +297,28 @@ export class Game {
     const box = this.match.box, side = box === 'R' ? 'L' : 'R', hard = intent.kind === 'serve-hard';
     p.queued = null;
     const p0 = { x: this.ball.x, y: this.ball.y, z: hard ? 1.75 : 1.0 };
-    const spec = stroke(hard ? 'serve-hard' : 'serve-lob', side, intent.pace ?? 0.5, p0);
+    const spec = tighten(stroke(hard ? 'serve-hard' : 'serve-lob', side, intent.pace ?? 0.5, p0), p.st.err);
     if (intent.x != null) spec.land.x = side === 'L' ? clamp(intent.x, 0.25, W / 2 - 0.5) : clamp(intent.x, W / 2 + 0.5, W - 0.25);
     if (intent.depth != null) spec.land.y = clamp(intent.depth, SHORT + 0.6, L - 0.7);
     this.phase = 'rally'; this.phaseT = 0;
-    this.strike(p, p0, spec, { serve: box, loose: 0.05 + p.st.loose * 0.5, minWall: SERVICE + LINE + 0.15 });
+    const o = { serve: box, loose: 0.05 + p.st.loose * 0.5, minWall: SERVICE + LINE + 0.15 };
+    this.strike(p, p0, spec, this.aim(p, p0, spec, o), o);
   }
 
   // a rally stroke, from wherever the ball is now
   playShot(p) {
-    const b = this.ball, q = p.queued;
-    const intent = q.bot ? (p.think && p.think.best) || { kind: 'drive', side: 'S', pace: 0.5 } : q;
+    const b = this.ball, q = p.queued, N = this.players[1 - p.id];
     const c = { x: b.x, y: b.y, z: b.z };
+    // Rule 8.9: is there room to swing?
+    const sw = swingSpace(N, c, p);
+    if (sw) return this.askLet(p.id, 'swing', { prevented: sw === 2, atBall: true });
+    const intent = q.bot ? (p.think && p.think.best) || { kind: 'drive', side: 'S', pace: 0.5 } : q;
     const stretch = stretchOf(p, b), v = Math.hypot(p.vx, p.vy), sideGap = Math.min(b.x, W - b.x), backGap = L - b.y;
-    // how loose the reply comes out: stretched, on the run, on tired legs, dug off a wall, or hurried by pace
-    let loose = 0.9 * stretch + 0.25 * (v / p.st.vmax) ** 2 + 0.5 * (1 - p.legs) ** 2 + p.st.loose + 0.01 * speedOf(b)
-      + (sideGap < 0.25 ? 0.35 * (1 - sideGap / 0.25) : 0) + (backGap < 0.5 ? 0.3 * (1 - backGap / 0.5) : 0);
+    // how loose the reply comes out: stretched or cramped, on the run, on tired legs, dug off a wall, or hurried by pace
+    let loose = p.st.lungeCost * stretch + 0.25 * (v / p.st.vmax) ** 2 + 0.5 * (1 - p.legs) ** 2 + p.st.loose + 0.2 * p.st.overrun + 0.01 * speedOf(b)
+      + (sideGap < 0.3 ? 0.5 * (1 - sideGap / 0.3) : 0) + (backGap < 0.5 ? 0.35 * (1 - backGap / 0.5) : 0)
+      // hurried: got there with nothing in hand, so the racket is late and the feet are not set
+      + (p.plan ? 0.5 * clamp((0.3 - p.plan.slack) / 0.3, 0, 1) : 0.3);
     // timing: a swing started as the ball arrives is the player's own; one made early is played for them, never perfectly
     let timed = false;
     if (!q.bot) { if (this.t - p.queuedAt <= 0.18) { loose -= 0.12; timed = true; } else loose += 0.1; }
@@ -214,18 +326,24 @@ export class Game {
     const side = intent.side === 'L' || intent.side === 'R' ? intent.side : near;
     let kind = intent.kind;
     if (kind === 'kill' && c.z < 0.25) kind = 'drive';
-    const spec = stroke(kind, side, intent.pace ?? 0.5, c);
+    const spec = tighten(stroke(kind, side, intent.pace ?? 0.5, c), p.st.err);
     if (spec.land) {
       if (intent.x != null) spec.land.x = clamp(intent.x, 0.2, W - 0.2);
       if (intent.depth != null) spec.land.y = clamp(intent.depth, 0.6, L - 0.6);
     }
+    const o = { loose, volley: this.rally.floor === 0, timed, stretch };
+    const shot = this.aim(p, c, spec, o);
+    // Rule 8.11: is the front wall open to this shot?
+    const hit = flightHits(c, shot.sol, N, !!spec.via);
+    if (hit) return this.askLet(p.id, 'front', { wouldHit: hit, atBall: true });
     p.legs = Math.max(0.05, p.legs - 0.006 - 0.02 * Math.min(1, stretch));
-    this.strike(p, c, spec, { loose, volley: this.rally.floor === 0, timed, stretch });
+    this.strike(p, c, spec, shot, o);
   }
 
-  // the racket meets the ball: solve the launch for the stroke, then spoil it by as much as the player was in trouble
-  strike(p, p0, spec, { serve = null, loose = 0, minWall = null, volley = false, timed = false, stretch = 0 } = {}) {
+  // solve the launch for a stroke, spoiled by as much as the player was in trouble
+  aim(p, p0, spec, { serve = null, loose = 0, minWall = null } = {}) {
     const tin = this.o.tin, lam = clamp(loose, 0, 1.3);
+    if (spec.kind === 'drive' || spec.kind === 'kill' || spec.kind === 'serve-hard') spec.speed *= p.st.pace;
     // a loose shot sits up: off the side wall, higher over the tin, with less weight
     if (spec.land && !serve) {
       const off = W / 2 - spec.land.x;
@@ -235,17 +353,25 @@ export class Game {
       if (spec.kind === 'drive' || spec.kind === 'kill') spec.speed *= 1 - 0.2 * Math.min(1, lam);
     }
     if (spec.wall) spec.wall.z += tin - TIN_WSF + 0.35 * lam;
-    const sol = solveShot(p0, spec, tin, minWall ?? tin + spec.margin + 0.25 * lam);
+    return { sol: solveShot(p0, spec, tin, minWall ?? tin + spec.margin + 0.25 * lam), lam };
+  }
+
+  // the racket meets the ball
+  strike(p, p0, spec, { sol, lam }, { serve = null, volley = false, timed = false, stretch = 0 } = {}) {
     const sig = scatter(p.st.err, lam);
     const a = sol.a + sig * this.gauss(), b = sol.b + 0.7 * sig * this.gauss(), v = sol.speed * (1 + 0.03 * (1 + 2 * lam) * this.gauss());
     launch(p0, a, b, v, sol.cut, this.ball);
     this.rally.hit(p.id, serve);
     this.pred = predict(this.ball, this.rally); this.predT = this.t;
-    p.swingT = this.t; p.swingSide = this.ball.x >= p.x ? 1 : -1; p.swingKind = spec.kind;
+    this.flightGood = !(this.pred.over && this.pred.over.winner !== p.id);
+    p.swingT = this.t; p.swingSide = this.ball.x >= p.x ? 1 : -1; p.swingKind = spec.kind; p.hitAt = { x: p0.x, y: p0.y, z: p0.z };
     if (serve) p.swingSide = serve === 'R' ? -1 : 1;
-    p.cooldown = 0.3; p.queued = null; p.think = null; p.plan = null; p.tap = null;
+    p.cooldown = 0.3; p.queued = null; p.think = null; p.plan = null; p.tap = null; p.impeded = 0;
+    // the other player's turn: a split step as the ball is struck, and the first step is quicker from a settled one
     const o = this.players[1 - p.id];
-    o.plan = null; o.think = null; o.planT = 0; o.reactUntil = this.t + o.st.react; o.queued = null;
+    o.plan = null; o.think = null; o.planT = 0; o.queued = null; o.impeded = 0; o.lineBlocked = false; o.from = { x: o.x, y: o.y }; o.splitT = this.t; o.clearTo = null;
+    p.clearT = 0; p.clearTo = null; p.boxed = false;
+    o.reactUntil = this.t + o.st.react * (1 + 0.6 * Math.min(1, Math.hypot(o.vx, o.vy) / 2.5)) + (serve ? 0 : 0.09 * p.st.hold * (1 - Math.min(1, lam)));    // a ball held and disguised is read late; not when it is scrambled back
     const kmh = v * 3.6;
     if (kmh > this.stats.top) this.stats.top = kmh;
     const quality = serve ? '' : lam < 0.12 ? 'Perfect' : lam < 0.4 ? 'Good' : lam < 0.8 ? 'Loose' : 'Scrambled';
@@ -253,16 +379,77 @@ export class Game {
     this.emit({ type: 'hit', serve: !!serve, speed: v, x: p0.x, y: p0.y, z: p0.z, ...this.last });
   }
 
-  finish(winner, call, at) {
+  // ---- Rule 8: a request for a let ----
+  // The player due to play the ball stops and asks. `kind` and `seen` come from the game when it stopped the
+  // swing itself (no room, or the ball would have hit the opponent); a bare request is judged on what is there.
+  askLet(id, kind = null, seen = {}) {
+    const r = this.rally;
+    if (this.phase !== 'rally' || r.over || r.striker === id) return false;
+    const S = this.players[id], N = this.players[1 - id], plan = S.plan, b = this.ball;
+    const c = kind && kind !== 'access' ? { x: b.x, y: b.y, z: b.z } : plan ? plan.c : null;
+    // the opponent is given credit for where they would have been when the ball was played
+    const dt = plan && kind !== 'swing' && kind !== 'front' ? clamp(plan.t - this.t, 0, 0.5) : 0, at = { x: N.x + N.vx * dt, y: N.y + N.vy * dt };
+    const acc = plan ? access(S, plan.stand, N, null) : { blocked: false };
+    const sw = c ? swingSpace(at, c, kind === 'swing' ? S : plan ? plan.stand : S) : 0, fan = c ? inFan(at, c, BODY - 0.1) : false;
+    if (!kind) kind = acc.blocked ? 'access' : sw ? 'swing' : fan ? 'front' : 'access';
+    const vN = Math.hypot(N.vx, N.vy), toBall = c && vN > 0.01 ? (N.vx * (c.x - N.x) + N.vy * (c.y - N.y)) / (vN * (Math.hypot(c.x - N.x, c.y - N.y) || 1)) : 0;
+    const f = {
+      kind,
+      interference: kind === 'access' ? acc.blocked || S.impeded > 0.05 : kind === 'swing' ? !!(seen.prevented != null || sw) : !!(seen.wouldHit || fan),
+      // could the ball have been got back? A swing stopped at the ball could have been; otherwise the time lost to
+      // the interference is given back
+      good: !!seen.atBall || (!!plan && r.floor < 2 && plan.slack + S.impeded > -0.08),
+      // every effort to clear: still in the follow-through, on the move and not towards the ball, with nowhere to
+      // go, or setting off away from it (a player brought up short by the other's body has not stopped trying)
+      effort: this.t - N.swingT < 0.45 || (vN > 0.9 && toBall < 0.5) || N.boxed || this.leaving(N, c),
+      minimal: kind === 'access' && !!plan && plan.slack > 0.6 && S.impeded < 0.1,
+      ownPath: kind === 'access' && !S.lineBlocked,
+      prevented: seen.prevented ?? sw === 2,
+      wouldHit: seen.wouldHit ?? (kind === 'front' && fan && inFan(at, c, -0.15) ? 'direct' : null),
+    };
+    const d = decide(f);
+    this.finish(d.call === 'Stroke' ? id : d.call === 'No let' ? 1 - id : null, d.call, { s: 'player', x: N.x, y: N.y, z: 1 }, { rule: d.rule, why: d.why, asked: id, kind });
+    return true;
+  }
+
+  // is this player trying to get away from a ball at c?
+  leaving(N, c) {
+    const g = N.goto; if (!g || !c) return false;
+    const dx = g.x - N.x, dy = g.y - N.y, d = Math.hypot(dx, dy);
+    return d > 0.3 && (dx * (c.x - N.x) + dy * (c.y - N.y)) / (d * (Math.hypot(c.x - N.x, c.y - N.y) || 1)) < 0.5;
+  }
+
+  // ---- Rule 9: the ball hits a player ----
+  ballOnPlayer() {
+    const r = this.rally, b = this.ball;
+    if (b.rolling || b.z > HEAD || (r.front && r.floor > 1)) return;
+    for (const q of this.players) {
+      const own = q.id === r.striker;
+      if (own && (!r.front || this.t - q.swingT < 0.25)) continue;          // the ball is leaving their racket
+      // the player about to play it stands side on, the racket between them and the ball
+      if (Math.hypot(b.x - q.x, b.y - q.y) > (r.front && !own ? 0.17 : BODY) + BALL_R) continue;
+      const d = ballHit({ front: r.front, own, good: this.flightGood, direct: r.walls === 0 });
+      return this.finish(d.winner === 'striker' ? r.striker : d.winner === 'other' ? 1 - r.striker : null, d.call, { s: 'player', x: b.x, y: b.y, z: b.z }, { rule: d.rule, why: d.why, hit: q.id });
+    }
+  }
+
+  finish(winner, call, at, extra = {}) {
     const r = this.rally;
     this.phase = 'point'; this.phaseT = 0;
-    for (const p of this.players) { p.goto = null; p.queued = null; p.plan = null; p.think = null; p.tap = null; }
+    for (const p of this.players) { p.goto = null; p.queued = null; p.plan = null; p.think = null; p.tap = null; p.letOffer = null; }
     this.stats.rallies++; this.stats.longest = Math.max(this.stats.longest, r.shots);
+    if (call === 'Let') this.stats.lets++; else if (call === 'Stroke') this.stats.strokes++; else if (call === 'No let') this.stats.noLets++;
+    if (winner === null) {
+      // a let: the rally is played again, the same server from the same box
+      this.pending = { let: true };
+      this.emit({ type: 'call', call, text: 'Yes, let', winner: null, at, shots: r.shots, ...extra });
+      return;
+    }
     const nick = !!(at && at.nick && call === 'Not up');
     const won = this.stats.won[winner]; won[call] = (won[call] || 0) + 1;
     const res = this.match.point(winner);
     this.pending = res;
-    this.emit({ type: 'call', call, winner, at, shots: r.shots, nick, text: nick ? 'Nick!' : call, score: res.call, handOut: res.handOut, game: res.game, match: res.match });
+    this.emit({ type: 'call', call, winner, at, shots: r.shots, nick, text: nick ? 'Nick!' : call, score: res.call, handOut: res.handOut, game: res.game, match: res.match, ...extra });
   }
 
   next() {

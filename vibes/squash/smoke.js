@@ -1,6 +1,7 @@
 // Headless check over CDP (zero deps; three.js from unpkg): the page starts with no console or shader
 // errors, the whole court is on screen on a laptop and on a phone held upright, a key press and a swipe
-// become strokes, a tap runs the player, serves and rallies are scored, the menu pauses.
+// become strokes, a tap runs the player, serves and rallies are scored, the menu pauses, the roster picks
+// the players, and a let asked for and a swing with no room are decided by the referee.
 // node smoke.js   Writes shot_*.png. SwiftShader is slow, so the game is stepped by hand, not timed.
 import http from 'http';
 import path from 'path';
@@ -98,10 +99,45 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('the result card shows it', done.menu && /wins? \d–\d/.test(done.result) && /rallies/.test(done.result), done.result.slice(0, 140));
     await shot('result');
 
-    // ---- the front page: two computers play behind the menu ----
+    // ---- the roster: pick an opponent and who to play as ----
     await open('');
+    check('the roster lists eleven opponents and nine selves', await ev(`document.querySelectorAll('#rosterOpp button').length === 11 && document.querySelectorAll('#rosterSelf button').length === 9`));
+    await ev(`document.querySelector('#rosterOpp [data-v=farag]').click()`);
+    check('choosing Farag shows his card', await ev(`/Ali Farag/.test(document.querySelector('#pcard h2').textContent) && /Mr Fantastic/.test(document.querySelector('#pcard h2').textContent) && document.querySelectorAll('#pcard .bars u').length === 6 && document.getElementById('oppName').textContent === 'Ali Farag'`));
+    await ev(`document.querySelector('#rosterSelf [data-v=willstrop]').click()`);
+    await shot('roster');
+    await ev(`document.getElementById('bPlay').click(); __squash.step(1)`);
+    check('the match is Willstrop (you) against Farag', await ev(`__squash.game.players[0].st.id === 'willstrop' && __squash.game.players[1].st.id === 'farag' && !__squash.game.players[0].bot && document.getElementById('cpuName').textContent === 'Farag'`));
+
+    // ---- lets and strokes ----
+    await open('play&server=1&opp=county');
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan`);
+    await key('keydown', 'KeyF');
+    check('F with nothing in the way: no let, and the rally is lost', await ev(`__squash.step(1), /No let/.test(document.querySelector('#call b').textContent) && /Rule 8\.6\./.test(document.querySelector('#call span').textContent) && __squash.game.match.points[1] === 1`), await ev(`document.getElementById('call').textContent`));
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t < 0.1 && g.canHit(g.players[0])`, 240 * 30, 1);
+    // the opponent has not cleared: put them on the line of the swing, where the ball has just been
+    await ev(`(() => { const g = __squash.game, o = g.players[1], b = g.ball; o.x = b.x; o.y = Math.max(0.6, Math.min(9.2, b.y - Math.sign(b.vy || 1) * 0.5)); o.vx = o.vy = 0; const at = { x: o.x, y: o.y }; g.swing(0, { kind: 'drive', side: 'S', pace: 0.5 }); for (let i = 0; i < 60 && g.phase === 'rally'; i++) { o.x = at.x; o.y = at.y; o.vx = o.vy = 0; __squash.step(1, false); } __squash.step(0); })()`);
+    check('a swing with the opponent in it is stopped and given as a stroke', await ev(`/Stroke to you/.test(document.querySelector('#call b').textContent) && /Rule 8\.9\.2/.test(document.querySelector('#call span').textContent) && __squash.game.stats.strokes === 1`), await ev(`document.getElementById('call').textContent`));
+    await shot('stroke');
+
+    // ---- footwork: two professionals, a lunge in the back corner ----
+    await open('demo=farag,coll&server=1');
+    await ev(`document.getElementById('menu').classList.remove('show')`);
+    // the figures take their steps as they are drawn, so the last second before the contact is drawn frame by frame
+    await until(`g.phase === 'rally' && g.rally.shots > 3 && g.players[1 - g.rally.striker].plan && g.players[1 - g.rally.striker].plan.t - g.t > 0.7 && g.players[1 - g.rally.striker].plan.c.y > 6.5 && g.t - g.predT < 0.3`, 240 * 60, 1);
+    const lunged = await ev(`(() => { const S = __squash; for (let i = 0; i < 400; i++) { const g = S.game, p = g.players[1 - g.rally.striker]; if (g.phase !== 'rally') return false; if (p.plan && p.plan.t - g.t < 0.03) return true; S.step(2, true); } return false; })()`);
+    const fw = await ev(`(() => { const g = __squash.game, i = 1 - g.rally.striker, p = g.players[i], f = __squash.view.figures[i], c = p.plan.c; const lead = f.feet[f.lead], other = f.feet[1 - f.lead];
+      return { body: Math.hypot(c.x - p.x, c.y - p.y), lead: Math.hypot(c.x - lead.x, c.y - lead.y), trail: Math.hypot(c.x - other.x, c.y - other.y), side: Math.abs(f.fx), hip: f.hip, reach: p.st.reach, feet: Math.hypot(lead.x - other.x, lead.y - other.y) }; })()`);
+    check('a professional stops short of the ball and lunges in on the lead leg, side on', lunged && fw.body > fw.reach - 0.05 && fw.lead < fw.body - 0.25 && fw.trail > fw.body && fw.side > 0.6 && fw.hip < 0.8 && fw.feet > 0.6,
+      `body ${fw.body.toFixed(2)} m from the ball, lead foot ${fw.lead.toFixed(2)}, trailing foot ${fw.trail.toFixed(2)}, feet ${fw.feet.toFixed(2)} apart, hips at ${fw.hip.toFixed(2)} m, turned ${Math.round(Math.asin(Math.min(1, fw.side)) * 57.3)} deg from the front wall`);
+    await shot('lunge');
+    const apart = await ev(`(() => { const S = __squash, g = S.game; let m = 9; for (let i = 0; i < 240 * 20 && g.phase !== 'over'; i++) { S.step(1, false); m = Math.min(m, Math.hypot(g.players[0].x - g.players[1].x, g.players[0].y - g.players[1].y)); } S.step(0); return m; })()`);
+    check('the players never pass through each other', apart > 0.55, `closest ${apart.toFixed(2)} m`);
+
+    // ---- the front page: two computers play behind the menu ----
+    await open('demo=club,county');
     check('the menu is up over a demo match', await ev(`document.getElementById('menu').classList.contains('show') && __squash.game.players.every((p) => p.bot)`));
-    check('the demo plays rallies', await until(`g.stats.rallies >= 2`, 240 * 120, 12));
+    check('the demo plays rallies', await until(`g.stats.rallies >= 2`, 240 * 240, 12));
 
     // ---- a phone held upright ----
     await size(390, 844, true);

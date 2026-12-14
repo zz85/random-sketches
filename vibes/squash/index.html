@@ -58,7 +58,7 @@
   button:focus-visible { outline: 2px solid #ffd84a; outline-offset: 2px; }
   #menu { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(8, 9, 12, 0.5); padding: 12px; overflow: auto; }
   #menu.show { display: flex; }
-  .card { background: rgba(18, 20, 26, 0.93); border: 1px solid var(--line); border-radius: 18px; padding: 20px 22px; width: min(430px, 100%); max-height: calc(100% - 8px); overflow: auto; box-shadow: 0 16px 60px rgba(0, 0, 0, 0.5); -webkit-user-select: text; user-select: text; }
+  .card { background: rgba(18, 20, 26, 0.93); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; width: min(470px, 100%); max-height: calc(100% - 8px); overflow: auto; box-shadow: 0 16px 60px rgba(0, 0, 0, 0.5); -webkit-user-select: text; user-select: text; }
   .card h1 { margin: 0; font-size: 30px; letter-spacing: -0.01em; }
   .card p { margin: 4px 0 14px; color: var(--dim); }
   .card #result { color: var(--ink); font-size: 15px; }
@@ -67,6 +67,23 @@
   .seg { display: flex; background: rgba(255, 255, 255, 0.07); border-radius: 10px; padding: 3px; gap: 3px; }
   .seg button { flex: 1; border: 0; background: transparent; border-radius: 8px; padding: 7px 4px; cursor: pointer; white-space: nowrap; }
   .seg button.on { background: #f3f1ec; color: #14161a; font-weight: 600; }
+  .roster { display: flex; flex-wrap: wrap; gap: 4px; }
+  .roster button { border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); border-radius: 9px; padding: 6px 9px; cursor: pointer; white-space: nowrap; }
+  .roster button.on { background: #f3f1ec; color: #14161a; font-weight: 600; border-color: transparent; }
+  .roster button i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; border: 1px solid rgba(128, 128, 128, 0.6); }
+  .who { margin: 12px 0 2px; color: var(--dim); display: flex; justify-content: space-between; align-items: baseline; }
+  .who b { color: var(--ink); font-weight: 600; }
+  #pcard { margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); }
+  #pcard h2 { margin: 0; font-size: 16px; } #pcard h2 small { font-weight: 400; color: var(--dim); font-size: 13px; margin-left: 6px; }
+  #pcard p { margin: 4px 0 8px; color: var(--ink); opacity: 0.85; font-size: 13px; }
+  #pcard .bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 12px; font-size: 11px; color: var(--dim); }
+  #pcard .bars span { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); margin-top: 2px; overflow: hidden; }
+  #pcard .bars span u { display: block; height: 100%; background: #ffd84a; }
+  #bLet { position: fixed; left: max(12px, env(safe-area-inset-left)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 50px); padding: 12px 16px; border-radius: 14px; border: 1px solid rgba(255, 216, 74, 0.7); background: rgba(40, 34, 8, 0.85);
+    color: #ffd84a; font-weight: 700; cursor: pointer; display: none; animation: pulse 0.7s ease-in-out infinite alternate; }
+  #bLet.show { display: block; }
+  @keyframes pulse { from { box-shadow: 0 0 0 0 rgba(255, 216, 74, 0.5); } to { box-shadow: 0 0 0 8px rgba(255, 216, 74, 0); } }
+  @media (prefers-reduced-motion: reduce) { #bLet { animation: none; } }
   .go { display: flex; gap: 8px; margin-top: 16px; }
   .go button { flex: 1; border: 0; border-radius: 12px; padding: 12px; font-size: 16px; font-weight: 700; cursor: pointer; background: #ffd84a; color: #14161a; }
   .go button.alt { background: rgba(255, 255, 255, 0.12); color: var(--ink); font-weight: 600; }
@@ -93,6 +110,7 @@
 <div id="power"><u></u></div>
 <div id="hint"></div>
 <div id="shot"></div>
+<button id="bLet" type="button">Let, please</button>
 <div id="btns">
   <button id="bMenu" type="button" aria-label="Menu"><svg viewBox="0 0 20 20"><path d="M4 6h12M4 10h12M4 14h12"/></svg></button>
   <button id="bCam" type="button" aria-label="Camera"><svg viewBox="0 0 20 20"><path d="M3 7h3l1.5-2h5L14 7h3v8H3z"/><circle cx="10" cy="11" r="2.6"/></svg></button>
@@ -103,15 +121,19 @@
   <div class="card">
     <h1>Squash</h1>
     <p id="result">A full-size court: 9.75 m by 6.4 m, a point every rally, first to 11.</p>
-    <div class="row"><span>Opponent</span><div class="seg" data-k="level"><button data-v="easy">Club</button><button data-v="medium">County</button><button data-v="hard">Pro</button></div></div>
+    <div class="who"><span>Opponent</span><b id="oppName"></b></div>
+    <div class="roster" data-k="opp" id="rosterOpp"></div>
+    <div class="who"><span>You play as</span><b id="selfName"></b></div>
+    <div class="roster" data-k="self" id="rosterSelf"></div>
+    <div id="pcard"><h2></h2><p></p><div class="bars"></div></div>
     <div class="row"><span>Match</span><div class="seg" data-k="bestOf"><button data-v="1">One game</button><button data-v="3">Best of 3</button><button data-v="5">Best of 5</button></div></div>
     <div class="row"><span>Tin</span><div class="seg" data-k="tin"><button data-v="0.48">48 cm</button><button data-v="0.43">43 cm, tour</button></div></div>
-    <div class="row"><span>Feet</span><div class="seg" data-k="assist"><button data-v="true">Run for me</button><button data-v="false">I run</button></div></div>
+    <div class="row"><span>Feet</span><div class="seg" data-k="assist"><button data-v="true">Run, clear and ask for me</button><button data-v="false">I do it</button></div></div>
     <div class="row"><span>Markers</span><div class="seg" data-k="markers"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
     <div class="go"><button id="bResume" class="alt" type="button" style="display:none">Resume</button><button id="bPlay" type="button">Play</button></div>
     <details id="help">
       <summary>How to play</summary>
-      <p style="margin-top:8px">Your player (blue) runs to the ball: the blue ring is where to stand, the orange ring where the ball bounces next. Swing as the ring closing on the ball turns green. Swing too early and the shot is played for you, a little loose. A ball taken at full stretch, on the run or on tired legs comes out loose too.</p>
+      <p style="margin-top:8px">Your player (on the left of the score) runs to the ball: the blue ring is where to stand, the orange ring where the ball bounces next. Swing as the ring closing on the ball turns green. Swing too early and the shot is played for you, a little loose. A ball taken at full stretch, on the run or on tired legs comes out loose too.</p>
       <h3>Touch or mouse</h3>
       <table>
         <tr><td>Swipe up</td><td>Drive. Faster is harder; lean it left or right to pick the side</td></tr>
@@ -128,8 +150,11 @@
         <tr><td><kbd>←</kbd> <kbd>→</kbd> held</td><td>With a shot key down: aim at that side. Otherwise run</td></tr>
         <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Run up and back</td></tr>
         <tr><td>Serving</td><td><kbd>S</kbd> hard, <kbd>A</kbd> lob; <kbd>←</kbd> <kbd>→</kbd> first to change box</td></tr>
+        <tr><td><kbd>F</kbd></td><td>Let, please</td></tr>
         <tr><td><kbd>P</kbd> <kbd>C</kbd> <kbd>M</kbd> <kbd>T</kbd></td><td>Pause, camera, sound, markers</td></tr>
       </table>
+      <h3>Lets and strokes</h3>
+      <p style="margin:4px 0 0">Once you have hit the ball you must get out of the way: the other player is owed a straight line to the ball, room to swing, and the whole front wall to hit. If you are held up on your way to the ball, ask: <kbd>F</kbd>, or the Let button when it shows. The referee gives a <b>let</b> (play it again) if they were doing all they could to clear, a <b>stroke</b> (the rally is yours) if they were not, if you had no room to swing, or if your shot would have hit them on its way to the front wall, and <b>no let</b> (you lose the rally) if nothing was in your way or you could not have got the ball back. A swing there is no room for is stopped for you and asked about. It works both ways: stand on your own shot and the stroke goes against you. With "Run, clear and ask for me" your player clears and asks by itself.</p>
       <h3>Rules</h3>
       <p style="margin:4px 0 0">The ball must reach the front wall above the tin and below the out lines before it bounces, and you must hit it before it bounces twice. A serve goes from the box to the front wall above the service line and lands in the opposite back quarter. A point every rally to 11, two clear at 10 all; the winner of the rally serves.</p>
     </details>

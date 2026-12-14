@@ -1,5 +1,6 @@
 // The page: runs the match at 240 steps a second, turns keys and swipes into swings, and shows the score.
-import { Game, DT, LEVELS } from './game.js';
+import { Game, DT } from './game.js';
+import { PLAYERS, OPPONENTS, SELVES, profile, bars } from './players.js';
 import { View } from './view.js';
 import { Sound } from './audio.js';
 import { W } from './court.js';
@@ -7,8 +8,11 @@ import { W } from './court.js';
 const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const store = (() => { try { return JSON.parse(localStorage.getItem('squash') || '{}'); } catch (e) { return {}; } })();
-const opts = { level: 'medium', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', ...store };
-for (const k of ['level', 'cam']) if (q.has(k)) opts[k] = q.get(k);
+const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', ...store };
+if (q.has('level')) opts.opp = q.get('level');
+for (const k of ['opp', 'self', 'cam']) if (q.has(k)) opts[k] = q.get(k);
+opts.opp = profile(opts.opp).id; opts.self = SELVES.includes(opts.self) ? opts.self : 'you';
+if (q.has('assist')) opts.assist = q.get('assist') !== '0';
 for (const k of ['bestOf', 'tin']) if (q.has(k)) opts[k] = +q.get(k);
 const save = () => { try { localStorage.setItem('squash', JSON.stringify(opts)); } catch (e) { /* private mode */ } };
 const seed = q.has('seed') ? +q.get('seed') : undefined;
@@ -19,16 +23,27 @@ const sound = new Sound(); sound.on = opts.sound;
 let game, demo = true, paused = false, hintT = 0, callT = 0, shotT = 0, firstRally = true;
 const coarse = matchMedia('(pointer: coarse)').matches;
 
+let shownCard = 'opp', letHinted = false;
+const PROS = OPPONENTS.filter((id) => PLAYERS[id].nick);
 function start(human) {
-  demo = !human; paused = false; firstRally = true;
-  game = new Game({ bots: [!human, true], level: opts.level, levels: human ? null : ['medium', 'medium'], bestOf: human ? opts.bestOf : 1, tin: opts.tin, assist: opts.assist, ...(seed !== undefined ? { seed } : {}), ...(q.has('server') ? { server: +q.get('server') } : {}) });
+  demo = !human; paused = false; firstRally = true; letHinted = false;
+  // behind the menu two of the professionals play each other
+  const a = PROS[Math.floor(Math.random() * PROS.length)], b = PROS.filter((id) => id !== a)[Math.floor(Math.random() * (PROS.length - 1))];
+  game = new Game({ bots: [!human, true], players: human ? [opts.self, opts.opp] : q.has('demo') ? q.get('demo').split(',') : [a, b], bestOf: human ? opts.bestOf : 1, tin: opts.tin, assist: opts.assist, ...(seed !== undefined ? { seed } : {}), ...(q.has('server') ? { server: +q.get('server') } : {}) });
   view.setTin(opts.tin); view.setCamera(opts.cam);
-  $('cpuName').textContent = human ? LEVELS[opts.level].label : 'Red';
-  $('pl0').querySelector('span:last-child').textContent = human ? 'You' : 'Blue';
+  $('cpuName').textContent = game.players[1].st.short;
+  $('pl0').querySelector('span:last-child').textContent = human ? 'You' : game.players[0].st.short;
+  for (const i of [0, 1]) document.documentElement.style.setProperty(i ? '--cpu' : '--you', tint(game.players[i].st.kit));
   $('menu').classList.toggle('show', !human);
   $('bResume').style.display = 'none'; $('bPlay').textContent = 'Play';
   if (human) $('result').textContent = 'A full-size court: 9.75 m by 6.4 m, a point every rally, first to 11.';
   handle(); score();
+}
+// a colour for a player on the dark scoreboard: the shirt, or the headband if the shirt is black or white
+function tint(kit) {
+  const ok = (c) => { const r = c >> 16, g = (c >> 8) & 255, b = c & 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx > 90 && mx - mn > 50; };
+  const c = ok(kit[0]) ? kit[0] : ok(kit[2]) ? kit[2] : 0xcfd3da, r = c >> 16, g = (c >> 8) & 255, b = c & 255, lift = (v) => Math.round(v + (255 - v) * 0.3);
+  return `rgb(${lift(r)}, ${lift(g)}, ${lift(b)})`;
 }
 
 // ---- HUD ----
@@ -46,7 +61,8 @@ function shot(e) {
   s.innerHTML = `<i style="background:${e.player ? 'var(--cpu)' : 'var(--you)'}"></i>${e.name} · ${Math.round(e.kmh)} km/h${e.player === 0 && !demo && e.quality ? `<em style="color:${QCOL[e.quality]}">${e.quality}${!e.timed && !e.serve ? ', early' : ''}</em>` : ''}`;
   s.classList.add('show'); shotT = 2.2;
 }
-const who = (i) => (i === 0 ? (demo ? 'Blue' : 'You') : demo ? 'Red' : LEVELS[opts.level].label);
+const who = (i) => (i === 0 && !demo ? 'You' : game.players[i].st.short);
+const whom = (i) => (i === 0 && !demo ? 'you' : game.players[i].st.short);
 
 function handle() {
   for (const e of game.events) {
@@ -56,19 +72,27 @@ function handle() {
     } else if (e.type === 'call') {
       if (e.call === 'Down' && e.at && e.at.s === 'front') sound.tin();
       score();
-      const mine = e.winner === 0, text = e.text === 'Not up' ? (demo ? 'Winner' : mine ? 'Your point' : 'Not up') : e.text;
-      call(text, e.score ? e.score.replace(/\blove\b/g, '0').replace(/(\d+), (\d+)/, '$1–$2') : '', 1.7);
-      if (!demo) sound.say(['Down', 'Out', 'Fault'].includes(e.call) ? `${e.call}. ${e.score || ''}` : e.score || '');
+      const mine = e.winner === 0, pts = e.score ? e.score.replace(/\blove\b/g, '0').replace(/(\d+), (\d+)/, '$1–$2') : '';
+      if (e.rule) {
+        // the referee: the decision, and why
+        const big = e.call === 'Let' ? 'Yes, let' : e.call === 'Stroke' ? `Stroke to ${whom(e.winner)}` : e.call === 'No let' ? 'No let' : e.call === 'Down' ? 'Down' : `${who(e.hit)} hit by the ball`;
+        call(big, `${e.why[0].toUpperCase()}${e.why.slice(1)} (Rule ${e.rule})${pts ? ' · ' + pts : ''}`, 2.6);
+        if (!demo) sound.say(`${e.call === 'Let' ? 'Yes, let' : e.call === 'Stroke' ? `Stroke to ${whom(e.winner)}` : e.call === 'No let' ? 'No let' : ''}. ${e.score || ''}`);
+      } else {
+        const text = e.text === 'Not up' ? (demo ? 'Winner' : mine ? 'Your point' : 'Not up') : e.text;
+        call(text, pts, 1.7);
+        if (!demo) sound.say(['Down', 'Out', 'Fault'].includes(e.call) ? `${e.call}. ${e.score || ''}` : e.score || '');
+      }
     } else if (e.type === 'game') { score(); call(`Game to ${who(e.winner)}`, `Games ${e.games[0]} – ${e.games[1]}`, 3); } else if (e.type === 'serve-ready') {
       score();
       if (!demo && e.server === 0) hint(coarse ? `Your serve: swipe up${e.choose ? ' · tap the other box to serve from it' : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
-      else if (!demo && firstRally) hint(coarse ? 'Swipe up as the ring on the ball turns green' : 'Hold S, let go as the ring on the ball turns green', 12);
+      else if (!demo && firstRally && e.server === 1) hint(coarse ? 'Swipe up as the ring on the ball turns green' : 'Hold S, let go as the ring on the ball turns green', 12);
       firstRally = false;
     } else if (e.type === 'match') {
       if (demo) { start(false); return; }
       const m = game.match, st = game.stats, won = e.winner === 0;
-      $('result').innerHTML = `<b>${won ? 'You win' : `${LEVELS[opts.level].label} wins`} ${m.games[0]}–${m.games[1]}</b> (${m.history.map((h) => h.join('–')).join(', ')}). ${st.rallies} rallies, the longest ${st.longest} shots; fastest ball ${Math.round(st.top)} km/h; you ran ${Math.round(game.players[0].run)} m.`;
-      sound.say(`Game and match to ${won ? 'you' : LEVELS[opts.level].label}`);
+      $('result').innerHTML = `<b>${won ? 'You win' : `${who(1)} wins`} ${m.games[0]}–${m.games[1]}</b> (${m.history.map((h) => h.join('–')).join(', ')}). ${st.rallies} rallies, the longest ${st.longest} shots; ${st.lets} lets, ${st.strokes} strokes; fastest ball ${Math.round(st.top)} km/h; you ran ${Math.round(game.players[0].run)} m.`;
+      sound.say(`Game and match to ${whom(e.winner)}`);
       $('bPlay').textContent = 'Play again'; $('bResume').style.display = 'none'; $('menu').classList.add('show');
     }
   }
@@ -96,6 +120,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') return $('bSnd').click();
   if (e.code === 'KeyT') { opts.markers = !opts.markers; save(); syncMenu(); return; }
   if (menu) return;
+  if (e.code === 'KeyF') { if (playing()) game.askLet(0); return; }
   if (e.code.startsWith('Arrow')) {
     e.preventDefault(); keys.add(e.code);
     if (playing() && game.phase === 'serve' && game.match.server === 0 && !charge && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) game.setBox(e.code === 'ArrowLeft' ? 'L' : 'R');
@@ -134,15 +159,25 @@ cv.addEventListener('pointerup', (e) => {
 });
 cv.addEventListener('pointercancel', () => { down = null; });
 
+$('bLet').addEventListener('click', () => { if (playing()) game.askLet(0); });
+
 // ---- menu ----
+const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
+for (const [el, ids] of [[$('rosterOpp'), OPPONENTS], [$('rosterSelf'), SELVES]]) el.innerHTML = ids.map((id) => `<button type="button" data-v="${id}"><i style="background:${hex(PLAYERS[id].kit[0])}"></i>${PLAYERS[id].short}</button>`).join('');
 function syncMenu() {
-  for (const seg of document.querySelectorAll('.seg')) for (const b of seg.children) b.classList.toggle('on', String(opts[seg.dataset.k]) === b.dataset.v);
+  for (const seg of document.querySelectorAll('.seg, .roster')) for (const b of seg.children) b.classList.toggle('on', String(opts[seg.dataset.k]) === b.dataset.v);
   $('bSnd').classList.toggle('off', !opts.sound);
+  $('oppName').textContent = PLAYERS[opts.opp].name; $('selfName').textContent = opts.self === 'you' ? 'Yourself' : PLAYERS[opts.self].name;
+  const p = PLAYERS[opts[shownCard]], card = $('pcard');
+  card.querySelector('h2').innerHTML = `${p.name}${p.nick ? `<small>“${p.nick}” · ${p.from}</small>` : ''}`;
+  card.querySelector('p').textContent = p.blurb;
+  card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
 }
-for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click', (e) => {
+for (const seg of document.querySelectorAll('.seg, .roster')) seg.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const k = seg.dataset.k, v = b.dataset.v;
   opts[k] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
+  if (k === 'opp' || k === 'self') shownCard = k;
   if (!demo && (k === 'assist' || k === 'markers')) game.o.assist = opts.assist;   // these apply at once; the rest at the next match
   save(); syncMenu();
 });
@@ -182,6 +217,9 @@ function hud(dt) {
   if ((shotT -= dt) <= 0) $('shot').classList.remove('show');
   if (hintT > 0 && (hintT -= dt) <= 0) $('hint').classList.remove('show');
   game.players.forEach((p, i) => { const el = $(`pl${i}`).querySelector('.legs'); el.firstElementChild.style.width = `${Math.round(p.legs * 100)}%`; el.lastElementChild.style.width = `${Math.round((1 - p.reserve) * 100)}%`; });
+  const offer = playing() && game.phase === 'rally' && !!game.players[0].letOffer;
+  $('bLet').classList.toggle('show', offer);
+  if (offer && !letHinted) { letHinted = true; hint(coarse ? 'Held up? Tap Let, please' : 'Held up? Press F to ask for a let', 5); }
   $('power').classList.toggle('show', !!charge && playing());
   if (charge) $('power').firstElementChild.style.width = `${Math.round(paceOf(charge) * 100)}%`;
 }

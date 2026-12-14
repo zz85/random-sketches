@@ -4,7 +4,8 @@
 import { W, L, T } from './court.js';
 import { stepBall, copyBall } from './physics.js';
 import { Rally } from './rules.js';
-import { DT, solveShot, stroke, launch } from './shots.js';
+import { DT, solveShot, stroke, launch, tighten } from './shots.js';
+import { BODY, CORRIDOR, segDist, inFan, swingSpace } from './interference.js';
 
 // The flight from now until the rally would end if nobody touched the ball.
 // samples: { t (seconds from now), x, y, z, vx, vy, vz, front, floor }; bounces: floor contacts { t, x, y }.
@@ -24,36 +25,53 @@ export function predict(ball, rally, maxT = 6) {
 // time to cover d metres from rest, accelerating at a up to v
 export const travelTime = (d, v, a) => (d <= v * v / (2 * a) ? Math.sqrt(2 * d / a) : d / v + v / (2 * a));
 
-// How awkward a contact is for a player standing at p: 0 is an arm and a racket to one side at a
-// comfortable height, 1 is full stretch, beyond about 1.25 is out of reach.
-export function stretchOf(p, b) {
+// How awkward a contact is for a player standing at p: 0 is an arm and a racket to one side at a comfortable
+// height, 1 is a full lunge, beyond about 1.25 is out of reach. Too close counts as well: a ball played from
+// under the body is cramped.
+export function stretchOf(p, b, st = p.st) {
   const r = Math.hypot(b.x - p.x, b.y - p.y);
-  const reach = Math.max(0, Math.abs(r - 0.85) - 0.25) / 0.6;
+  const far = Math.max(0, r - st.reach - 0.25) / st.lunge, near = Math.max(0, st.reach - 0.2 - r) / 0.35;
   const h = b.z < 0.3 ? (0.3 - b.z) / 0.3 * 0.6 : b.z > 1.5 ? (b.z - 1.5) / 1.0 : 0;
-  return reach + h;
+  return far + near + h;
 }
 
-// Where to stand to play a ball at c: an arm and a racket away, on the side nearer the middle.
-export function standFor(c, p) {
+// Where to stand to play a ball at c: side on to it, on the side nearer the middle, an arm and a racket away
+// and a short lunge more, so that the last step goes in to the ball and comes straight back out. A player who
+// overruns stops closer than that.
+export function standFor(c, p, st = p.st) {
   let dx = T.x - c.x, dy = (T.y + 0.4 - c.y) * 0.5, d = Math.hypot(dx, dy);
   if (d < 0.5) { dx = p.x - c.x; dy = p.y - c.y; d = Math.hypot(dx, dy); if (d < 0.01) { dx = 0; dy = 1; d = 1; } }
-  return { x: Math.min(W - 0.35, Math.max(0.35, c.x + 0.85 * dx / d)), y: Math.min(L - 0.4, Math.max(0.6, c.y + 0.85 * dy / d)) };
+  dx /= d; dy /= d;
+  // never on the line the ball is coming down: beside it
+  const sp = c.vx == null ? 0 : Math.hypot(c.vx, c.vy);
+  if (sp > 1) {
+    const hx = c.vx / sp, hy = c.vy / sp, along = dx * hx + dy * hy;
+    if (Math.abs(along) > 0.6) {
+      let px = dx - along * hx, py = dy - along * hy, m = Math.hypot(px, py);
+      if (m < 0.2) { px = -hy * (T.x >= c.x ? Math.sign(-hy) || 1 : -(Math.sign(-hy) || 1)); py = hx * (px * -hy >= 0 ? 1 : -1); m = Math.hypot(px, py) || 1; }
+      const k = 0.55 * Math.sign(along);
+      dx = px / m + k * hx; dy = py / m + k * hy; d = Math.hypot(dx, dy); dx /= d; dy /= d;
+    }
+  }
+  const r = (st.reach + 0.2) * (1 - 0.5 * st.overrun);
+  return { x: Math.min(W - 0.35, Math.max(0.35, c.x + r * dx)), y: Math.min(L - 0.4, Math.max(0.6, c.y + r * dy)) };
 }
 
-// The best contact on a predicted flight for a player at p. `after` skips samples before that time (reaction).
-// Returns { t, c: {x, y, z}, stand, slack, late, volley, comfort } or null if the flight is never playable.
+// The best contact on a predicted flight for a player at p, whose legs are `st` (vmax, accel, reach, lunge,
+// overrun). `after` skips samples before that time (reaction).
+// Returns { t, c: {x, y, z}, stand, slack, late, volley, comfort, lunge } or null if the flight is never playable.
 export function planIntercept(pred, p, st, after = 0, aggression = 0.5) {
   let best = null, bestScore = -Infinity, fb = null;
   for (const s of pred.samples) {
     if (!s.front || s.floor > 1 || s.t < after) continue;
     if (s.z < 0.1 || s.z > 2.3) continue;
-    const stand = standFor(s, p);
-    // a lunge reaches up to 0.75 m further than a comfortable stance, and the reply is looser for it
+    const stand = standFor(s, p, st);
+    // a full lunge reaches further than a comfortable stance, and the reply is looser for it
     const d = Math.max(0, Math.hypot(stand.x - p.x, stand.y - p.y) - 0.3);
     const time = s.t - after;
-    const slack = time - travelTime(Math.max(0, d - LUNGE), st.vmax, st.accel);
+    const slack = time - travelTime(Math.max(0, d - st.lunge), st.vmax, st.accel);
     const easy = time - travelTime(d, st.vmax, st.accel);
-    const lunge = easy >= 0 ? 0 : Math.min(1, -easy * st.vmax / LUNGE);
+    const lunge = easy >= 0 ? 0 : Math.min(1, -easy * st.vmax / st.lunge);
     const speed = Math.hypot(s.vx, s.vy, s.vz);
     const side = Math.min(s.x, W - s.x), back = L - s.y;
     const ch = 1 - Math.min(1, Math.abs(s.z - 0.7) / 1.3);
@@ -68,17 +86,22 @@ export function planIntercept(pred, p, st, after = 0, aggression = 0.5) {
   return best || fb;
 }
 
-export const LUNGE = 0.75;
 // one standard deviation of a stroke's direction, in radians: the player's own, more the looser the shot
 export const scatter = (err, lam) => 0.012 * err * (1 + 3.5 * lam);
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
+// where a player who has just played from `from` will be `secs` later, on the way back to the T
+function recovering(from, st, secs) {
+  const dx = T.x - from.x, dy = T.y + 0.4 - from.y, d = Math.hypot(dx, dy), go = Math.min(d, 0.75 * st.vmax * Math.max(0, secs - 0.3));
+  return d > 0.01 ? { x: from.x + dx / d * go, y: from.y + dy / d * go } : { x: from.x, y: from.y };
+}
 
 // The computer's shot choice, one candidate a call so that it never costs a frame. Each candidate is solved
 // from the planned contact, flown, and scored by how little time it leaves the opponent against how likely
-// it is to go wrong.
+// it is to go wrong, and against whether the striker can get out of its way afterwards.
 export class Thinker {
-  constructor(me, opp, contact, tin, rnd, volley, wait = 0) {
+  constructor(me, opp, contact, tin, rnd, volley, wait = 0, stand = null) {
     this.me = me; this.c = contact; this.tin = tin; this.rnd = rnd; this.best = null; this.bestScore = -Infinity; this.i = 0;
+    this.from = stand || { x: me.x, y: me.y };
     // by the time the ball is struck the opponent will be most of the way back to the T: judge shots from there
     const dx = T.x - opp.x, dy = T.y + 0.4 - opp.y, d = Math.hypot(dx, dy), k = d > 0.01 ? Math.min(1, 0.8 * opp.st.vmax * wait / d) : 0;
     this.opp = { x: opp.x + dx * k, y: opp.y + dy * k, st: opp.st };
@@ -98,12 +121,11 @@ export class Thinker {
   get done() { return this.i >= this.cands.length; }
   step(loose = 0) {
     if (this.done) return;
-    const cand = this.cands[this.i++], { me, opp, c, tin } = this;
-    const spec = stroke(cand.kind, cand.side, cand.pace, c);
+    const cand = this.cands[this.i++], { me, opp, c, tin } = this, st = me.st;
+    const spec = tighten(stroke(cand.kind, cand.side, cand.pace, c), st.err);
+    if (spec.kind === 'drive' || spec.kind === 'kill') spec.speed *= st.pace;
     const sol = solveShot(c, spec, tin, tin + spec.margin + 0.2 * loose);
     if (!sol.ok || !sol.wall) return;
-    // would it hit the opponent on its way to the front wall?
-    if (!spec.via && segDist(opp.x, opp.y, c.x, c.y, sol.wall.x, 0) < 0.55 && opp.y < c.y + 0.3) return;
     const r = new Rally(tin); r.hit(me.id);
     const pred = predict(launch(c, sol.a, sol.b, sol.speed, sol.cut), r);
     if (pred.over && pred.over.winner !== me.id) return;
@@ -112,24 +134,30 @@ export class Thinker {
     const pressure = !plan ? 1.2 : plan.late ? 1 + Math.min(0.4, -plan.slack) : 0.55 * plan.lunge + 0.6 * sigmoid((0.2 - plan.slack) * 6) - 0.1 * plan.comfort;
     // risk: the margin over the tin (or under the out line) against this player's scatter at that range,
     // in angle and in weight (a soft shot that is hit 4 % too soft drops well short of where it was aimed)
-    const lam = Math.min(1.3, loose), sig = scatter(me.st.err, lam), dist = Math.hypot(c.y, sol.wall.x - c.x);
+    const lam = Math.min(1.3, loose), sig = scatter(st.err, lam), dist = Math.hypot(c.y, sol.wall.x - c.x);
     const fall = 9.81 * (dist / sol.speed) ** 2;
     const sigma = Math.hypot(0.7 * sig * dist, fall * 0.03 * (1 + 2 * lam)) + 0.01;
     const risk = sigmoid(-1.7 * (sol.wall.z - tin) / sigma) + (spec.arc === 'high' ? sigmoid(-1.7 * (4.57 - sol.wall.z) / sigma) : 0);
-    // habits a coach would teach: length from the back, short only from in front, and never the same thing all night
+    // habits a coach would teach: length from the back, short only from in front; and this player's own
     const deep = Math.max(0, c.y - 3.5);
-    let habit = { drive: 0.2, lob: -0.05 + 0.4 * loose, drop: -0.05 - 0.06 * deep - 0.9 * loose, kill: -0.08 - 0.06 * deep - 0.9 * loose, boast: -0.12 - 0.5 * loose }[cand.kind];
+    let habit = { drive: 0.2, lob: -0.05 + 0.4 * loose, drop: -0.05 - 0.06 * deep - 0.9 * loose, kill: -0.08 - 0.06 * deep - 0.9 * loose, boast: -0.12 - 0.5 * loose }[cand.kind] + (st.habits[cand.kind] || 0);
     // a ball they can take at their ease up the court, with me behind them, is an invitation to drop it dead
     if (plan && !plan.late) habit -= 0.9 * (1 - plan.lunge) * Math.min(1, Math.max(0, (5.2 - plan.c.y) / 2.5)) * Math.min(1, Math.max(0, (c.y - 4) / 3));
-    const noise = (0.14 + (1 - me.st.smart) * 1.0) * (this.rnd() + this.rnd() - 1);
-    const score = pressure * (1 - risk) - 1.4 * risk + habit + noise;
+    // clearing (Rule 8): a ball that comes back through me, or that they will play from where I cannot get
+    // out of the way, is a stroke against me or my own shot hitting me
+    let clear = 0;
+    for (const q of pred.samples) {
+      if (!q.front || q.floor > 1 || q.z > 1.8 || (plan && q.t > plan.t)) continue;
+      const at = recovering(this.from, st, q.t);
+      if (Math.hypot(q.x - at.x, q.y - at.y) < BODY + 0.25) { clear = 1; break; }
+    }
+    if (plan && !plan.late && clear < 1) {
+      const at = recovering(this.from, st, plan.t);
+      if (swingSpace(at, plan.c, plan.stand) || inFan(at, plan.c)) clear = Math.max(clear, 0.8);
+      else if (segDist(at.x, at.y, opp.x, opp.y, plan.stand.x, plan.stand.y) < CORRIDOR - 0.2) clear = Math.max(clear, 0.25);
+    }
+    const noise = (0.14 + (1 - st.smart) * 1.0) * (this.rnd() + this.rnd() - 1);
+    const score = pressure * (1 - risk) - st.nerve * risk + habit - 1.3 * clear * st.smart + noise;
     if (score > this.bestScore) { this.bestScore = score; this.best = cand; }
   }
-}
-
-// distance from point (px, py) to the segment a-b
-export function segDist(px, py, ax, ay, bx, by) {
-  const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-  const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
-  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
 }
