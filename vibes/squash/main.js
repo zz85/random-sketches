@@ -9,7 +9,7 @@ import { drawWall, drawCoverage, drawEnds, SHOW, PRESETS } from './statsview.js'
 const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const store = (() => { try { return JSON.parse(localStorage.getItem('squash') || '{}'); } catch (e) { return {}; } })();
-const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', input: 'swipe', dive: true, endShow: PRESETS.strike.show, ...store };
+const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', aimBy: 'point', pull: 'long', input: 'swipe', dive: true, endShow: PRESETS.strike.show, ...store };
 if (!Array.isArray(opts.endShow)) opts.endShow = PRESETS.strike.show;
 if (q.has('level')) opts.opp = q.get('level');
 for (const k of ['opp', 'self', 'cam']) if (q.has(k)) opts[k] = q.get(k);
@@ -22,6 +22,8 @@ if (q.has('input')) opts.input = q.get('input');
 opts.input = opts.input === 'keys' ? 'keys' : 'swipe';      // what the hints and the help teach: swipes (touch or mouse) or the keyboard. Both work either way
 if (q.has('dive')) opts.dive = q.get('dive') !== '0';
 opts.control = opts.control === 'turn' ? 'turn' : 'live';
+if (q.has('aimBy')) opts.aimBy = q.get('aimBy');
+opts.aimBy = opts.aimBy === 'sling' ? 'sling' : 'point'; opts.pull = opts.pull === 'short' ? 'short' : 'long';
 // Touch profiles: what each swipe plays. Sideways is the boast in all of them.
 const TOUCH = {
   classic: { label: 'Classic', drive: 'Swipe up', drop: 'Short swipe up', kill: 'Very fast swipe up', lob: 'Swipe down', note: 'Up drives (short drops, very fast kills), down lobs.' },
@@ -135,21 +137,35 @@ let aim = null;
 function beginAim(timed) {
   if (aim) return;
   aim = { timed, key: '' }; charge = null; down = null;
-  hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
-  if (!coarse && aimAt) showAim(aimAt.x, aimAt.y);
+  if (opts.aimBy === 'sling') hint(`Pull back like a slingshot: ${coarse ? 'touch' : 'press'} anywhere and drag away from where the ball should go. ${opts.pull === 'long' ? 'A longer pull hits harder' : 'A shorter pull hits harder'}; let go to play`, 600);
+  else hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
+  if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y);
 }
+// Slingshot aiming (Angry Birds): from where the press began, the target lies the other way from the pull,
+// SLING times as far, and the pull's length is the weight, longer harder (or, with Pull › Short, shorter harder).
+const SLING = 2;
+function sling(x, y) {
+  if (!down) return null;
+  const dx = down.x - x, dy = down.y - y, len = Math.hypot(dx, dy) / Math.min(innerWidth, innerHeight);
+  if (len < 0.03) return null;
+  const f = clamp((len - 0.03) / 0.17, 0, 1);
+  return { x: down.x + dx * SLING, y: down.y + dy * SLING, pace: 0.15 + 0.85 * (opts.pull === 'long' ? f : 1 - f), from: down };
+}
+function slingAim(x, y) { const t = sling(x, y); if (!t) return null; const k = view.pick(t.x, t.y); return k ? { k, pace: t.pace } : null; }
 // while aiming, the shot under the pointer is flown ahead and drawn
 let aimAt = null;
 function showAim(x, y) {
   aimAt = { x, y };
   if (!aim) return;
-  const k = view.pick(x, y), key = k ? `${k.s}:${Math.round(k.x * 25)}:${Math.round(k.y * 25)}:${Math.round(k.z * 25)}` : '';
+  const sl = opts.aimBy === 'sling' ? slingAim(x, y) : null, k = opts.aimBy === 'sling' ? sl && sl.k : view.pick(x, y), pace = sl ? sl.pace : undefined;
+  aim.pull = opts.aimBy === 'sling' && down ? (sl ? sl.pace : 0) : null;
+  const key = k ? `${k.s}:${Math.round(k.x * 25)}:${Math.round(k.y * 25)}:${Math.round(k.z * 25)}:${pace === undefined ? '' : Math.round(pace * 20)}` : '';
   if (key === aim.key) return;
   aim.key = key;
   if (!k) return view.setPath(null);
-  const pv = aim.pv = game.preview(0, targetIntent(k), aim.timed);
+  const pv = aim.pv = game.preview(0, targetIntent(k, pace), aim.timed);
   view.setPath(pv);
-  hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`} · ${coarse ? 'let go' : 'click'} to play it`, 600);
+  hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`}${pace === undefined ? '' : ` · ${Math.round(pace * 100)} % weight`} · ${coarse || pace !== undefined ? 'let go' : 'click'} to play it`, 600);
 }
 function finishAim(intent) {
   if (!aim.timed) intent.untimed = true;
@@ -158,10 +174,11 @@ function finishAim(intent) {
 }
 // a picked point as a stroke: a spot on the front wall (high a lob, just over the tin a kill), where the ball
 // should first bounce (near the front a drop), or a side wall for a boast
-function targetIntent(k) {
-  if (k.s === 'left' || k.s === 'right') return { kind: 'boast', side: k.s === 'left' ? 'L' : 'R', pace: 0.5 };
-  if (k.s === 'front') return { kind: k.z > 2.7 ? 'lob' : k.z < opts.tin + 0.5 ? 'kill' : 'drive', side: k.x < W / 2 ? 'L' : 'R', pace: 0.6, wall: { x: k.x, z: k.z } };
-  return { kind: k.y < 3.2 ? 'drop' : 'drive', side: k.x < W / 2 ? 'L' : 'R', pace: 0.6, x: k.x, depth: k.y };
+function targetIntent(k, pace) {
+  const pw = (d) => pace ?? d;
+  if (k.s === 'left' || k.s === 'right') return { kind: 'boast', side: k.s === 'left' ? 'L' : 'R', pace: pw(0.5) };
+  if (k.s === 'front') return { kind: k.z > 2.7 ? 'lob' : k.z < opts.tin + 0.5 ? 'kill' : 'drive', side: k.x < W / 2 ? 'L' : 'R', pace: pw(0.6), wall: { x: k.x, z: k.z } };
+  return { kind: k.y < 3.2 ? 'drop' : 'drive', side: k.x < W / 2 ? 'L' : 'R', pace: pw(0.6), x: k.x, depth: k.y };
 }
 // is it time to stop for a target nobody swung for?
 function turnDue() {
@@ -230,7 +247,9 @@ cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.c
 cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
   const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
+  const sl = aim && opts.aimBy === 'sling' ? slingAim(e.clientX, e.clientY) : null;
   down = null;
+  if (aim && opts.aimBy === 'sling') { if (aim) aim.pull = null; if (sl && playing()) finishAim(targetIntent(sl.k, sl.pace)); else { aim.key = ''; view.setPath(null); } return; }
   if (!playing()) return;
   if (aim) { const k = view.pick(e.clientX, e.clientY); if (k) finishAim(targetIntent(k)); return; }
   if (s) return fire(s.kind, s.side, s.pace);
@@ -270,7 +289,7 @@ function syncMenu() {
   const p = PLAYERS[opts[shownCard]], card = $('pcard');
   card.querySelector('p').textContent = p.blurb;
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
-  $('rowSwipe').hidden = !sw(); $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
+  $('rowSwipe').hidden = !sw(); $('rowAimBy').hidden = opts.control !== 'turn'; $('rowPull').hidden = opts.control !== 'turn' || opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
   $('touchHelp').innerHTML = [[G.drive, 'Drive. Faster is harder; lean it left or right to pick the side'], [G.drop, 'Drop'], [G.kill, 'Kill (needs a ball that sits up)'], [G.lob, 'Lob'],
@@ -292,7 +311,8 @@ for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click
   if (k === 'swipe' || k === 'input') hint('', 0);
   if (k === 'racket') view.racket = opts.racket;
   if (k === 'dive' && !demo) game.o.autoDive = opts.dive;
-  if (k === 'control' && aim) { aim = null; hint('', 0); }
+  if ((k === 'control' || k === 'aimBy') && aim) { aim = null; hint('', 0); view.setPath(null); }
+  if (k === 'aimBy' || k === 'control') { $('rowAimBy').hidden = opts.control !== 'turn'; $('rowPull').hidden = opts.control !== 'turn' || opts.aimBy !== 'sling'; }
   save(); syncMenu();
 });
 function pause(on) {
@@ -375,8 +395,9 @@ function hud(dt) {
   if (offer && !letHinted) { letHinted = true; hint(sw() ? `Held up? ${coarse ? 'Tap' : 'Click'} Let, please` : 'Held up? Press F to ask for a let', 5); }
   document.body.classList.toggle('aiming', !!aim);
   if (!aim && view.pathOn) view.setPath(null);
-  $('power').classList.toggle('show', !!charge && playing());
-  if (charge) $('power').firstElementChild.style.width = `${Math.round(paceOf(charge) * 100)}%`;
+  const pull = aim && aim.pull != null ? aim.pull : null;
+  $('power').classList.toggle('show', (!!charge || pull != null) && playing());
+  if (charge) $('power').firstElementChild.style.width = `${Math.round(paceOf(charge) * 100)}%`; else if (pull != null) $('power').firstElementChild.style.width = `${Math.round(pull * 100)}%`;
 }
 let last = performance.now();
 function frame(now) {
