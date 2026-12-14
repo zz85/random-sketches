@@ -229,12 +229,15 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     // ---- turn by turn with slingshot aiming: pull away from the target ----
     await open('play&server=1&opp=club&control=turn&aimBy=sling');
     await until(`__squash.aim`, 240 * 20, 1);
-    const sw0 = await ev(`__squash.view.screen(3.2, 0, 2.0)`), c0 = { x: 640, y: 420 };
+    const sg = await ev(`(() => { const S = __squash, a = S.aim; return { def: !!a.def, path: S.view.pathOn, kind: a.pv && a.pv.kind, pull: a.pull, bar: document.getElementById('power').classList.contains('show'), hint: document.getElementById('hint').textContent }; })()`);
+    check('slingshot: the sights are up at once, on a straight drive at medium weight', sg.def && sg.path && sg.kind === 'drive' && sg.pull === 0.5 && sg.bar && /50 % weight/.test(sg.hint) && /pull back/.test(sg.hint), JSON.stringify(sg));
+    const def = await ev(`__squash.aim.def.scr`), aimScr = await ev(`__squash.view.screen(3.2, 0, 2.0)`), c0 = { x: 640, y: 420 };
+    const sw0 = { x: c0.x + (aimScr.x - def.x), y: c0.y + (aimScr.y - def.y) };
     // aim at the front wall: the pull is the other way, 1/2.5 as far
     const pull = (f) => ({ x: c0.x - (sw0.x - c0.x) / 2 * f, y: c0.y - (sw0.y - c0.y) / 2 * f });
     await ptr('pointerdown', c0.x, c0.y); const p1 = pull(1); await ptr('pointermove', p1.x, p1.y);
     const sl = await ev(`(() => { const S = __squash, a = S.aim; return { kind: a.pv && a.pv.kind, wall: a.pv && a.pv.wall, pull: a.pull, bar: document.getElementById('power').classList.contains('show'), hint: document.getElementById('hint').textContent, path: S.view.pathOn }; })()`);
-    check('slingshot: pulling back draws the shot the other way, with its weight on the bar', sl.path && sl.kind === 'drive' && sl.pull > 0.1 && sl.bar && /% weight/.test(sl.hint), JSON.stringify(sl));
+    check('slingshot: pulling back moves the sights the other way, with its weight on the bar', sl.path && sl.kind === 'drive' && sl.pull > 0.1 && sl.bar && /% weight/.test(sl.hint), JSON.stringify(sl));
     const h1 = sl.pull, p2 = pull(0.55); await ptr('pointermove', p2.x, p2.y); const h2 = await ev(`__squash.aim.pull`);
     check('a longer pull is a harder shot', h1 > h2 + 0.1, JSON.stringify({ h1, h2 }));
     await ptr('pointermove', p1.x, p1.y); await ptr('pointerup', p1.x, p1.y);

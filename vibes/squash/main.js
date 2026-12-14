@@ -137,19 +137,24 @@ let aim = null;
 function beginAim(timed) {
   if (aim) return;
   aim = { timed, key: '' }; charge = null; down = null;
-  if (opts.aimBy === 'sling') hint(`Pull back like a slingshot: ${coarse ? 'touch' : 'press'} anywhere and drag away from where the ball should go. ${opts.pull === 'long' ? 'A longer pull hits harder' : 'A shorter pull hits harder'}; let go to play`, 600);
-  else hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
+  if (opts.aimBy === 'sling') { aim.def = sight(); return showAim(-1, -1); }
+  hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
   if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y);
 }
-// Slingshot aiming (Angry Birds): from where the press began, the target lies the other way from the pull,
-// SLING times as far, and the pull's length is the weight, longer harder (or, with Pull › Short, shorter harder).
+// Slingshot aiming (Angry Birds). The sights start on a straight drive at medium weight; a pull from anywhere moves
+// them the other way from the pull, SLING times as far, and the pull's length is the weight, longer harder (or, with Pull › Short, shorter harder).
 const SLING = 2;
+// the shot the sights start on: a straight drive on the ball's side, half weight
+function sight() {
+  const b = game.ball, x = (b ? b.x : game.players[0].x) < W / 2 ? 1.3 : W - 1.3, k = { s: 'front', x, y: 0, z: 1.9 };
+  return { k, pace: 0.5, scr: view.screen(k.x, 0, k.z) };
+}
 function sling(x, y) {
-  if (!down) return null;
+  if (!down || !aim || !aim.def) return null;
   const dx = down.x - x, dy = down.y - y, len = Math.hypot(dx, dy) / Math.min(innerWidth, innerHeight);
   if (len < 0.03) return null;
   const f = clamp((len - 0.03) / 0.17, 0, 1);
-  return { x: down.x + dx * SLING, y: down.y + dy * SLING, pace: 0.15 + 0.85 * (opts.pull === 'long' ? f : 1 - f), from: down };
+  return { x: aim.def.scr.x + dx * SLING, y: aim.def.scr.y + dy * SLING, pace: 0.15 + 0.85 * (opts.pull === 'long' ? f : 1 - f), from: down };
 }
 function slingAim(x, y) { const t = sling(x, y); if (!t) return null; const k = view.pick(t.x, t.y); return k ? { k, pace: t.pace } : null; }
 // while aiming, the shot under the pointer is flown ahead and drawn
@@ -157,15 +162,15 @@ let aimAt = null;
 function showAim(x, y) {
   aimAt = { x, y };
   if (!aim) return;
-  const sl = opts.aimBy === 'sling' ? slingAim(x, y) : null, k = opts.aimBy === 'sling' ? sl && sl.k : view.pick(x, y), pace = sl ? sl.pace : undefined;
-  aim.pull = opts.aimBy === 'sling' && down ? (sl ? sl.pace : 0) : null;
+  const sl = opts.aimBy === 'sling' ? slingAim(x, y) || aim.def : null, k = opts.aimBy === 'sling' ? sl && sl.k : view.pick(x, y), pace = sl ? sl.pace : undefined;
+  aim.pull = sl ? sl.pace : null;
   const key = k ? `${k.s}:${Math.round(k.x * 25)}:${Math.round(k.y * 25)}:${Math.round(k.z * 25)}:${pace === undefined ? '' : Math.round(pace * 20)}` : '';
   if (key === aim.key) return;
   aim.key = key;
   if (!k) return view.setPath(null);
   const pv = aim.pv = game.preview(0, targetIntent(k, pace), aim.timed);
   view.setPath(pv);
-  hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`}${pace === undefined ? '' : ` · ${Math.round(pace * 100)} % weight`} · ${coarse || pace !== undefined ? 'let go' : 'click'} to play it`, 600);
+  hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`}${pace === undefined ? '' : ` · ${Math.round(pace * 100)} % weight`} · ${pace === undefined ? `${coarse ? 'let go' : 'click'} to play it` : down ? 'let go to play it' : `${coarse ? 'tap' : 'click'} to play it, or pull back to change it`}`, 600);
 }
 function finishAim(intent) {
   if (!aim.timed) intent.untimed = true;
@@ -249,7 +254,7 @@ cv.addEventListener('pointerup', (e) => {
   const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
   const sl = aim && opts.aimBy === 'sling' ? slingAim(e.clientX, e.clientY) : null;
   down = null;
-  if (aim && opts.aimBy === 'sling') { if (aim) aim.pull = null; if (sl && playing()) finishAim(targetIntent(sl.k, sl.pace)); else { aim.key = ''; view.setPath(null); } return; }
+  if (aim && opts.aimBy === 'sling') { if (aim) aim.pull = null; const t = sl || aim.def; if (t && playing()) finishAim(targetIntent(t.k, t.pace)); return; }
   if (!playing()) return;
   if (aim) { const k = view.pick(e.clientX, e.clientY); if (k) finishAim(targetIntent(k)); return; }
   if (s) return fire(s.kind, s.side, s.pace);
