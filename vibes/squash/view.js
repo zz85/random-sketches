@@ -120,6 +120,7 @@ export class View {
     const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(2, 8, 12); this.scene.add(sun);
     this.court = buildCourt(tin); this.scene.add(this.court); this.tin = tin;
     this.figures = [null, null];
+    this.racket = 'modern';
     // ball, its halo, its shadow and a short trail
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 14, 10), basic({ color: 0x15171a })); this.scene.add(this.ball);
     this.halo = new THREE.Mesh(new THREE.RingGeometry(1.5, 2.1, 28), basic({ color: 0xffd84a, transparent: true, opacity: 0.55, depthTest: false, depthWrite: false })); this.halo.renderOrder = 5; this.scene.add(this.halo);
@@ -195,7 +196,7 @@ export class View {
     const turn = game.phase === 'rally' ? 1 - game.rally.striker : -1;
     game.players.forEach((p, i) => {
       // a figure is built for whoever is playing: their kit and their height
-      if (!this.figures[i] || this.figures[i].st !== p.st) { if (this.figures[i]) { this.scene.remove(this.figures[i].root); disposeFigure(this.figures[i]); } this.figures[i] = buildFigure(p.st); this.scene.add(this.figures[i].root); }
+      if (!this.figures[i] || this.figures[i].st !== p.st || this.figures[i].racketKind !== this.racket) { if (this.figures[i]) { this.scene.remove(this.figures[i].root); disposeFigure(this.figures[i]); } this.figures[i] = buildFigure(p.st, this.racket); this.scene.add(this.figures[i].root); }
       poseFigure(this.figures[i], p, game, Math.max(dt, 1e-3), i === turn);
     });
     // the ball, drawn at least a few pixels wide however far away it is

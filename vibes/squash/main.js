@@ -8,11 +8,21 @@ import { W } from './court.js';
 const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const store = (() => { try { return JSON.parse(localStorage.getItem('squash') || '{}'); } catch (e) { return {}; } })();
-const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', ...store };
+const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', ...store };
 if (q.has('level')) opts.opp = q.get('level');
 for (const k of ['opp', 'self', 'cam']) if (q.has(k)) opts[k] = q.get(k);
 opts.opp = profile(opts.opp).id; opts.self = SELVES.includes(opts.self) ? opts.self : 'you';
 if (q.has('assist')) opts.assist = q.get('assist') !== '0';
+if (q.has('swipe')) opts.swipe = q.get('swipe');
+if (q.has('racket')) opts.racket = q.get('racket');
+// Touch profiles: what each swipe plays. Sideways is the boast in all of them.
+const TOUCH = {
+  classic: { label: 'Classic', drive: 'Swipe up', drop: 'Short swipe up', kill: 'Very fast swipe up', lob: 'Swipe down', note: 'Up drives (short drops, very fast kills), down lobs.' },
+  reverse: { label: 'Reverse', drive: 'Swipe down', drop: 'Short swipe down', kill: 'Very fast swipe down', lob: 'Swipe up', note: 'Classic upside down: down drives (short drops, very fast kills), up lobs.' },
+  highlow: { label: 'High-low', drive: 'Fast swipe up', drop: 'Short swipe up', kill: 'Swipe down', lob: 'Slow swipe up', note: 'Up for the front wall: fast drives, slow lobs, short drops. Down kills.' },
+};
+opts.swipe = { lob: 'reverse', drive: 'classic' }[opts.swipe] || (TOUCH[opts.swipe] ? opts.swipe : 'classic');
+opts.racket = opts.racket === 'classic' ? 'classic' : 'modern';
 for (const k of ['bestOf', 'tin']) if (q.has(k)) opts[k] = +q.get(k);
 const save = () => { try { localStorage.setItem('squash', JSON.stringify(opts)); } catch (e) { /* private mode */ } };
 const seed = q.has('seed') ? +q.get('seed') : undefined;
@@ -30,7 +40,7 @@ function start(human) {
   // behind the menu two of the professionals play each other
   const a = PROS[Math.floor(Math.random() * PROS.length)], b = PROS.filter((id) => id !== a)[Math.floor(Math.random() * (PROS.length - 1))];
   game = new Game({ bots: [!human, true], players: human ? [opts.self, opts.opp] : q.has('demo') ? q.get('demo').split(',') : [a, b], bestOf: human ? opts.bestOf : 1, tin: opts.tin, assist: opts.assist, ...(seed !== undefined ? { seed } : {}), ...(q.has('server') ? { server: +q.get('server') } : {}) });
-  view.setTin(opts.tin); view.setCamera(opts.cam);
+  view.setTin(opts.tin); view.setCamera(opts.cam); view.racket = opts.racket;
   $('cpuName').textContent = game.players[1].st.short;
   $('pl0').querySelector('span:last-child').textContent = human ? 'You' : game.players[0].st.short;
   for (const i of [0, 1]) document.documentElement.style.setProperty(i ? '--cpu' : '--you', tint(game.players[i].st.kit));
@@ -85,8 +95,9 @@ function handle() {
       }
     } else if (e.type === 'game') { score(); call(`Game to ${who(e.winner)}`, `Games ${e.games[0]} – ${e.games[1]}`, 3); } else if (e.type === 'serve-ready') {
       score();
-      if (!demo && e.server === 0) hint(coarse ? `Your serve: swipe up${e.choose ? ' · tap the other box to serve from it' : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
-      else if (!demo && firstRally && e.server === 1) hint(coarse ? 'Swipe up as the ring on the ball turns green' : 'Hold S, let go as the ring on the ball turns green', 12);
+      const G = TOUCH[opts.swipe], lc = (t) => t[0].toLowerCase() + t.slice(1);
+      if (!demo && e.server === 0) hint(coarse ? `Your serve: ${lc(G.drive)} for a hard one, ${lc(G.lob)} for a lob${e.choose ? ' · tap the other box to serve from it' : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
+      else if (!demo && firstRally && e.server === 1) hint(coarse ? `${G.drive} to drive, ${lc(G.lob)} to lob, as the ring on the ball turns green` : 'Hold S, let go as the ring on the ball turns green', 12);
       firstRally = false;
     } else if (e.type === 'match') {
       if (demo) { start(false); return; }
@@ -134,11 +145,20 @@ addEventListener('keyup', (e) => {
 addEventListener('blur', () => { keys.clear(); charge = null; });
 
 // A swipe is a stroke (Tennis Clash's idea): its direction is the stroke and the side, its speed the weight.
-export function readSwipe(dx, dy, secs, size) {
+// `profile` is one of TOUCH: reverse is classic upside down; high-low gives the kill its own direction and
+// tells a lob from a drive by how fast the swipe up is.
+export function readSwipe(dx, dy, secs, size, profile = 'classic') {
+  if (profile === 'reverse') dy = -dy;
   const len = Math.hypot(dx, dy) / size, speed = len / Math.max(0.04, secs);
   if (len < 0.035) return null;                                           // a tap
   if (Math.abs(dx) > 1.6 * Math.abs(dy)) return { kind: 'boast', side: 'S', pace: clamp(speed / 3, 0, 1) };
   const ang = Math.atan2(dx, Math.abs(dy)), side = ang < -0.21 ? 'L' : ang > 0.21 ? 'R' : 'S';
+  if (profile === 'highlow') {
+    if (dy > 0) return { kind: 'kill', side, pace: clamp(speed / 3.5, 0, 1) };
+    if (len < 0.15) return { kind: 'drop', side, pace: clamp(len / 0.15, 0, 1) };
+    if (speed < 1.1) return { kind: 'lob', side, pace: clamp(len / 0.4, 0, 1) };
+    return { kind: 'drive', side, pace: clamp((speed - 1.1) / 2.4, 0, 1) };
+  }
   if (dy > 0) return { kind: 'lob', side, pace: clamp(len / 0.4, 0, 1) };
   if (len < 0.15) return { kind: 'drop', side, pace: clamp(len / 0.15, 0, 1) };
   if (speed > 3.3) return { kind: 'kill', side, pace: clamp((speed - 3.3) / 2, 0, 1) };
@@ -149,7 +169,7 @@ const cv = $('c');
 cv.addEventListener('pointerdown', (e) => { sound.wake(); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
 cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
-  const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight));
+  const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
   down = null;
   if (!playing()) return;
   if (s) return fire(s.kind, s.side, s.pace);
@@ -163,22 +183,46 @@ $('bLet').addEventListener('click', () => { if (playing()) game.askLet(0); });
 
 // ---- menu ----
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
-for (const [el, ids] of [[$('rosterOpp'), OPPONENTS], [$('rosterSelf'), SELVES]]) el.innerHTML = ids.map((id) => `<button type="button" data-v="${id}"><i style="background:${hex(PLAYERS[id].kit[0])}"></i>${PLAYERS[id].short}</button>`).join('');
+const PICKS = { opp: OPPONENTS, self: SELVES };
+// a face for a profile: skin, the shirt and the headband of their kit, on the colour of the floor
+const face = (p) => `<svg viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" fill="#d6b47e"/><path d="M5 46c0-10 7.5-15.5 17-15.5S39 36 39 46z" fill="${hex(p.kit[0])}" stroke="rgba(0,0,0,0.35)"/><circle cx="22" cy="18.5" r="9" fill="#d9a57e"/><rect x="14.4" y="12.6" width="15.2" height="3.4" rx="1.4" fill="${hex(p.kit[2])}" stroke="rgba(0,0,0,0.3)" stroke-width="0.6"/></svg>`;
+const tag = (p) => (p.nick ? `“${p.nick}” · ${p.from}` : p.id === 'you' ? 'Your own game' : `Level ${OPPONENTS.indexOf(p.id) + 1} of 3`);
 function syncMenu() {
-  for (const seg of document.querySelectorAll('.seg, .roster')) for (const b of seg.children) b.classList.toggle('on', String(opts[seg.dataset.k]) === b.dataset.v);
+  for (const seg of document.querySelectorAll('.seg')) for (const b of seg.children) b.classList.toggle('on', String(opts[seg.dataset.k]) === b.dataset.v);
   $('bSnd').classList.toggle('off', !opts.sound);
-  $('oppName').textContent = PLAYERS[opts.opp].name; $('selfName').textContent = opts.self === 'you' ? 'Yourself' : PLAYERS[opts.self].name;
+  for (const el of document.querySelectorAll('.pick')) {
+    const k = el.dataset.k, ids = PICKS[k], p = PLAYERS[opts[k]];
+    el.classList.toggle('on', shownCard === k);
+    el.querySelector('.face').innerHTML = face(p);
+    el.querySelector('small').textContent = `${k === 'opp' ? 'Opponent' : 'You play as'} · ${ids.indexOf(p.id) + 1} of ${ids.length}`;
+    el.querySelector('b').textContent = p.id === 'you' ? 'Yourself' : p.name;
+    el.querySelector('em').textContent = tag(p);
+    el.querySelector('select').value = p.id;
+  }
+  // the card under the pickers is for whichever was touched last
   const p = PLAYERS[opts[shownCard]], card = $('pcard');
-  card.querySelector('h2').innerHTML = `${p.name}${p.nick ? `<small>“${p.nick}” · ${p.from}</small>` : ''}`;
   card.querySelector('p').textContent = p.blurb;
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
+  const G = TOUCH[opts.swipe];
+  $('swipeNote').textContent = G.note;
+  $('touchHelp').innerHTML = [[G.drive, 'Drive. Faster is harder; lean it left or right to pick the side'], [G.drop, 'Drop'], [G.kill, 'Kill (needs a ball that sits up)'], [G.lob, 'Lob'],
+    ['Swipe sideways', 'Boast, off the side wall'], ['Tap the floor', 'Run there'], ['Let button', 'Ask for a let, when it shows'], ['Options › Touch', `${G.label}. The others: ${Object.values(TOUCH).filter((t) => t !== G).map((t) => t.label).join(', ')}`]].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
 }
-for (const seg of document.querySelectorAll('.seg, .roster')) seg.addEventListener('click', (e) => {
+for (const el of document.querySelectorAll('.pick')) {
+  const k = el.dataset.k, ids = PICKS[k], sel = el.querySelector('select');
+  sel.innerHTML = ids.map((id) => `<option value="${id}">${id === 'you' ? 'Yourself' : PLAYERS[id].name}</option>`).join('');
+  const set = (id) => { opts[k] = id; shownCard = k; save(); syncMenu(); };
+  sel.addEventListener('change', () => set(sel.value));
+  el.addEventListener('click', (e) => { const b = e.target.closest('.nav'); if (b) set(ids[(ids.indexOf(opts[k]) + +b.dataset.d + ids.length) % ids.length]); });
+  el.addEventListener('focusin', () => { if (shownCard !== k) { shownCard = k; syncMenu(); } });
+}
+for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const k = seg.dataset.k, v = b.dataset.v;
   opts[k] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
-  if (k === 'opp' || k === 'self') shownCard = k;
-  if (!demo && (k === 'assist' || k === 'markers')) game.o.assist = opts.assist;   // these apply at once; the rest at the next match
+  if (!demo && (k === 'assist' || k === 'markers')) game.o.assist = opts.assist;   // these apply at once, as does the swipe; the rest at the next match
+  if (k === 'swipe') hint('', 0);
+  if (k === 'racket') view.racket = opts.racket;
   save(); syncMenu();
 });
 function pause(on) {
@@ -240,6 +284,6 @@ if ('serviceWorker' in navigator && !held && !q.has('nosw')) navigator.serviceWo
 
 // for the smoke test and the console
 window.__squash = {
-  get game() { return game; }, view, opts, sound, start, readSwipe,
+  get game() { return game; }, view, opts, sound, start, readSwipe, TOUCH,
   step(n = 1, draw = true) { for (let i = 0; i < n && game.phase !== 'over'; i++) { input(); game.step(); if (game.events.length) handle(); } if (draw) { view.render(game, n * DT, { markers: opts.markers && !demo }); hud(n * DT); } return game.t; },
 };

@@ -1,7 +1,8 @@
 // Headless check over CDP (zero deps; three.js from unpkg): the page starts with no console or shader
 // errors, the whole court is on screen on a laptop and on a phone held upright, a key press and a swipe
 // become strokes, a tap runs the player, serves and rallies are scored, the menu pauses, the roster picks
-// the players, and a let asked for and a swing with no room are decided by the referee.
+// the players, and a let asked for and a swing with no room are decided by the referee. The menu fits a
+// phone upright and on its side, and the swipes can be turned over.
 // node smoke.js   Writes shot_*.png. SwiftShader is slow, so the game is stepped by hand, not timed.
 import http from 'http';
 import path from 'path';
@@ -27,7 +28,8 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
   const shot = async (name) => { const r = await b.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(DIR, `shot_${name}.png`), Buffer.from(r.result.data, 'base64')); };
   const errors = () => b.events.filter((e) => (e.method === 'Runtime.consoleAPICalled' && (e.params.type === 'error' || e.params.type === 'warning')) || e.method === 'Runtime.exceptionThrown')
     .map((e) => e.params.exceptionDetails?.exception?.description || e.params.args?.map((a) => a.value ?? a.description).join(' ')).filter((s) => !/GPU stall|ReadPixels|WebGL-|speechSynthesis/.test(s || ''));
-  const open = async (q) => { await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/squash/?pause&seed=3&${q}` }); await waitFor(() => b.evaluate('!!window.__squash'), 60000); await b.evaluate('localStorage.clear(); __squash.step(1)'); await sleep(250); };
+  // settings are kept between visits: each page starts from none
+  const open = async (q) => { try { await b.evaluate('localStorage.clear()'); } catch (e) { /* about:blank */ } await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/squash/?pause&seed=3&${q}` }); await waitFor(() => b.evaluate('!!window.__squash'), 60000); await b.evaluate('localStorage.clear(); __squash.step(1)'); await sleep(250); };
   const ev = (s) => b.evaluate(s);
   const fits = () => ev(`(() => { const v = __squash.view, r = []; for (const [x, y, z] of [[0, 9.75, 0], [6.4, 9.75, 0], [0, 0, 0], [6.4, 0, 0], [0, 0, 4.62], [6.4, 0, 4.62], [0, 9.75, 2.13], [6.4, 9.75, 2.13]]) { const p = v.screen(x, y, z); r.push(p.x >= 0 && p.x <= innerWidth && p.y >= 0 && p.y <= innerHeight); } return r.every(Boolean); })()`);
   // step until the test says stop; `cond` is an expression over g (the game)
@@ -101,10 +103,16 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
 
     // ---- the roster: pick an opponent and who to play as ----
     await open('');
-    check('the roster lists eleven opponents and nine selves', await ev(`document.querySelectorAll('#rosterOpp button').length === 11 && document.querySelectorAll('#rosterSelf button').length === 9`));
-    await ev(`document.querySelector('#rosterOpp [data-v=farag]').click()`);
-    check('choosing Farag shows his card', await ev(`/Ali Farag/.test(document.querySelector('#pcard h2').textContent) && /Mr Fantastic/.test(document.querySelector('#pcard h2').textContent) && document.querySelectorAll('#pcard .bars u').length === 6 && document.getElementById('oppName').textContent === 'Ali Farag'`));
-    await ev(`document.querySelector('#rosterSelf [data-v=willstrop]').click()`);
+    check('the pickers list eleven opponents and nine selves', await ev(`document.querySelectorAll('#pickOpp option').length === 11 && document.querySelectorAll('#pickSelf option').length === 9 && document.querySelector('#pickOpp b').textContent === 'County player'`));
+    const choose = (id, v) => ev(`(() => { const s = document.querySelector('#${id} select'); s.value = '${v}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await choose('pickOpp', 'farag');
+    check('choosing Farag from the dropdown shows his face, name and card', await ev(`document.querySelector('#pickOpp b').textContent === 'Ali Farag' && /Mr Fantastic/.test(document.querySelector('#pickOpp em').textContent) && /4 of 11/.test(document.querySelector('#pickOpp small').textContent) && !!document.querySelector('#pickOpp .face svg') && document.querySelectorAll('#pcard .bars u').length === 6 && /Light on his feet/.test(document.querySelector('#pcard p').textContent)`), await ev(`document.getElementById('pickOpp').textContent`));
+    await ev(`document.querySelector('#pickOpp .nav[data-d="1"]').click()`);
+    const nx = await ev(`__squash.opts.opp`);
+    await ev(`document.querySelector('#pickOpp .nav[data-d="-1"]').click()`);
+    await ev(`document.querySelector('#pickSelf .nav[data-d="-1"]').click()`);
+    check('the arrows step through the players, and round the end', nx === 'coll' && await ev(`__squash.opts.opp === 'farag' && __squash.opts.self === 'gaultier' && document.getElementById('pickSelf').classList.contains('on') && /French General/.test(document.querySelector('#pickSelf em').textContent) && /quickest first step/.test(document.querySelector('#pcard p').textContent)`), nx);
+    await choose('pickSelf', 'willstrop');
     await shot('roster');
     await ev(`document.getElementById('bPlay').click(); __squash.step(1)`);
     check('the match is Willstrop (you) against Farag', await ev(`__squash.game.players[0].st.id === 'willstrop' && __squash.game.players[1].st.id === 'farag' && !__squash.game.players[0].bot && document.getElementById('cpuName').textContent === 'Farag'`));
@@ -150,6 +158,31 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await ev(`dispatchEvent(new Event('resize')); __squash.step(1)`);
     check('and on its side (844 x 390)', await fits());
     await shot('phone_wide');
+
+    // ---- the menu on a phone, upright and on its side: all of it on screen, nothing to scroll ----
+    for (const [w, h, name] of [[390, 844, 'phone_menu'], [844, 390, 'phone_wide_menu'], [360, 640, null]]) {
+      await size(w, h, true);
+      await open('demo=club,county');
+      const m = await ev(`(() => { const c = document.querySelector('.card'), r = c.getBoundingClientRect(), b = document.getElementById('bPlay').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight, w: innerWidth, right: r.right, scroll: c.scrollHeight - c.clientHeight, play: b.bottom, nav: document.querySelector('.pick .nav').getBoundingClientRect().width }; })()`);
+      check(`the menu fits a ${w} x ${h} screen without scrolling`, m.top >= 0 && m.bottom <= m.h && m.right <= m.w && m.scroll <= 1 && m.play <= m.h && m.nav >= 40, `card ${Math.round(m.bottom - m.top)} px of ${m.h}, arrows ${Math.round(m.nav)} px wide`);
+      if (name) await shot(name);
+    }
+    // ---- the swipes the other way up ----
+    await size(390, 844, true);
+    await open('play&server=1&opp=club');
+    await ev(`document.getElementById('bMenu').click(); document.getElementById('more').open = true; document.querySelector('[data-k=swipe] [data-v=reverse]').click()`);
+    check('Options: the Reverse touch profile', await ev(`__squash.opts.swipe === 'reverse' && JSON.parse(localStorage.getItem('squash')).swipe === 'reverse' && /upside down/.test(document.getElementById('swipeNote').textContent) && document.querySelector('#touchHelp td').textContent === 'Swipe down' && /Lob/.test(document.querySelector('#touchHelp tr:nth-child(4)').textContent) && /Swipe up/.test(document.querySelector('#touchHelp tr:nth-child(4)').textContent)`));
+    await shot('phone_options');
+    await open('play&server=1&opp=club&swipe=lob');
+    const sw2 = await ev(`(() => { const r = __squash.readSwipe, f = (a) => a ? a.kind + ':' + a.side : 'tap'; return [f(r(0, -300, 0.25, 800, 'reverse')), f(r(0, 300, 0.25, 800, 'reverse')), f(r(0, 70, 0.2, 800, 'reverse')), f(r(0, 500, 0.1, 800, 'reverse')), f(r(320, 20, 0.2, 800, 'reverse')), f(r(-170, 300, 0.25, 800, 'reverse'))].join(' '); })()`);
+    check('turned over: up a lob; down a drive, short a drop, very fast a kill', sw2 === 'lob:S drive:S drop:S kill:S boast:S drive:L', sw2);
+    const sw3 = await ev(`(() => { const r = __squash.readSwipe, f = (a) => a ? a.kind + ':' + a.side : 'tap'; return [f(r(0, -300, 0.2, 800, 'highlow')), f(r(0, -300, 0.6, 800, 'highlow')), f(r(0, -70, 0.2, 800, 'highlow')), f(r(0, 250, 0.3, 800, 'highlow')), f(r(320, 20, 0.2, 800, 'highlow')), f(r(170, 300, 0.25, 800, 'highlow'))].join(' '); })()`);
+    check('high-low: fast up a drive, slow up a lob, short up a drop, down a kill', sw3 === 'drive:S lob:S drop:S kill:S boast:S kill:R', sw3);
+    check('the racket is the modern teardrop, and the old round head is an option', await ev(`(() => { const S = __squash, k0 = S.view.figures[0].racketKind; document.querySelector('[data-k=racket] [data-v=classic]').click(); S.step(1); const k1 = S.view.figures[0].racketKind; document.querySelector('[data-k=racket] [data-v=modern]').click(); S.step(1); return k0 === 'modern' && k1 === 'classic' && S.view.figures[1].racketKind === 'modern'; })()`));
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t < 0.12`, 6000);
+    check('the hint names both', await ev(`/Swipe down to drive, swipe up to lob/.test(document.getElementById('hint').textContent)`), await ev(`document.getElementById('hint').textContent`));
+    await ptr('pointerdown', 195, 600); await sleep(120); await ptr('pointerup', 195, 380);
+    check('a swipe up on the court is now a lob', await ev(`(() => { const q = __squash.game.players[0].queued, l = __squash.game.last; return (!!q && q.kind === 'lob') || (l.player === 0 && l.kind === 'lob'); })()`), await ev(`JSON.stringify(__squash.game.players[0].queued || __squash.game.last.kind)`));
 
     // ---- offline: everything the service worker precaches exists ----
     const shell = fs.readFileSync(path.join(DIR, 'sw.js'), 'utf8').match(/const SHELL = \[(.*?)\]/s)[1].match(/'[^']+'/g).map((s) => s.slice(1, -1)).filter((s) => s !== './');

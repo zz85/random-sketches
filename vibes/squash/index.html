@@ -58,32 +58,49 @@
   button:focus-visible { outline: 2px solid #ffd84a; outline-offset: 2px; }
   #menu { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(8, 9, 12, 0.5); padding: 12px; overflow: auto; }
   #menu.show { display: flex; }
-  .card { background: rgba(18, 20, 26, 0.93); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; width: min(470px, 100%); max-height: calc(100% - 8px); overflow: auto; box-shadow: 0 16px 60px rgba(0, 0, 0, 0.5); -webkit-user-select: text; user-select: text; }
+  body:has(#menu.show) #hint, body:has(#menu.show) #shot, body:has(#menu.show) #bLet { visibility: hidden; }
+  .card { background: rgba(18, 20, 26, 0.96); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; width: min(470px, 100%); max-height: calc(100% - 8px); overflow: auto; box-shadow: 0 16px 60px rgba(0, 0, 0, 0.5); -webkit-user-select: text; user-select: text; }
   .card h1 { margin: 0; font-size: 30px; letter-spacing: -0.01em; }
   .card p { margin: 4px 0 14px; color: var(--dim); }
   .card #result { color: var(--ink); font-size: 15px; }
   .row { display: grid; grid-template-columns: 82px 1fr; align-items: center; gap: 10px; margin: 8px 0; }
   .row > span { color: var(--dim); }
   .seg { display: flex; background: rgba(255, 255, 255, 0.07); border-radius: 10px; padding: 3px; gap: 3px; }
-  .seg button { flex: 1; border: 0; background: transparent; border-radius: 8px; padding: 7px 4px; cursor: pointer; white-space: nowrap; }
+  .seg button { flex: 1; border: 0; background: transparent; border-radius: 8px; padding: 8px 4px; cursor: pointer; }
   .seg button.on { background: #f3f1ec; color: #14161a; font-weight: 600; }
-  .roster { display: flex; flex-wrap: wrap; gap: 4px; }
-  .roster button { border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); border-radius: 9px; padding: 6px 9px; cursor: pointer; white-space: nowrap; }
-  .roster button.on { background: #f3f1ec; color: #14161a; font-weight: 600; border-color: transparent; }
-  .roster button i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; border: 1px solid rgba(128, 128, 128, 0.6); }
-  .who { margin: 12px 0 2px; color: var(--dim); display: flex; justify-content: space-between; align-items: baseline; }
-  .who b { color: var(--ink); font-weight: 600; }
-  #pcard { margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); }
-  #pcard h2 { margin: 0; font-size: 16px; } #pcard h2 small { font-weight: 400; color: var(--dim); font-size: 13px; margin-left: 6px; }
-  #pcard p { margin: 4px 0 8px; color: var(--ink); opacity: 0.85; font-size: 13px; }
+  /* a player picker: arrows either side, a face, and the name, which is also a native dropdown */
+  .pick { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; margin: 6px 0; border-radius: 14px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); }
+  .pick.on { border-color: rgba(255, 216, 74, 0.55); }
+  .pick .nav { height: 100%; min-height: 52px; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; padding: 0; border-radius: 14px; }
+  .pick .nav svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.8; }
+  .pick label { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 0; cursor: pointer; }
+  .pick .face { flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; border: 1px solid var(--line); }
+  .pick .face svg { display: block; width: 100%; height: 100%; }
+  .pick .id { display: grid; min-width: 0; line-height: 1.25; }
+  .pick .id small { color: var(--dim); font-size: 11px; letter-spacing: 0.04em; }
+  .pick .id b { font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pick .id b::after { content: ""; display: inline-block; margin-left: 7px; border: 4px solid transparent; border-top-color: var(--dim); transform: translateY(3px); }
+  .pick .id em { font-style: normal; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+  .pick label:focus-within { outline: 2px solid #ffd84a; outline-offset: 2px; border-radius: 10px; }
+  #pickSelf .face { width: 36px; height: 36px; } #pickSelf .nav { min-height: 44px; }
+  #pcard { margin: 8px 2px 10px; }
+  #pcard p { margin: 0 0 8px; color: var(--ink); opacity: 0.85; font-size: 13px; }
   #pcard .bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 12px; font-size: 11px; color: var(--dim); }
   #pcard .bars span { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); margin-top: 2px; overflow: hidden; }
   #pcard .bars span u { display: block; height: 100%; background: #ffd84a; }
+  @media (max-width: 520px) { .card { padding: 14px 14px; } .card h1 { font-size: 26px; } .row { grid-template-columns: 64px 1fr; } }
+  /* a phone held sideways: players on the left, the match on the right */
+  @media (max-height: 520px) and (min-width: 600px) {
+    .card { width: min(780px, 100%); padding: 12px 16px; } .card h1 { font-size: 22px; display: inline; margin-right: 10px; } .card #result { display: inline; font-size: 13px; }
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin-top: 8px; align-items: start; } .go { margin-top: 10px; } details { margin-top: 10px; padding-top: 8px; }
+  }
   #bLet { position: fixed; left: max(12px, env(safe-area-inset-left)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 50px); padding: 12px 16px; border-radius: 14px; border: 1px solid rgba(255, 216, 74, 0.7); background: rgba(40, 34, 8, 0.85);
     color: #ffd84a; font-weight: 700; cursor: pointer; display: none; animation: pulse 0.7s ease-in-out infinite alternate; }
   #bLet.show { display: block; }
   @keyframes pulse { from { box-shadow: 0 0 0 0 rgba(255, 216, 74, 0.5); } to { box-shadow: 0 0 0 8px rgba(255, 216, 74, 0); } }
   @media (prefers-reduced-motion: reduce) { #bLet { animation: none; } }
+  #swipeNote { display: block; color: var(--dim); font-size: 12px; margin: 4px 2px 0; }
   .go { display: flex; gap: 8px; margin-top: 16px; }
   .go button { flex: 1; border: 0; border-radius: 12px; padding: 12px; font-size: 16px; font-weight: 700; cursor: pointer; background: #ffd84a; color: #14161a; }
   .go button.alt { background: rgba(255, 255, 255, 0.12); color: var(--ink); font-weight: 600; }
@@ -121,28 +138,34 @@
   <div class="card">
     <h1>Squash</h1>
     <p id="result">A full-size court: 9.75 m by 6.4 m, a point every rally, first to 11.</p>
-    <div class="who"><span>Opponent</span><b id="oppName"></b></div>
-    <div class="roster" data-k="opp" id="rosterOpp"></div>
-    <div class="who"><span>You play as</span><b id="selfName"></b></div>
-    <div class="roster" data-k="self" id="rosterSelf"></div>
-    <div id="pcard"><h2></h2><p></p><div class="bars"></div></div>
+    <div class="cols"><div>
+      <div class="pick" id="pickOpp" data-k="opp">
+        <button type="button" class="nav" data-d="-1" aria-label="Previous"><svg viewBox="0 0 20 20"><path d="M12.5 4 6.5 10l6 6"/></svg></button>
+        <label><span class="face"></span><span class="id"><small></small><b></b><em></em></span><select aria-label="Opponent"></select></label>
+        <button type="button" class="nav" data-d="1" aria-label="Next"><svg viewBox="0 0 20 20"><path d="M7.5 4l6 6-6 6"/></svg></button>
+      </div>
+      <div class="pick" id="pickSelf" data-k="self">
+        <button type="button" class="nav" data-d="-1" aria-label="Previous"><svg viewBox="0 0 20 20"><path d="M12.5 4 6.5 10l6 6"/></svg></button>
+        <label><span class="face"></span><span class="id"><small></small><b></b><em></em></span><select aria-label="You play as"></select></label>
+        <button type="button" class="nav" data-d="1" aria-label="Next"><svg viewBox="0 0 20 20"><path d="M7.5 4l6 6-6 6"/></svg></button>
+      </div>
+      <div id="pcard"><p></p><div class="bars"></div></div>
+    </div><div>
     <div class="row"><span>Match</span><div class="seg" data-k="bestOf"><button data-v="1">One game</button><button data-v="3">Best of 3</button><button data-v="5">Best of 5</button></div></div>
-    <div class="row"><span>Tin</span><div class="seg" data-k="tin"><button data-v="0.48">48 cm</button><button data-v="0.43">43 cm, tour</button></div></div>
-    <div class="row"><span>Feet</span><div class="seg" data-k="assist"><button data-v="true">Run, clear and ask for me</button><button data-v="false">I do it</button></div></div>
-    <div class="row"><span>Markers</span><div class="seg" data-k="markers"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
     <div class="go"><button id="bResume" class="alt" type="button" style="display:none">Resume</button><button id="bPlay" type="button">Play</button></div>
+    <details id="more">
+      <summary>Options</summary>
+      <div class="row"><span>Touch</span><div><div class="seg" data-k="swipe"><button data-v="classic">Classic</button><button data-v="reverse">Reverse</button><button data-v="highlow">High-low</button></div><small id="swipeNote"></small></div></div>
+      <div class="row"><span>Racket</span><div class="seg" data-k="racket"><button data-v="modern">Modern</button><button data-v="classic">Old round head</button></div></div>
+      <div class="row"><span>Feet</span><div class="seg" data-k="assist"><button data-v="true">Run, clear and ask for me</button><button data-v="false">I do it</button></div></div>
+      <div class="row"><span>Markers</span><div class="seg" data-k="markers"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
+      <div class="row"><span>Tin</span><div class="seg" data-k="tin"><button data-v="0.48">48 cm</button><button data-v="0.43">43 cm, tour</button></div></div>
+    </details>
     <details id="help">
       <summary>How to play</summary>
       <p style="margin-top:8px">Your player (on the left of the score) runs to the ball: the blue ring is where to stand, the orange ring where the ball bounces next. Swing as the ring closing on the ball turns green. Swing too early and the shot is played for you, a little loose. A ball taken at full stretch, on the run or on tired legs comes out loose too.</p>
       <h3>Touch or mouse</h3>
-      <table>
-        <tr><td>Swipe up</td><td>Drive. Faster is harder; lean it left or right to pick the side</td></tr>
-        <tr><td>Short swipe up</td><td>Drop</td></tr>
-        <tr><td>Very fast swipe</td><td>Kill (needs a ball that sits up)</td></tr>
-        <tr><td>Swipe down</td><td>Lob</td></tr>
-        <tr><td>Swipe sideways</td><td>Boast, off the side wall</td></tr>
-        <tr><td>Tap the floor</td><td>Run there</td></tr>
-      </table>
+      <table id="touchHelp"></table>
       <h3>Keyboard</h3>
       <table>
         <tr><td><kbd>S</kbd> or <kbd>Space</kbd></td><td>Drive. Hold for weight, let go to swing</td></tr>
@@ -158,6 +181,7 @@
       <h3>Rules</h3>
       <p style="margin:4px 0 0">The ball must reach the front wall above the tin and below the out lines before it bounces, and you must hit it before it bounces twice. A serve goes from the box to the front wall above the service line and lands in the opposite back quarter. A point every rally to 11, two clear at 10 all; the winner of the rally serves.</p>
     </details>
+    </div></div>
   </div>
 </div>
 <script type="module" src="main.js"></script>

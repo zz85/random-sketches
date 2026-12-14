@@ -13,17 +13,45 @@ const ease = (t) => t * t * (3 - 2 * t);
 const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
 const hash = (x) => { const s = Math.sin(x * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 
-export function buildFigure(st) {
+// The racket, 686 mm, built along -Y from the hand. 'modern' is the teardrop: an open throat, the frame running
+// straight out of the handle and the strings down into it. 'classic' is the small round head on a long shaft.
+let gutTex = null;
+function buildRacket(kind, m) {
+  const g = new THREE.Group(), gut = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false });
+  if (kind === 'classic') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.4, 6), m.dark); shaft.position.y = -0.2;
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.009, 6, 20), m.band); hoop.scale.y = 1.5; hoop.position.y = -0.53;
+    const strings = new THREE.Mesh(new THREE.CircleGeometry(0.088, 16), gut); strings.scale.y = 1.5; strings.position.y = -0.53;
+    g.add(shaft, hoop, strings); return g;
+  }
+  if (!gutTex) {      // the string bed: a grid 11 mm square
+    const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
+    x.fillStyle = 'rgba(255,255,255,0.22)'; x.fillRect(0, 0, 32, 32); x.fillStyle = '#fff'; x.fillRect(0, 0, 32, 4); x.fillRect(0, 0, 4, 32);
+    gutTex = new THREE.CanvasTexture(c); gutTex.wrapS = gutTex.wrapT = THREE.RepeatWrapping; gutTex.repeat.set(90, 90);
+  }
+  gut.map = gutTex; gut.opacity = 0.8;
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0175, 0.2, 8), m.shoe); grip.position.y = -0.07;
+  const half = [[0.012, -0.17], [0.036, -0.28], [0.068, -0.4], [0.09, -0.515], [0.086, -0.61], [0.052, -0.668]];
+  const pts = [...half.map(([x, y]) => new THREE.Vector3(x, y, 0)), new THREE.Vector3(0, -0.686, 0), ...half.slice().reverse().map(([x, y]) => new THREE.Vector3(-x, y, 0))];
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.5);
+  const frame = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, 0.0085, 6, false), m.band);
+  const bed = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(curve.getPoints(48).map((q) => new THREE.Vector2(q.x, q.y)))), gut);
+  g.add(grip, frame, bed); return g;
+}
+
+export function buildFigure(st, racket = 'modern') {
   const [shirt, shorts, band] = st.kit;
   const root = new THREE.Group(), k = 1 + (st.reach - 0.9) * 0.7;          // a longer reach is a taller player
   const m = { shirt: lam(shirt), shorts: lam(shorts), band: lam(band), skin: lam(0xd9a57e), shoe: lam(0xf6f6f6), dark: lam(0x222428) };
   const cyl = new THREE.CylinderGeometry(1, 1, 1, 10), ball = new THREE.SphereGeometry(1, 10, 8);
   const limb = (r, mat) => { const a = new THREE.Mesh(cyl, mat); a.scale.set(r, 1, r); a.userData.r = r; root.add(a); return a; };
+  const taper = (r0, r1, mat) => { const a = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 1, 12), mat); root.add(a); return a; };      // r0 at the near joint, r1 at the far
   const knob = (r, mat) => { const a = new THREE.Mesh(ball, mat); a.scale.setScalar(r); root.add(a); return a; };
   const f = { root, st, k, m,
-    torso: new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.3 * k, 3, 12), m.shirt), hips: new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.07, 3, 12), m.shorts),
+    torso: new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.3 * k, 3, 12), m.shirt), hips: new THREE.Mesh(new THREE.CapsuleGeometry(0.158, 0.07, 3, 12), m.shorts),
     head: knob(0.105, m.skin), bandRing: new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.02, 6, 16), m.band),
-    thigh: [limb(0.07, m.shorts), limb(0.07, m.shorts)], shin: [limb(0.052, m.skin), limb(0.052, m.skin)], knee: [knob(0.06, m.skin), knob(0.06, m.skin)],
+    thigh: [taper(0.076, 0.06, m.skin), taper(0.076, 0.06, m.skin)], short: [taper(0.094, 0.086, m.shorts), taper(0.094, 0.086, m.shorts)], hipBall: [knob(0.094, m.shorts), knob(0.094, m.shorts)],
+    shin: [taper(0.062, 0.043, m.skin), taper(0.062, 0.043, m.skin)], sock: [taper(0.049, 0.046, m.shoe), taper(0.049, 0.046, m.shoe)], knee: [knob(0.061, m.skin), knob(0.061, m.skin)],
     shoe: [0, 1].map(() => { const s = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.075, 0.27), m.shoe); root.add(s); return s; }),
     upper: [limb(0.048, m.shirt), limb(0.048, m.shirt)], fore: [limb(0.04, m.skin), limb(0.04, m.skin)], elbow: [knob(0.045, m.skin), knob(0.045, m.skin)], hand: [knob(0.045, m.skin), knob(0.045, m.skin)],
     racket: new THREE.Group(), shadow: new THREE.Mesh(new THREE.CircleGeometry(0.36, 20), new THREE.MeshBasicMaterial({ color: 0x1a1208, transparent: true, opacity: 0.26, depthWrite: false })),
@@ -32,14 +60,10 @@ export function buildFigure(st) {
   };
   f.torso.scale.z = 0.7; f.hips.scale.z = 0.75; root.add(f.torso, f.hips, f.bandRing, f.racket, f.shadow);
   f.shadow.rotation.x = -Math.PI / 2;
-  // the racket: 686 mm, built along -Y from the hand
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.4, 6), m.dark); shaft.position.y = -0.2;
-  const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.009, 6, 20), m.band); hoop.scale.y = 1.5; hoop.position.y = -0.53;
-  const strings = new THREE.Mesh(new THREE.CircleGeometry(0.088, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false })); strings.scale.y = 1.5; strings.position.y = -0.53;
-  f.racket.add(shaft, hoop, strings);
+  f.racket.add(buildRacket(racket, m)); f.racketKind = racket;
   return f;
 }
-export function disposeFigure(f) { f.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); for (const k of Object.keys(f.m)) f.m[k].dispose(); }
+export function disposeFigure(f) { f.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
 
 const _a = V(), _b = V(), _c = V(), _d = V(), _mx = new THREE.Matrix4(), TMP = [V(), V(), V(), V(), V()];
 function lay(mesh, a, b) { _a.subVectors(b, a); const len = _a.length() || 1e-4; mesh.position.addVectors(a, b).multiplyScalar(0.5); mesh.scale.y = len; mesh.quaternion.setFromUnitVectors(UP, _a.divideScalar(len)); }
@@ -123,10 +147,13 @@ export function poseFigure(f, p, game, dt, myTurn) {
 
   // ---- pelvis: low enough for both feet to reach, lower in a lunge and on landing from the split step ----
   const thigh = 0.45 * k, shin = 0.45 * k, leg = thigh + shin - 0.02;
-  let hipH = 0.93 * k - 0.05 - 0.05 * Math.min(1, sp / 3) - 0.16 * f.lunge * (0.5 + 0.5 * f.low) - (splitOn && split > 0.08 ? 0.07 * Math.sin(Math.PI * (split - 0.08) / 0.32) : 0) - (w > 0.4 ? 0.06 * f.low * w : 0);
-  f.feet.forEach((ft, i) => { const s = i ? 1 : -1, d = Math.hypot(ft.x - (p.x + rx * 0.1 * s), ft.y - (p.y + ry * 0.1 * s)); hipH = Math.min(hipH, Math.sqrt(Math.max(0.2, leg * leg - d * d)) + 0.08 + ft.lift); });
+  // in a lunge the weight goes over the lead leg: the hips move towards that foot and drop, so the lead knee bends
+  // over the foot and the trailing leg straightens out behind
+  const lf = f.feet[f.lead], cx = p.x + 0.42 * f.lunge * (lf.x - p.x), cy = p.y + 0.42 * f.lunge * (lf.y - p.y);
+  let hipH = 0.93 * k - 0.05 - 0.05 * Math.min(1, sp / 3) - 0.24 * f.lunge * (0.55 + 0.45 * f.low) - (splitOn && split > 0.08 ? 0.07 * Math.sin(Math.PI * (split - 0.08) / 0.32) : 0) - (w > 0.4 ? 0.06 * f.low * w : 0);
+  f.feet.forEach((ft, i) => { const s = i ? 1 : -1, d = Math.hypot(ft.x - (cx + rx * 0.1 * s), ft.y - (cy + ry * 0.1 * s)); hipH = Math.min(hipH, Math.sqrt(Math.max(0.2, leg * leg - d * d)) + 0.08 + ft.lift); });
   f.hip = lerp(f.hip, Math.max(0.5 * k, hipH), 1 - Math.exp(-dt * 22));
-  J.pel.set(p.x, f.hip, p.y);
+  J.pel.set(cx, f.hip, cy);
 
   // ---- spine: leaning into the lunge and into a run ----
   if (hitAt && (w > 0 || lunging)) { J.W.set(hitAt.x - p.x, 0, hitAt.y - p.y); if (J.W.lengthSq() < 1e-4) J.W.copy(J.F); J.W.normalize(); } else J.W.copy(J.F);
@@ -174,11 +201,21 @@ export function poseFigure(f, p, game, dt, myTurn) {
     const s = i ? 1 : -1, ft = f.feet[i];
     J.hip[i].copy(J.pel).addScaledVector(Rv, 0.1 * s);
     J.an[i].set(ft.x, 0.08 + ft.lift, ft.y);
-    _c.subVectors(J.an[i], J.hip[i]); _c.y = 0; if (_c.lengthSq() > 1e-4) _c.normalize();
-    J.pole.copy(Fv).multiplyScalar(0.6).addScaledVector(_c, 0.9).addScaledVector(UP, 0.25).addScaledVector(Rv, 0.12 * s);
+    // a foot points where the body faces, toes a little out; the lead foot of a lunge points at the ball. A knee
+    // bends the way its foot points, never backwards
+    let ax = fx + rx * 0.22 * s, ay = fy + ry * 0.22 * s;
+    if (lunging && i === f.lead) { ax = hitAt.x - p.x; ay = hitAt.y - p.y; }
+    const al = Math.hypot(ax, ay) || 1, kd = 1 - Math.exp(-dt * 12);
+    ft.dx = lerp(ft.dx ?? fx, ax / al, kd); ft.dy = lerp(ft.dy ?? fy, ay / al, kd);
+    const dn = Math.hypot(ft.dx, ft.dy) || 1, tx2 = ft.dx / dn, ty2 = ft.dy / dn;
+    J.pole.set(tx2, 0.12, ty2).addScaledVector(Rv, 0.1 * s);
     bend(J.kn[i], J.hip[i], J.an[i], thigh, shin, J.pole);
-    lay(f.thigh[i], J.hip[i], J.kn[i]); lay(f.shin[i], J.kn[i], J.an[i]); f.knee[i].position.copy(J.kn[i]);
-    f.shoe[i].position.set(J.an[i].x + fx * 0.05, J.an[i].y - 0.04, J.an[i].z + fy * 0.05); f.shoe[i].rotation.set(0, f.yaw, 0);
+    // shorts to just past mid-thigh, rounded off at the hip; the bare thigh starts inside them, so no two ends share a plane
+    _c.lerpVectors(J.hip[i], J.kn[i], 0.58); lay(f.short[i], J.hip[i], _c); f.hipBall[i].position.copy(J.hip[i]);
+    _c.lerpVectors(J.hip[i], J.kn[i], 0.35); lay(f.thigh[i], _c, J.kn[i]);
+    lay(f.shin[i], J.kn[i], J.an[i]); f.knee[i].position.copy(J.kn[i]);
+    _c.lerpVectors(J.kn[i], J.an[i], 0.7); lay(f.sock[i], _c, J.an[i]);
+    f.shoe[i].position.set(J.an[i].x + tx2 * 0.05, J.an[i].y - 0.04, J.an[i].z + ty2 * 0.05); f.shoe[i].rotation.set(0, Math.atan2(-tx2, -ty2), 0);
     lay(f.upper[i], J.sh[i], J.el[i]); lay(f.fore[i], J.el[i], J.ha[i]); f.elbow[i].position.copy(J.el[i]); f.hand[i].position.copy(J.ha[i]);
   }
   // ---- trunk, head, racket, shadow ----

@@ -6,7 +6,9 @@ Squash against the computer on a full-size court, in three.js. Swipe (or hold a 
 
 ## Playing
 
-Two of the professionals play each other behind the menu. Pick an opponent (a club player, a county player, a tour professional, or one of eight named players), who you play as (yourself, or one of the eight), a match length, the tin (48 cm, or the tour's 43 cm) and press Play.
+Two of the professionals play each other behind the menu. The menu is small enough for a phone, upright or on its side: an opponent and who you play as (yourself, or one of the eight), each a face with arrows either side to step through them and a name that opens a dropdown; a match length; Play. The rest is under Options: the touch profile, the racket (a modern teardrop, or the old round head on a long shaft), whether your feet are run for you, the markers, and the tin (48 cm, or the tour's 43 cm).
+
+![](shot_phone_menu.png)
 
 Your player is on the left of the scoreboard. By default it runs for you: the **blue ring** on the floor is where it is heading, the **orange ring** is where the ball bounces next, and a **ring closes on the ball** as it comes into reach. Swing as that ring turns green (the last 0.18 s). Swing earlier and the stroke is still played for you at the right moment, but a little loose, and the shot line says "early". Swing late and you take the ball wherever it has got to. After each stroke the foot of the screen names it, with its speed and how it came out: Perfect, Good, Loose or Scrambled.
 
@@ -22,11 +24,22 @@ Your player is on the left of the scoreboard. By default it runs for you: the **
 | Serve | swipe up; tap the other box first to change box | `S` hard, `A` lob; `←` `→` first to change box |
 | Let, please | the Let button, when it shows | `F` |
 
+Options › Touch picks one of three touch profiles; sideways is the boast and a lean picks the side in all of them:
+
+| | Classic | Reverse | High-low |
+|---|---|---|---|
+| Drive | swipe up | swipe down | fast swipe up |
+| Drop | short swipe up | short swipe down | short swipe up |
+| Kill | very fast swipe up | very fast swipe down | swipe down |
+| Lob | swipe down | swipe up | slow swipe up |
+
+Reverse is Classic upside down. High-low follows the ball: up goes to the front wall (fast a drive, slow a lob, short a drop) and down is the kill.
+
 `P` pauses, `C` changes camera (behind the glass, or high), `M` mutes, `T` hides the markers. "I do it" in the menu turns the help off: then nothing moves you but the arrows and taps, you clear your own shots, and you ask for your own lets.
 
 Legs are the bar under each name. Running empties it, more the longer the rally goes on; tired players are slower and looser. Most of it comes back between points, and the hatched part only at the break between games.
 
-URL options: `?opp=club|county|pro|farag|coll|ashour|gawad|matthew|willstrop|elias|gaultier`, `?self=you|farag|…`, `?assist=0`, `?demo=farag,coll` (who plays behind the menu), `?bestOf=1|3|5`, `?tin=0.43`, `?cam=high`, `?seed=7`, `?play` (skip the menu), `?server=0|1`, `?pause` (step it by hand through `__squash.step(n)`).
+URL options: `?opp=club|county|pro|farag|coll|ashour|gawad|matthew|willstrop|elias|gaultier`, `?self=you|farag|…`, `?assist=0`, `?swipe=classic|reverse|highlow`, `?racket=classic`, `?demo=farag,coll` (who plays behind the menu), `?bestOf=1|3|5`, `?tin=0.43`, `?cam=high`, `?seed=7`, `?play` (skip the menu), `?server=0|1`, `?pause` (step it by hand through `__squash.step(n)`).
 
 ## Lets and strokes
 
@@ -132,7 +145,7 @@ The lines are geometry, not texture, so they are exact at any zoom. A ball touch
 - `game.js`: the match in fixed steps of 1/240 s, with no drawing in it. How loose a stroke comes out is the sum of stretch, running speed, tired legs, the incoming pace, a ball on a wall and the player's own level, less a bonus for a swing timed inside the green; looseness moves the ball off the side wall, lifts it over the tin, takes a length short and widens the scatter. A hurried arrival (less than 0.3 s in hand) costs tightness too, which is how pressure ends rallies. Players accelerate at 5.2 to 7.8 m/s² up to 4.2 to 5.2 m/s.
 - `interference.js`: Rules 8 and 9 as above: the geometry of access, swing and front wall, whether a flight would hit a player, and the referee's decision as a function of what was seen.
 - `players.js`: the profiles.
-- `figure.js`: the jointed player (two-bone IK for legs and arms, planted feet, split step, lunge, swing).
+- `figure.js`: the jointed player (two-bone IK for legs and arms, planted feet, split step, lunge, swing). A knee bends the way its foot points, and in a lunge the hips go over the lead foot. The racket is a teardrop with an open throat, 686 mm; the old round head is kept as an option.
 - `view.js`: the court, the two figures, the ball drawn at least seven pixels wide with a halo and a shadow, the markers, fading marks on the front wall, and a camera pulled back until the whole court fits whatever the screen's shape.
 - `audio.js`: racket, plaster, floor, tin and shoes, synthesised, in a short bright room; the marker's calls are spoken.
 
@@ -149,7 +162,7 @@ The lines are geometry, not texture, so they are exact at any zoom. A ball touch
 ## Checks
 
 - `node --test squash.test.js interference.test.js`: 28 tests. The court's numbers, the bounce test and restitution at pace, the ball staying in the court, backspin, strokes landing where they are aimed, every call the marker makes, the scoring to a match ball; then Rule 8 line by line and Rule 9, the fan, the swing space and access as geometry, staged positions (a loose ball with the opponent in front is a stroke; a swing with no room is a stroke; a crowded one is a let if they are clearing and a stroke if they are standing there, and the let is replayed from the same box; asking with nothing in the way loses the rally; a held-up computer asks for itself and gets a let; a ball that hits the opponent on its way to the front wall is a stroke), two bodies never closer than 0.56 m over a whole game, the profiles complete, and professionals beating the club player.
-- `node smoke.js`: 36 checks in headless Chromium over CDP (`cdp.js`, no dependencies), on a server bound to 127.0.0.1. Besides the first version's (no console errors, the court on screen at three sizes, keys, swipes, taps, a serve, a whole game, the menu, the demo, the precache list): the roster and a profile card, a match as Willstrop against Farag, `F` with nothing in the way losing the rally, a swing with the opponent in it stopped and given as a stroke with its rule on screen, a professional 1.1 m from the ball with the lead foot 0.5 m from it and the trailing foot behind, side on, and the two players never through each other. It writes the `shot_*.png` here.
+- `node smoke.js`: 46 checks in headless Chromium over CDP (`cdp.js`, no dependencies), on a server bound to 127.0.0.1. Besides the first version's (no console errors, the court on screen at three sizes, keys, swipes, taps, a serve, a whole game, the menu, the demo, the precache list): the roster and a profile card, a match as Willstrop against Farag, `F` with nothing in the way losing the rally, a swing with the opponent in it stopped and given as a stroke with its rule on screen, a professional 1.1 m from the ball with the lead foot 0.5 m from it and the trailing foot behind, side on, the two players never through each other, the menu on screen whole with nothing to scroll at 390 x 844, 844 x 390 and 360 x 640, the arrows and the dropdown choosing players, the three touch profiles, and the racket option. It writes the `shot_*.png` here.
 - `node tools/sim.mjs farag,coll 5`: any two profiles against each other, headless, with how rallies end (each rule that was applied, counted), and how the players moved. `human` as the first name plays through `swing()` with perfect timing (`EARLY=0.4` for a person who always swings too soon). As it stands: club against club averages 5 shots a rally, county 8, tour professional 19 (27 s); the perfect timer beats the club player 11-0 and the county player about 11-4, and loses to the professional about 4-11; the early swinger still beats the county player about 11-4.
 - `node tools/league.mjs 6`: every professional against every other, one process a pairing.
 - `node tools/track_stats.mjs <dir> <label>`: the movement numbers from tracked video.
