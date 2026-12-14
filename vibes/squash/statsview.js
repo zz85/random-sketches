@@ -40,24 +40,43 @@ export function drawCoverage(cv, rec, id, col) {
   if (max > 0) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const v = h[j * NX + i]; if (v > 0) { g.globalAlpha = 0.12 + 0.83 * Math.pow(v / max, 0.55); g.fillRect(i * CELL, j * CELL, CELL, Math.min(CELL, L - j * CELL)); } }
   g.globalAlpha = 1;
 }
-// Rallies player `id` lost. For one lost to a second bounce, three moments: the player when the ball was struck,
-// at its first bounce and at its second (dots small to large, joined by their run), the first bounce (a ring) and
-// the second (a cross), and a line for the gap that was left. A rally lost to the tin or out is a white dot where
-// it was played from; a referee's decision is a square. `pick` draws one rally alone. Returns the rallies drawn from.
-export function drawEnds(cv, rec, id, col, pick = -1, ball = '#15171a') {
-  const g = fit(cv, W, L), list = rec.ends.filter((e) => e.winner === 1 - id);
+// What a floor of lost rallies draws, by key: the loser (l) and the winner (w) at the strike (s), the first
+// bounce (b) and the second (e), where the winning ball was struck (bs), the ball's two bounces, and the gap the loser left. PRESETS name some sets.
+export const SHOW = [['ls', 'Loser at strike'], ['lb', 'Loser at 1st bounce'], ['le', 'Loser at 2nd bounce'], ['ws', 'Winner at strike'], ['wb', 'Winner at 1st bounce'], ['we', 'Winner at 2nd bounce'], ['bs', 'Ball at strike'], ['ball', 'Ball bounces'], ['gap', 'Gap left']];
+export const PRESETS = {
+  all: { label: 'Everything', show: SHOW.map(([k]) => k) },
+  strike: { label: 'Strike and bounces', show: ['ls', 'lb', 'le', 'ws', 'bs', 'ball', 'gap'] },
+  bounce: { label: 'Bounce and end', show: ['lb', 'le', 'ball', 'gap'] },
+  end: { label: 'End only', show: ['le', 'ball'] },
+};
+// Rallies player `id` lost. For one lost to a second bounce, up to three moments of each player: the loser as
+// filled dots, the winner as rings, small to large for the strike, the first bounce and the second, each joined
+// by its run; the ball's first bounce (a ring) and second (a cross), and a line for the gap the loser left. `show`
+// picks which (see SHOW). A rally lost to the tin or out is a white dot where it was played from; a referee's
+// decision is a square. `pick` draws one rally alone. Returns the rallies drawn from.
+export function drawEnds(cv, rec, id, col, pick = -1, show = PRESETS.strike.show, other = '#555', ball = '#15171a') {
+  const g = fit(cv, W, L), list = rec.ends.filter((e) => e.winner === 1 - id), on = new Set(show);
   floor(g);
+  // one player's moments: dots (or rings) small to large, joined by their run
+  const moments = (pts, c, ring) => {
+    const shown = pts.filter((q) => q.p && on.has(q.k));
+    if (shown.length > 1) { g.strokeStyle = c; g.lineWidth = ring ? 0.03 : 0.05; g.globalAlpha = 0.75; if (ring) g.setLineDash([0.1, 0.07]); g.beginPath(); shown.forEach((q, n) => (n ? g.lineTo(q.p[0], q.p[1]) : g.moveTo(q.p[0], q.p[1]))); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
+    for (const q of shown) ring ? dot(g, q.p[0], q.p[1], q.r, 'rgba(255,255,255,0.85)', c, 0.04) : dot(g, q.p[0], q.p[1], q.r, c, 'rgba(0,0,0,0.4)', q.r > 0.1 ? 0.02 : 0.015);
+  };
   list.forEach((e, k) => {
     if (pick >= 0 && k !== pick) return;
     const [x, y] = e.pos[id];
     if (e.call === 'Not up' && e.at && e.at.s !== 'player') {
-      const a = e.last && e.last.pos ? e.last.pos[id] : null, b = e.first && e.first.pos ? e.first.pos[id] : null;
-      g.strokeStyle = 'rgba(0,0,0,0.3)'; g.lineWidth = 0.025; g.beginPath(); g.moveTo(x, y); g.lineTo(e.at.x, e.at.y); g.stroke();          // the gap
-      if (e.first) { g.strokeStyle = ball; g.lineWidth = 0.02; g.setLineDash([0.08, 0.08]); g.beginPath(); g.moveTo(e.first.x, e.first.y); g.lineTo(e.at.x, e.at.y); g.stroke(); g.setLineDash([]); dot(g, e.first.x, e.first.y, 0.075, null, ball, 0.035); }
-      g.strokeStyle = col; g.lineWidth = 0.05; g.globalAlpha = 0.75; g.beginPath(); const pts = [a, b, [x, y]].filter(Boolean); pts.forEach((q, n) => (n ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.stroke(); g.globalAlpha = 1;
-      if (a) dot(g, a[0], a[1], 0.06, col, 'rgba(0,0,0,0.4)', 0.015);
-      if (b) dot(g, b[0], b[1], 0.09, col, 'rgba(0,0,0,0.4)', 0.015);
-      cross(g, e.at.x, e.at.y, 0.1, ball); dot(g, x, y, 0.13, col, 'rgba(0,0,0,0.45)', 0.02);
+      const at = (o, i) => (o && o.pos ? o.pos[i] : null);
+      if (on.has('gap')) { g.strokeStyle = 'rgba(0,0,0,0.3)'; g.lineWidth = 0.025; g.beginPath(); g.moveTo(x, y); g.lineTo(e.at.x, e.at.y); g.stroke(); }
+      if (on.has('ball') && e.first) { g.strokeStyle = ball; g.lineWidth = 0.02; g.setLineDash([0.08, 0.08]); g.beginPath(); g.moveTo(e.first.x, e.first.y); g.lineTo(e.at.x, e.at.y); g.stroke(); g.setLineDash([]); dot(g, e.first.x, e.first.y, 0.075, null, ball, 0.035); }
+      if (on.has('bs') && e.last) {      // where the winning ball was struck: a small solid ball, dashed on to its first bounce
+        const to = e.first || e.at; g.strokeStyle = ball; g.lineWidth = 0.02; g.setLineDash([0.04, 0.08]); g.beginPath(); g.moveTo(e.last.x, e.last.y); g.lineTo(to.x, to.y); g.stroke(); g.setLineDash([]);
+        dot(g, e.last.x, e.last.y, 0.055, ball, '#fff', 0.02);
+      }
+      moments([{ k: 'ws', p: at(e.last, 1 - id), r: 0.06 }, { k: 'wb', p: at(e.first, 1 - id), r: 0.085 }, { k: 'we', p: e.pos[1 - id], r: 0.11 }], other, true);
+      moments([{ k: 'ls', p: at(e.last, id), r: 0.06 }, { k: 'lb', p: at(e.first, id), r: 0.09 }, { k: 'le', p: [x, y], r: 0.13 }], col, false);
+      if (on.has('ball')) cross(g, e.at.x, e.at.y, 0.1, ball);
     } else if (e.rule) { g.strokeStyle = col; g.lineWidth = 0.05; g.strokeRect(x - 0.12, y - 0.12, 0.24, 0.24); } else if (e.last && e.last.player === id) dot(g, e.last.x, e.last.y, 0.11, '#fff', col, 0.05);
   });
   return list;

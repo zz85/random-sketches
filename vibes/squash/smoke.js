@@ -112,6 +112,14 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('and fits a phone, scrolling inside its card', await ev(`(() => { const c = document.querySelector('#stats .card').getBoundingClientRect(), w = document.getElementById('stWall').getBoundingClientRect(); return c.top >= 0 && c.bottom <= innerHeight && c.right <= innerWidth && w.width > 250 && w.width < 390; })()`));
     await shot('phone_stats');
     await ev(`document.querySelector('#stats .card').scrollTop = 1e5`); await sleep(100); await shot('phone_stats_court');
+    // what the rally floors draw: presets and chips, remembered
+    const marks = `(() => { let n = 0; for (const id of ['stEnd0', 'stEnd1']) { const c = document.getElementById(id), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 226) + Math.abs(d[i + 1] - 196) + Math.abs(d[i + 2] - 146) > 60) n++; } return n; })()`;
+    const pick = (v) => ev(`(() => { const s = document.getElementById('stPreset'); s.value = '${v}'; s.dispatchEvent(new Event('change')); })()`);
+    await pick('all'); const mAll = await ev(marks); await pick('end'); const mEnd = await ev(marks);
+    await ev(`document.querySelector('#stChips [data-k="bs"]').click()`); const mWs = await ev(marks);
+    const sv = await ev(`({ show: JSON.parse(localStorage.getItem('squash')).endShow, preset: document.getElementById('stPreset').value, on: document.querySelectorAll('#stChips .on').length })`);
+    check('the rally floors draw what is chosen: everything, end only, the strike point added (custom), remembered', mAll > mEnd && mWs > mEnd && sv.show.join() === 'le,ball,bs' && sv.preset === '' && sv.on === 3, JSON.stringify({ mAll, mEnd, mWs, sv }));
+    await pick('strike');
     await ev(`(() => { const c = document.getElementById('stEnd1'); c.click(); c.click(); document.querySelector('#stats .card').scrollTop = 1e5; })()`); await sleep(100); await shot('phone_stats_one');
     await size(1280, 800, false); await ev(`dispatchEvent(new Event('resize')); document.getElementById('bStatsBack').click()`);
     check('Back returns to the result', await ev(`!document.getElementById('stats').classList.contains('show') && document.getElementById('menu').classList.contains('show')`));

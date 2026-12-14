@@ -4,12 +4,13 @@ import { PLAYERS, OPPONENTS, SELVES, profile, bars } from './players.js';
 import { View } from './view.js';
 import { Sound } from './audio.js';
 import { W } from './court.js';
-import { drawWall, drawCoverage, drawEnds } from './statsview.js';
+import { drawWall, drawCoverage, drawEnds, SHOW, PRESETS } from './statsview.js';
 
 const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const store = (() => { try { return JSON.parse(localStorage.getItem('squash') || '{}'); } catch (e) { return {}; } })();
-const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', dive: true, ...store };
+const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', dive: true, endShow: PRESETS.strike.show, ...store };
+if (!Array.isArray(opts.endShow)) opts.endShow = PRESETS.strike.show;
 if (q.has('level')) opts.opp = q.get('level');
 for (const k of ['opp', 'self', 'cam']) if (q.has(k)) opts[k] = q.get(k);
 opts.opp = profile(opts.opp).id; opts.self = SELVES.includes(opts.self) ? opts.self : 'you';
@@ -314,14 +315,23 @@ function drawStats() {
   drawWall($('stWall'), rec, game.o.tin, cols);
   drawCoverage($('stCov0'), rec, 0, cols[0]); drawCoverage($('stCov1'), rec, 1, cols[1]);
   for (const id of [0, 1]) {
-    const list = drawEnds($(`stEnd${id}`), rec, id, cols[id], endPick[id]), e = list[endPick[id]], mine = id === 0 ? 'your' : `${names[id]}'s`, theirs = id === 0 ? `${names[1]}'s` : 'your';
+    const list = drawEnds($(`stEnd${id}`), rec, id, cols[id], endPick[id], opts.endShow, cols[1 - id]), e = list[endPick[id]], mine = id === 0 ? 'your' : `${names[id]}'s`, theirs = id === 0 ? `${names[1]}'s` : 'your';
     $(`stE${id}`).textContent = !list.length ? '· none' : !e ? `· all ${list.length}` : `· ${endPick[id] + 1} of ${list.length}: ` + (e.rule ? `${e.call.toLowerCase()} (Rule ${e.rule})` : e.call === 'Not up' ? `beaten by ${theirs} ${e.last.name.toLowerCase()}, shot ${e.shots}` : `${mine} ${e.last.name.toLowerCase()} was ${e.call === 'Fault' ? 'a fault' : e.call.toLowerCase()}`);
   }
 }
+// what the floors of lost rallies draw: a preset, or any mix of the chips; remembered
+function syncShow() {
+  const cur = opts.endShow.slice().sort().join(), match = Object.keys(PRESETS).find((k) => PRESETS[k].show.slice().sort().join() === cur);
+  $('stPreset').innerHTML = Object.entries(PRESETS).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join('') + (match ? '' : '<option value="" selected>Custom</option>');
+  if (match) $('stPreset').value = match;
+  $('stChips').innerHTML = SHOW.map(([k, label]) => `<button type="button" data-k="${k}" aria-pressed="${opts.endShow.includes(k)}" class="${opts.endShow.includes(k) ? 'on' : ''}">${label}</button>`).join('');
+}
+$('stPreset').addEventListener('change', (e) => { if (PRESETS[e.target.value]) { opts.endShow = PRESETS[e.target.value].show.slice(); save(); syncShow(); drawStats(); } });
+$('stChips').addEventListener('click', (e) => { const k = e.target.dataset && e.target.dataset.k; if (!k) return; opts.endShow = opts.endShow.includes(k) ? opts.endShow.filter((x) => x !== k) : [...opts.endShow, k]; save(); syncShow(); drawStats(); });
 // a tap on a floor of lost rallies steps through them: all, the first, the second ... and round to all
 const endPick = [-1, -1];
 for (const id of [0, 1]) $(`stEnd${id}`).addEventListener('click', () => { const n = game.rec.ends.filter((e) => e.winner === 1 - id).length; endPick[id] = endPick[id] + 1 >= n ? -1 : endPick[id] + 1; drawStats(); });
-$('bStats').addEventListener('click', () => { endPick[0] = endPick[1] = -1; $('stats').classList.add('show'); drawStats(); });
+$('bStats').addEventListener('click', () => { endPick[0] = endPick[1] = -1; syncShow(); $('stats').classList.add('show'); drawStats(); });
 $('bStatsBack').addEventListener('click', () => $('stats').classList.remove('show'));
 addEventListener('resize', () => { if ($('stats').classList.contains('show')) drawStats(); });
 $('bResume').addEventListener('click', () => pause(false));
