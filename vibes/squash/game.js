@@ -324,29 +324,7 @@ export class Game {
     // Rule 8.9: is there room to swing?
     const sw = swingSpace(N, c, p);
     if (sw) return this.askLet(p.id, 'swing', { prevented: sw === 2, atBall: true });
-    const intent = q.bot ? (p.think && p.think.best) || { kind: 'drive', side: 'S', pace: 0.5 } : q;
-    const stretch = stretchOf(p, b), dive = !!(p.plan && p.plan.dive) && stretch > 1, v = Math.hypot(p.vx, p.vy), sideGap = Math.min(b.x, W - b.x), backGap = L - b.y;
-    // how loose the reply comes out: stretched or cramped, on the run, on tired legs, dug off a wall, or hurried by pace
-    let loose = p.st.lungeCost * stretch + 0.25 * (v / p.st.vmax) ** 2 + 0.5 * (1 - p.legs) ** 2 + p.st.loose + 0.2 * p.st.overrun + 0.01 * speedOf(b)
-      + (sideGap < 0.3 ? 0.5 * (1 - sideGap / 0.3) : 0) + (backGap < 0.5 ? 0.35 * (1 - backGap / 0.5) : 0)
-      // hurried: got there with nothing in hand, so the racket is late and the feet are not set
-      + (p.plan ? 0.5 * clamp((0.3 - p.plan.slack) / 0.3, 0, 1) : 0.3);
-    // timing: a swing started as the ball arrives is the player's own; one made early is played for them, never perfectly
-    if (dive) loose = Math.max(loose, 1);
-    let timed = false;
-    if (!q.bot) { if (this.t - p.queuedAt <= 0.18) { loose -= 0.12; timed = true; } else loose += 0.1; }
-    const near = c.x < W / 2 ? 'L' : 'R';
-    const side = intent.side === 'L' || intent.side === 'R' ? intent.side : near;
-    let kind = intent.kind;
-    if (kind === 'kill' && c.z < 0.25) kind = 'drive';
-    const spec = tighten(stroke(kind, side, intent.pace ?? 0.5, c), p.st.err);
-    if (intent.wall && !spec.via) { spec.wall = { x: clamp(intent.wall.x, 0.15, W - 0.15), z: clamp(intent.wall.z, this.o.tin + 0.06, FRONT_OUT - 0.15) }; spec.via = null; spec.fixed = true; delete spec.land; }
-    if (spec.land) {
-      if (intent.x != null) spec.land.x = clamp(intent.x, 0.2, W - 0.2);
-      if (intent.depth != null) spec.land.y = clamp(intent.depth, 0.6, L - 0.6);
-    }
-    const o = { loose, volley: this.rally.floor === 0, timed, stretch };
-    const shot = this.aim(p, c, spec, o);
+    const { spec, o, shot, stretch, dive } = this.shape(p, q, c, p.queuedAt);
     // Rule 8.11: is the front wall open to this shot?
     const hit = flightHits(c, shot.sol, N, !!spec.via);
     if (hit) return this.askLet(p.id, 'front', { wouldHit: hit, atBall: true });
@@ -360,6 +338,57 @@ export class Game {
       this.stats.dives = (this.stats.dives || 0) + 1; this.last.dive = true;
       this.emit({ type: 'dive', player: p.id });
     }
+  }
+
+  // A stroke as it will leave the racket: the spec for the intent, how loose the player's position makes it, and
+  // the solved launch. Nothing is changed and no dice are thrown, so it serves the preview as well as the shot.
+  // `ahead`: the ball is still on its way to c, and the player to it; they are judged as they will be when it gets there.
+  shape(p, q, c, queuedAt, ahead = false) {
+    const intent = q.bot ? (p.think && p.think.best) || { kind: 'drive', side: 'S', pace: 0.5 } : q;
+    const b = this.ball, stretch = ahead ? (p.plan.dive ? 1.1 : p.plan.lunge) : stretchOf(p, c), dive = !!(p.plan && p.plan.dive) && stretch > 1, v = ahead ? 0 : Math.hypot(p.vx, p.vy), sideGap = Math.min(c.x, W - c.x), backGap = L - c.y;
+    // how loose the reply comes out: stretched or cramped, on the run, on tired legs, dug off a wall, or hurried by pace
+    let loose = p.st.lungeCost * stretch + 0.25 * (v / p.st.vmax) ** 2 + 0.5 * (1 - p.legs) ** 2 + p.st.loose + 0.2 * p.st.overrun + 0.01 * speedOf(b)
+      + (sideGap < 0.3 ? 0.5 * (1 - sideGap / 0.3) : 0) + (backGap < 0.5 ? 0.35 * (1 - backGap / 0.5) : 0)
+      // hurried: got there with nothing in hand, so the racket is late and the feet are not set
+      + (p.plan ? 0.5 * clamp((0.3 - p.plan.slack) / 0.3, 0, 1) : 0.3);
+    // timing: a swing started as the ball arrives is the player's own; one made early is played for them, never perfectly
+    if (dive) loose = Math.max(loose, 1);
+    let timed = false;
+    if (!q.bot) { if ((ahead ? p.plan.t : this.t) - queuedAt <= 0.18) { loose -= 0.12; timed = true; } else loose += 0.1; }
+    const near = c.x < W / 2 ? 'L' : 'R';
+    const side = intent.side === 'L' || intent.side === 'R' ? intent.side : near;
+    let kind = intent.kind;
+    if (kind === 'kill' && c.z < 0.25) kind = 'drive';
+    const spec = tighten(stroke(kind, side, intent.pace ?? 0.5, c), p.st.err);
+    if (intent.wall && !spec.via) { spec.wall = { x: clamp(intent.wall.x, 0.15, W - 0.15), z: clamp(intent.wall.z, this.o.tin + 0.06, FRONT_OUT - 0.15) }; spec.via = null; spec.fixed = true; delete spec.land; }
+    if (spec.land) {
+      if (intent.x != null) spec.land.x = clamp(intent.x, 0.2, W - 0.2);
+      if (intent.depth != null) spec.land.y = clamp(intent.depth, 0.6, L - 0.6);
+    }
+    const o = { loose, volley: this.rally.floor === 0, timed, stretch };
+    const shot = this.aim(p, c, spec, o);
+    return { spec, o, shot, stretch, dive };
+  }
+
+  // The flight an intent would have if it were played now, for drawing: pts [[x, y, z], ...] every 12 cm with
+  // the corners exact, `wall` where it meets the front wall, `land` its first bounce after that, `good` whether it
+  // is up and in, and its name. The racket's scatter is not in it.
+  preview(id, intent, timed = true) {
+    // a swing made early stops the game before the ball arrives: the shot is shown from where it will be played
+    const p = this.players[id], b = this.ball, ahead = !!p.plan && p.plan.t > this.t + 0.02 && !this.canHit(p), c = ahead ? { ...p.plan.c } : { x: b.x, y: b.y, z: b.z };
+    const { spec, shot } = this.shape(p, intent, c, timed ? this.t : -9, ahead), sol = shot.sol;
+    const ball = launch(c, sol.a, sol.b, sol.speed, sol.cut), r = new Rally(this.o.tin), pts = [[c.x, c.y, c.z]], ev = [];
+    r.hit(id);
+    let wall = null, land = null, last = pts[0];
+    for (let i = 0; i < 240 * 4 && !r.over && !ball.rolling; i++) {
+      ev.length = 0; stepBall(ball, DT, ev);
+      for (const e of ev) {
+        r.onEvent(e); pts.push(last = [e.x, e.y, e.z]);
+        if (e.s === 'front' && !wall) wall = { x: e.x, z: e.z }; else if (e.s === 'floor' && wall && !land) land = { x: e.x, y: e.y, n: pts.length };
+      }
+      if (Math.hypot(ball.x - last[0], ball.y - last[1], ball.z - last[2]) >= 0.12) pts.push(last = [ball.x, ball.y, ball.z]);
+    }
+    return { pts, wall, land, good: !(r.over && r.over.winner !== id), call: r.over ? r.over.call : null, kind: spec.kind, name: shotName(spec.kind, c, sol.land, ahead ? p.plan.volley : this.rally.floor === 0), from: c };
   }
 
   // solve the launch for a stroke, spoiled by as much as the player was in trouble

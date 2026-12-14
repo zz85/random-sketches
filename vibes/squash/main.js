@@ -129,12 +129,26 @@ function fire(kind, side, pace) {
 let aim = null;
 function beginAim(timed) {
   if (aim) return;
-  aim = { timed }; charge = null; down = null;
-  hint(coarse ? 'Tap a target: front wall, floor, or a side wall for a boast' : 'Click a target (front wall, floor, side wall for a boast) or press S D A W E', 600);
+  aim = { timed, key: '' }; charge = null; down = null;
+  hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : 'Point at the front wall, the floor, or a side wall for a boast, and click. Or press S D A W E', 600);
+  if (!coarse && aimAt) showAim(aimAt.x, aimAt.y);
+}
+// while aiming, the shot under the pointer is flown ahead and drawn
+let aimAt = null;
+function showAim(x, y) {
+  aimAt = { x, y };
+  if (!aim) return;
+  const k = view.pick(x, y), key = k ? `${k.s}:${Math.round(k.x * 25)}:${Math.round(k.y * 25)}:${Math.round(k.z * 25)}` : '';
+  if (key === aim.key) return;
+  aim.key = key;
+  if (!k) return view.setPath(null);
+  const pv = aim.pv = game.preview(0, targetIntent(k), aim.timed);
+  view.setPath(pv);
+  hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`} · ${coarse ? 'let go' : 'click'} to play it`, 600);
 }
 function finishAim(intent) {
   if (!aim.timed) intent.untimed = true;
-  aim = null; hint('', 0);
+  aim = null; hint('', 0); view.setPath(null);
   game.swing(0, intent);
 }
 // a picked point as a stroke: a spot on the front wall (high a lob, just over the tin a kill), where the ball
@@ -205,7 +219,8 @@ export function readSwipe(dx, dy, secs, size, profile = 'classic') {
 }
 let down = null;
 const cv = $('c');
-cv.addEventListener('pointerdown', (e) => { sound.wake(); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
+cv.addEventListener('pointermove', (e) => showAim(e.clientX, e.clientY));
+cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
 cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
   const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
@@ -307,6 +322,7 @@ function hud(dt) {
   $('bLet').classList.toggle('show', offer);
   if (offer && !letHinted) { letHinted = true; hint(coarse ? 'Held up? Tap Let, please' : 'Held up? Press F to ask for a let', 5); }
   document.body.classList.toggle('aiming', !!aim);
+  if (!aim && view.pathOn) view.setPath(null);
   $('power').classList.toggle('show', !!charge && playing());
   if (charge) $('power').firstElementChild.style.width = `${Math.round(paceOf(charge) * 100)}%`;
 }

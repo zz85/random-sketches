@@ -203,3 +203,33 @@ test('a target on the front wall is where the ball goes; a swing made for the pl
   let hit = null; for (let i = 0; i < 240 && !hit; i++) { g.step(); hit = g.events.find((e) => e.type === 'bounce'); }
   assert.equal(hit.s, 'front'); assert.ok(Math.abs(hit.x - 1.5) < 0.6 && Math.abs(hit.z - 2.0) < 0.6, `hit the wall at ${hit.x.toFixed(2)}, ${hit.z.toFixed(2)}`);
 });
+
+test('preview: the flight of a shot before it is played, and nothing is touched', () => {
+  const g = stage({ x: 3.2, y: 6.5, z: 0.6 }, { x: 4.2, y: 6.8 }, { x: 1.0, y: 8.6 });
+  const before = JSON.stringify([g.ball, g.rally, g.players[0].legs, g.t, g.events.length]), r0 = g.rnd(); g.rnd = (() => { let a = 0; return () => (a += 0.37) % 1; })();
+  const pv = g.preview(0, { kind: 'drive', side: 'S', pace: 0.6, wall: { x: 1.5, z: 2.0 } }, false);
+  assert.equal(JSON.stringify([g.ball, g.rally, g.players[0].legs, g.t, g.events.length]), before, 'the game is as it was');
+  assert.ok(Number.isFinite(r0) && Math.abs(g.rnd() - 0.37) < 1e-9, 'and no dice were thrown');
+  assert.deepEqual(pv.pts[0], [3.2, 6.5, 0.6]); assert.ok(pv.pts.length > 40 && pv.pts.every((q) => q.every(Number.isFinite)));
+  assert.ok(Math.abs(pv.wall.x - 1.5) < 0.1 && Math.abs(pv.wall.z - 2.0) < 0.35, `front wall at ${pv.wall.x.toFixed(2)}, ${pv.wall.z.toFixed(2)}`);
+  assert.ok(pv.good && pv.land && pv.land.y > 3 && pv.kind === 'drive' && /ross-court|rive/.test(pv.name), pv.name);
+  for (let i = 1; i < pv.pts.length; i++) assert.ok(Math.hypot(...pv.pts[i].map((v, k) => v - pv.pts[i - 1][k])) < 0.3, 'no gaps in the line');
+  // a floor target lands there; a side wall is a boast, by that wall
+  const fl = g.preview(0, { kind: 'drive', side: 'R', pace: 0.6, x: 5.9, depth: 7.5 });
+  assert.ok(Math.hypot(fl.land.x - 5.9, fl.land.y - 7.5) < 0.9, `landed ${fl.land.x.toFixed(2)}, ${fl.land.y.toFixed(2)}`);
+  const bo = g.preview(0, { kind: 'boast', side: 'R', pace: 0.5 });
+  assert.equal(bo.kind, 'boast'); assert.ok(bo.pts.some((q) => q[0] > 6.37) && bo.wall, 'by the right wall to the front');
+  // and the shot then played goes where the preview said, give or take the racket's scatter
+  g.swing(0, { kind: 'drive', side: 'S', pace: 0.6, wall: { x: 1.5, z: 2.0 }, untimed: true }); g.playShot(g.players[0]);
+  let hit = null; for (let i = 0; i < 240 && !hit; i++) { g.step(); hit = g.events.find((e) => e.type === 'bounce'); }
+  assert.ok(Math.hypot(hit.x - pv.wall.x, hit.z - pv.wall.z) < 0.6);
+});
+
+test('preview: a swing made early is shown from where the ball will be played', () => {
+  const g = stage({ x: 5.6, y: 1.5, z: 1.3, vx: 0.2, vy: 11, vz: 1.5 }, { x: 4.6, y: 7.2 }, { x: 2.5, y: 5.0 });
+  g.control(g.players[0], true);
+  const plan = g.players[0].plan;
+  assert.ok(plan && plan.t - g.t > 0.2, 'the ball is still on its way');
+  const pv = g.preview(0, { kind: 'drive', side: 'S', pace: 0.6 });
+  assert.deepEqual(pv.pts[0], [plan.c.x, plan.c.y, plan.c.z]); assert.ok(pv.good && pv.wall);
+});

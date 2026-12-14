@@ -135,6 +135,12 @@ export class View {
     // marks the ball leaves on the front wall, fading
     this.marks = Array.from({ length: 24 }, () => { const m = new THREE.Mesh(new THREE.CircleGeometry(0.035, 12), basic({ color: 0x2a2c33, transparent: true, opacity: 0, depthWrite: false })); m.position.z = 0.006; this.scene.add(m); return m; });
     this.markI = 0;
+    // the path of a shot being aimed: a dotted line, a ring where it meets the front wall and one where it lands
+    this.pathDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.026, 8, 6), basic({ color: 0xffd84a, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false }), 500);
+    this.pathDots.renderOrder = 4; this.pathDots.frustumCulled = false; this.pathDots.visible = false; this.scene.add(this.pathDots);
+    this.pathWall = ring(0xffd84a, 0.09, 0.14); this.pathWall.material.depthTest = false; this.pathWall.renderOrder = 4;
+    this.pathLand = ring(0xffd84a, 0.16, 0.23); this.pathLand.rotation.x = -Math.PI / 2; this.pathLand.material.depthTest = false; this.pathLand.renderOrder = 4;
+    this.pathOn = false;
     this.mode = 'behind';
     this.ray = new THREE.Raycaster(); this.v = new THREE.Vector3();
     this.resize();
@@ -194,6 +200,19 @@ export class View {
     };
     at(-o.y / d.y, 'floor'); at(-o.z / d.z, 'front'); at(-o.x / d.x, 'left'); at((W - o.x) / d.x, 'right');
     return best;
+  }
+  // Draw (or with null, clear) a previewed flight from game.preview: yellow if it is up and in, red if not; the
+  // dots are smaller after the first bounce.
+  setPath(pv) {
+    this.pathOn = !!pv; this.pathDots.visible = this.pathOn; this.pathWall.visible = !!(pv && pv.wall); this.pathLand.visible = !!(pv && pv.land);
+    if (!pv) return;
+    const m = this._m || (this._m = new THREE.Matrix4()), n = Math.min(500, pv.pts.length), after = pv.land ? pv.land.n : Infinity;
+    for (let i = 0; i < n; i++) { const q = pv.pts[i], k = i >= after ? 0.55 : 1; m.makeScale(k, k, k).setPosition(q[0], q[2], q[1]); this.pathDots.setMatrixAt(i, m); }
+    this.pathDots.count = n; this.pathDots.instanceMatrix.needsUpdate = true;
+    const col = pv.good ? 0xffd84a : 0xff5a4a;
+    for (const o of [this.pathDots, this.pathWall, this.pathLand]) o.material.color.set(col);
+    if (pv.wall) this.pathWall.position.set(pv.wall.x, pv.wall.z, 0.012);
+    if (pv.land) this.pathLand.position.set(pv.land.x, 0.011, pv.land.y);
   }
   // a game point in screen pixels
   screen(x, y, z = 0) { const r = this.canvas.getBoundingClientRect(), v = this.v.set(x, z, y).project(this.camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; }
