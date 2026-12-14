@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0e1014">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Squash</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="../pwa/install.js"></script>
+<style>
+  :root { --you: #4d8dff; --cpu: #ff6a52; --ink: #f3f1ec; --dim: rgba(243, 241, 236, 0.62); --glass: rgba(14, 16, 20, 0.72); --line: rgba(255, 255, 255, 0.14); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1014; color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  button { font: inherit; color: inherit; }
+  #score { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
+    background: var(--glass); border: 1px solid var(--line); border-radius: 14px; padding: 7px 14px; min-width: min(340px, calc(100vw - 110px)); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  @media (max-width: 520px) { #score { left: max(8px, env(safe-area-inset-left)); transform: none; min-width: 0; width: calc(100vw - 92px); box-sizing: border-box; } }
+  .pl { display: grid; gap: 4px; min-width: 0; }
+  .pl b { font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+  .pl.cpu b { justify-content: flex-end; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: transparent; flex: none; }
+  .serving .dot { background: #ffd84a; }
+  .legs { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.13); overflow: hidden; position: relative; }
+  .legs u { position: absolute; inset: 0 auto 0 0; background: var(--you); border-radius: 2px; }
+  .legs s { position: absolute; inset: 0 0 0 auto; background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0 2px, transparent 2px 4px); }
+  .cpu .legs u { background: var(--cpu); inset: 0 0 0 auto; } .cpu .legs s { inset: 0 auto 0 0; }
+  #pts { text-align: center; font-variant-numeric: tabular-nums; }
+  #pts strong { font-size: 26px; font-weight: 700; line-height: 1; }
+  #pts strong span:first-child { color: var(--you); } #pts strong span:last-child { color: var(--cpu); }
+  #pts strong i { font-style: normal; opacity: 0.4; margin: 0 6px; font-weight: 300; }
+  #pts small { display: block; font-size: 11px; color: var(--dim); letter-spacing: 0.06em; }
+  #call { position: fixed; left: 50%; top: 22%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; opacity: 0; transition: opacity 0.35s; max-width: 92vw;
+    background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 8px 22px 10px; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  #call.show { opacity: 1; }
+  #call b { display: block; font-size: clamp(26px, 6vw, 46px); font-weight: 800; letter-spacing: 0.01em; line-height: 1.15; }
+  #call span { display: block; font-size: clamp(14px, 3vw, 19px); color: var(--dim); }
+  #shot { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 4px); transform: translateX(-50%); padding: 6px 12px; border-radius: 16px; background: var(--glass); border: 1px solid var(--line);
+    white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 0.3s; font-variant-numeric: tabular-nums; max-width: 94vw; overflow: hidden; text-overflow: ellipsis; }
+  #shot.show { opacity: 1; }
+  #shot i { font-style: normal; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
+  #shot em { font-style: normal; font-weight: 700; margin-left: 6px; }
+  #hint { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 46px); transform: translateX(-50%); text-align: center; pointer-events: none; opacity: 0; transition: opacity 0.5s;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85); width: 92vw; font-size: 15px; }
+  #hint.show { opacity: 0.95; }
+  #power { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 84px); transform: translateX(-50%); width: min(220px, 60vw); height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.16); overflow: hidden; display: none; }
+  #power.show { display: block; }
+  #power u { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6fd3ff, #ffd84a 60%, #ff6a52); }
+  #btns { position: fixed; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); display: flex; flex-direction: column; gap: 6px; }
+  #btns button { width: 38px; height: 38px; border-radius: 12px; border: 1px solid var(--line); background: var(--glass); cursor: pointer; font-size: 16px; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  #btns button { display: grid; place-items: center; padding: 0; }
+  #btns svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  #btns button.off { opacity: 0.45; }
+  button:focus-visible { outline: 2px solid #ffd84a; outline-offset: 2px; }
+  #menu { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(8, 9, 12, 0.5); padding: 12px; overflow: auto; }
+  #menu.show { display: flex; }
+  .card { background: rgba(18, 20, 26, 0.93); border: 1px solid var(--line); border-radius: 18px; padding: 20px 22px; width: min(430px, 100%); max-height: calc(100% - 8px); overflow: auto; box-shadow: 0 16px 60px rgba(0, 0, 0, 0.5); -webkit-user-select: text; user-select: text; }
+  .card h1 { margin: 0; font-size: 30px; letter-spacing: -0.01em; }
+  .card p { margin: 4px 0 14px; color: var(--dim); }
+  .card #result { color: var(--ink); font-size: 15px; }
+  .row { display: grid; grid-template-columns: 82px 1fr; align-items: center; gap: 10px; margin: 8px 0; }
+  .row > span { color: var(--dim); }
+  .seg { display: flex; background: rgba(255, 255, 255, 0.07); border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; border: 0; background: transparent; border-radius: 8px; padding: 7px 4px; cursor: pointer; white-space: nowrap; }
+  .seg button.on { background: #f3f1ec; color: #14161a; font-weight: 600; }
+  .go { display: flex; gap: 8px; margin-top: 16px; }
+  .go button { flex: 1; border: 0; border-radius: 12px; padding: 12px; font-size: 16px; font-weight: 700; cursor: pointer; background: #ffd84a; color: #14161a; }
+  .go button.alt { background: rgba(255, 255, 255, 0.12); color: var(--ink); font-weight: 600; }
+  details { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  summary { cursor: pointer; color: var(--dim); }
+  details table { border-collapse: collapse; width: 100%; margin: 8px 0 2px; }
+  details td { padding: 3px 0; vertical-align: top; color: var(--dim); }
+  details td:first-child { color: var(--ink); white-space: nowrap; padding-right: 12px; }
+  details h3 { margin: 12px 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); font-weight: 600; }
+  kbd { font: 12px ui-monospace, monospace; background: rgba(255, 255, 255, 0.12); border-radius: 5px; padding: 1px 6px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.1/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="c" aria-label="Squash court"></canvas>
+<div id="score" role="status">
+  <div class="pl you" id="pl0"><b><span class="dot"></span><span>You</span></b><i class="legs" title="Legs"><u></u><s></s></i></div>
+  <div id="pts"><strong><span id="p0">0</span><i>:</i><span id="p1">0</span></strong><small id="games">Games 0 – 0</small></div>
+  <div class="pl cpu" id="pl1"><b><span id="cpuName">County</span><span class="dot"></span></b><i class="legs" title="Legs"><u></u><s></s></i></div>
+</div>
+<div id="call" aria-live="polite"><b></b><span></span></div>
+<div id="power"><u></u></div>
+<div id="hint"></div>
+<div id="shot"></div>
+<div id="btns">
+  <button id="bMenu" type="button" aria-label="Menu"><svg viewBox="0 0 20 20"><path d="M4 6h12M4 10h12M4 14h12"/></svg></button>
+  <button id="bCam" type="button" aria-label="Camera"><svg viewBox="0 0 20 20"><path d="M3 7h3l1.5-2h5L14 7h3v8H3z"/><circle cx="10" cy="11" r="2.6"/></svg></button>
+  <button id="bSnd" type="button" aria-label="Sound"><svg viewBox="0 0 20 20"><path d="M3 8v4h3l4 3V5L6 8zM13 7.5a3.5 3.5 0 0 1 0 5M15 5.5a6.3 6.3 0 0 1 0 9"/></svg></button>
+  <button data-pwa-install type="button" aria-label="Install" style="display:none"><svg viewBox="0 0 20 20"><path d="M10 3v9M6.5 8.5 10 12l3.5-3.5M4 16h12"/></svg></button>
+</div>
+<div id="menu" class="show">
+  <div class="card">
+    <h1>Squash</h1>
+    <p id="result">A full-size court: 9.75 m by 6.4 m, a point every rally, first to 11.</p>
+    <div class="row"><span>Opponent</span><div class="seg" data-k="level"><button data-v="easy">Club</button><button data-v="medium">County</button><button data-v="hard">Pro</button></div></div>
+    <div class="row"><span>Match</span><div class="seg" data-k="bestOf"><button data-v="1">One game</button><button data-v="3">Best of 3</button><button data-v="5">Best of 5</button></div></div>
+    <div class="row"><span>Tin</span><div class="seg" data-k="tin"><button data-v="0.48">48 cm</button><button data-v="0.43">43 cm, tour</button></div></div>
+    <div class="row"><span>Feet</span><div class="seg" data-k="assist"><button data-v="true">Run for me</button><button data-v="false">I run</button></div></div>
+    <div class="row"><span>Markers</span><div class="seg" data-k="markers"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
+    <div class="go"><button id="bResume" class="alt" type="button" style="display:none">Resume</button><button id="bPlay" type="button">Play</button></div>
+    <details id="help">
+      <summary>How to play</summary>
+      <p style="margin-top:8px">Your player (blue) runs to the ball: the blue ring is where to stand, the orange ring where the ball bounces next. Swing as the ring closing on the ball turns green. Swing too early and the shot is played for you, a little loose. A ball taken at full stretch, on the run or on tired legs comes out loose too.</p>
+      <h3>Touch or mouse</h3>
+      <table>
+        <tr><td>Swipe up</td><td>Drive. Faster is harder; lean it left or right to pick the side</td></tr>
+        <tr><td>Short swipe up</td><td>Drop</td></tr>
+        <tr><td>Very fast swipe</td><td>Kill (needs a ball that sits up)</td></tr>
+        <tr><td>Swipe down</td><td>Lob</td></tr>
+        <tr><td>Swipe sideways</td><td>Boast, off the side wall</td></tr>
+        <tr><td>Tap the floor</td><td>Run there</td></tr>
+      </table>
+      <h3>Keyboard</h3>
+      <table>
+        <tr><td><kbd>S</kbd> or <kbd>Space</kbd></td><td>Drive. Hold for weight, let go to swing</td></tr>
+        <tr><td><kbd>D</kbd> <kbd>A</kbd> <kbd>W</kbd> <kbd>E</kbd></td><td>Drop, lob, boast, kill</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd> held</td><td>With a shot key down: aim at that side. Otherwise run</td></tr>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Run up and back</td></tr>
+        <tr><td>Serving</td><td><kbd>S</kbd> hard, <kbd>A</kbd> lob; <kbd>←</kbd> <kbd>→</kbd> first to change box</td></tr>
+        <tr><td><kbd>P</kbd> <kbd>C</kbd> <kbd>M</kbd> <kbd>T</kbd></td><td>Pause, camera, sound, markers</td></tr>
+      </table>
+      <h3>Rules</h3>
+      <p style="margin:4px 0 0">The ball must reach the front wall above the tin and below the out lines before it bounces, and you must hit it before it bounces twice. A serve goes from the box to the front wall above the service line and lands in the opposite back quarter. A point every rally to 11, two clear at 10 all; the winner of the rally serves.</p>
+    </details>
+  </div>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
