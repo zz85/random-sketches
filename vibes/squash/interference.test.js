@@ -9,6 +9,8 @@ import { solveShot, stroke } from './shots.js';
 import { BODY, inFan, swingSpace, access, flightHits, decide, ballHit } from './interference.js';
 import { PLAYERS, OPPONENTS, SELVES, profile, bars } from './players.js';
 import { Game, DIVE_DOWN } from './game.js';
+import { NX, NY, CELL } from './stats.js';
+import { FRONT_OUT, CEIL } from './court.js';
 
 test('8.1.4 the front wall: who is in the fan', () => {
   const c = { x: 5.9, y: 8.0 };                                       // a ball in the back right corner
@@ -253,4 +255,35 @@ test('a manual dive: offered when only a dive will reach the ball, taken when as
   assert.ok(yes.hit && yes.g.last.dive && yes.hit.kind === 'lob' && yes.hit.quality === 'Scrambled' && yes.g.stats.dives === 1 && yes.g.players[0].diveAsk === 0, 'dived, and scooped it back as a lob');
   const no = run(false);
   assert.ok(!no.hit && !no.g.stats.dives && no.call.winner === 1, 'not asked for: no dive, and the rally is lost');
+});
+
+test('stats: front-wall contacts, coverage and how every rally ended', () => {
+  const g = new Game({ bots: [true, true], players: ['county', 'pro'], bestOf: 1, seed: 6 }); let hits = 0, calls = 0, fronts = 0, fresh = false;
+  for (let i = 0; g.phase !== 'over' && i < 240 * 60 * 40; i++) {
+    g.step();
+    for (const e of g.events) { if (e.type === 'hit') { hits++; fresh = true; } if (e.type === 'call') calls++; if (e.type === 'bounce' && e.s === 'front' && !e.dead && fresh) { fronts++; fresh = false; } }
+    g.events.length = 0;
+  }
+  const r = g.rec, S = [r.summary(0), r.summary(1)];
+  // the front wall: one contact for each shot that got there, each on the wall, tagged with who played it
+  assert.equal(r.wall.length, fronts); assert.ok(fronts > hits * 0.8 && fronts <= hits);
+  for (const q of r.wall) assert.ok(q.x > 0 && q.x < W && q.z > 0 && q.z < CEIL && (q.p === 0 || q.p === 1) && q.kind, JSON.stringify(q));
+  assert.ok(r.wall.filter((q) => q.bad).every((q) => (q.bad === 'Down' ? q.z < 0.6 : q.z > FRONT_OUT - 0.1)), 'a ball marked down hit the tin, one marked out the line');
+  // coverage: every sampled second is in a cell, for both players; the T share and the distance are sane
+  assert.equal(NX, 16); assert.equal(NY, 25); assert.ok(Math.abs(CELL * NX - W) < 1e-9);
+  for (const i of [0, 1]) { const sum = r.heat[i].reduce((a, b) => a + b, 0); assert.ok(Math.abs(sum - r.secs) < 0.5 && r.secs > 30, `${sum} of ${r.secs}`); assert.ok(S[i].onT > 0.1 && S[i].onT < 0.7 && S[i].ran > 50 && S[i].ran < r.secs * 5.5); }
+  // endings: one a rally, with both positions; a ball that bounced twice died on the floor, away from the loser
+  assert.equal(r.ends.length, calls); assert.equal(r.ends.length, g.stats.rallies);
+  for (const e of r.ends) { assert.ok(e.pos.length === 2 && e.pos.every((q) => q[0] > 0.2 && q[0] < W - 0.2 && q[1] > 0.3 && q[1] < L) && e.last && e.shots >= 1); if (e.call === 'Not up' && !e.rule) assert.ok(e.at.s !== 'ceil' && e.at.z < 0.1 && e.winner === e.last.player, JSON.stringify(e.at)); }
+  // the three moments of a rally lost to a second bounce: both players placed at the strike and at the first bounce
+  const up = r.ends.filter((e) => e.call === 'Not up' && !e.rule && !e.nick);
+  assert.ok(up.length > 3);
+  for (const e of up) {
+    assert.ok(e.last.pos.length === 2 && e.first && e.first.pos.length === 2 && e.first.y > 0 && e.first.y < L, 'placed at the strike and at the first bounce');
+    const loser = 1 - e.winner, run = Math.hypot(e.pos[loser][0] - e.last.pos[loser][0], e.pos[loser][1] - e.last.pos[loser][1]);
+    assert.ok(run < 9 && Math.hypot(e.last.pos[e.winner][0] - e.last.x, e.last.pos[e.winner][1] - e.last.y) < 2.6, 'the striker was at the ball; the loser ran a sane distance');
+  }
+  assert.equal(S[0].won, S[1].lost); assert.equal(S[0].won + S[0].lost + S[0].lets, r.ends.length); assert.equal(S[0].won, g.match.history[0][0]);
+  assert.equal(S[0].winners + S[0].gifts + S[0].strokesWon, S[0].won); assert.equal(S[0].gifts, S[1].errors);
+  assert.equal(S[0].shots + S[1].shots, hits); assert.ok(S[1].beatenBy === 0 || S[1].beatenBy > 0.3);
 });

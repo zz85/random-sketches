@@ -4,6 +4,7 @@ import { PLAYERS, OPPONENTS, SELVES, profile, bars } from './players.js';
 import { View } from './view.js';
 import { Sound } from './audio.js';
 import { W } from './court.js';
+import { drawWall, drawCoverage, drawEnds } from './statsview.js';
 
 const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -48,7 +49,7 @@ function start(human) {
   $('pl0').querySelector('span:last-child').textContent = human ? 'You' : game.players[0].st.short;
   for (const i of [0, 1]) document.documentElement.style.setProperty(i ? '--cpu' : '--you', tint(game.players[i].st.kit));
   $('menu').classList.toggle('show', !human);
-  $('bResume').style.display = 'none'; $('bPlay').textContent = 'Play';
+  $('bResume').style.display = 'none'; $('bPlay').textContent = 'Play'; $('bStats').style.display = 'none'; $('stats').classList.remove('show');
   if (human) $('result').textContent = 'A full-size court: 9.75 m by 6.4 m, a point every rally, first to 11.';
   handle(); score();
 }
@@ -107,7 +108,7 @@ function handle() {
       const m = game.match, st = game.stats, won = e.winner === 0;
       $('result').innerHTML = `<b>${won ? 'You win' : `${who(1)} wins`} ${m.games[0]}–${m.games[1]}</b> (${m.history.map((h) => h.join('–')).join(', ')}). ${st.rallies} rallies, the longest ${st.longest} shots; ${st.lets} lets, ${st.strokes} strokes; fastest ball ${Math.round(st.top)} km/h; you ran ${Math.round(game.players[0].run)} m.`;
       sound.say(`Game and match to ${whom(e.winner)}`);
-      $('bPlay').textContent = 'Play again'; $('bResume').style.display = 'none'; $('menu').classList.add('show');
+      $('bPlay').textContent = 'Play again'; $('bResume').style.display = 'none'; $('bStats').style.display = ''; $('menu').classList.add('show');
     }
   }
   game.events.length = 0;
@@ -177,6 +178,7 @@ addEventListener('keydown', (e) => {
   sound.wake();
   const menu = $('menu').classList.contains('show');
   if (e.code === 'Enter' && menu) { ($('bResume').style.display === 'none' ? $('bPlay') : $('bResume')).click(); e.preventDefault(); return; }
+  if ($('stats').classList.contains('show')) { if (e.code === 'Escape' || e.code === 'Enter') $('bStatsBack').click(); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') { if (!demo) pause(!paused); return; }
   if (e.code === 'KeyC') return $('bCam').click();
   if (e.code === 'KeyM') return $('bSnd').click();
@@ -292,9 +294,36 @@ function pause(on) {
   if (demo || game.phase === 'over') return;
   paused = on; charge = null; keys.clear();
   $('menu').classList.toggle('show', on);
-  $('bResume').style.display = on ? '' : 'none'; $('bPlay').textContent = 'New match';
+  $('bResume').style.display = on ? '' : 'none'; $('bStats').style.display = on ? '' : 'none'; $('bPlay').textContent = 'New match';
 }
 $('bPlay').addEventListener('click', () => { sound.wake(); start(true); });
+
+// ---- the stats page: the match so far, from game.rec ----
+function drawStats() {
+  const rec = game.rec, cols = [0, 1].map((i) => tint(game.players[i].st.kit)), S = [rec.summary(0), rec.summary(1)], names = [who(0), who(1)];
+  const pc = (v) => `${Math.round(v * 100)} %`, row = (label, f) => `<tr><td>${label}</td><td>${f(S[0], 0)}</td><td>${f(S[1], 1)}</td></tr>`;
+  $('stNums').innerHTML = `<tr><td>${S[0].rallies} rallies${S[0].lets ? `, ${S[0].lets} lets` : ''}</td><th style="color:${cols[0]}">${names[0]}</th><th style="color:${cols[1]}">${names[1]}</th></tr>`
+    + row('Rallies won', (s) => s.won) + row('Winners', (s) => s.winners) + row('Errors: down, out, fault', (s) => s.errors) + row('Strokes and decisions won', (s) => s.strokesWon)
+    + row('Shots played', (s) => s.shots) + row('Drive · drop · lob · boast · kill', (s) => ['drive', 'drop', 'lob', 'boast', 'kill'].map((k) => s.kinds[k] || 0).join(' · '))
+    + row('Front wall: average height', (s) => (s.wallN ? `${s.wallHeight.toFixed(2)} m` : '-')) + row('Front wall: below the service line', (s) => (s.wallN ? pc(s.wallLow) : '-'))
+    + row('Time within 1 m of the T', (s) => pc(s.onT)) + row('Distance run in rallies', (s) => `${Math.round(s.ran)} m`)
+    + row('When beaten: metres from the second bounce', (s) => (s.beatenBy ? s.beatenBy.toFixed(1) : '-'));
+  $('stKey').innerHTML = `<i style="background:${cols[0]};margin-left:0"></i>${names[0]}<i style="background:${cols[1]}"></i>${names[1]} · a ring is a serve, a cross a ball that was down or out`;
+  $('stN0').textContent = names[0]; $('stN1').textContent = names[1];
+  $('stFour').classList.toggle('wide', $('stats').querySelector('.card').clientWidth > 600);
+  drawWall($('stWall'), rec, game.o.tin, cols);
+  drawCoverage($('stCov0'), rec, 0, cols[0]); drawCoverage($('stCov1'), rec, 1, cols[1]);
+  for (const id of [0, 1]) {
+    const list = drawEnds($(`stEnd${id}`), rec, id, cols[id], endPick[id]), e = list[endPick[id]], mine = id === 0 ? 'your' : `${names[id]}'s`, theirs = id === 0 ? `${names[1]}'s` : 'your';
+    $(`stE${id}`).textContent = !list.length ? '· none' : !e ? `· all ${list.length}` : `· ${endPick[id] + 1} of ${list.length}: ` + (e.rule ? `${e.call.toLowerCase()} (Rule ${e.rule})` : e.call === 'Not up' ? `beaten by ${theirs} ${e.last.name.toLowerCase()}, shot ${e.shots}` : `${mine} ${e.last.name.toLowerCase()} was ${e.call === 'Fault' ? 'a fault' : e.call.toLowerCase()}`);
+  }
+}
+// a tap on a floor of lost rallies steps through them: all, the first, the second ... and round to all
+const endPick = [-1, -1];
+for (const id of [0, 1]) $(`stEnd${id}`).addEventListener('click', () => { const n = game.rec.ends.filter((e) => e.winner === 1 - id).length; endPick[id] = endPick[id] + 1 >= n ? -1 : endPick[id] + 1; drawStats(); });
+$('bStats').addEventListener('click', () => { endPick[0] = endPick[1] = -1; $('stats').classList.add('show'); drawStats(); });
+$('bStatsBack').addEventListener('click', () => $('stats').classList.remove('show'));
+addEventListener('resize', () => { if ($('stats').classList.contains('show')) drawStats(); });
 $('bResume').addEventListener('click', () => pause(false));
 $('bMenu').addEventListener('click', () => { if (demo) $('menu').classList.toggle('show'); else pause(!paused); });
 $('bCam').addEventListener('click', () => { opts.cam = opts.cam === 'behind' ? 'high' : 'behind'; view.setCamera(opts.cam); save(); });

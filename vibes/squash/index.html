@@ -56,8 +56,17 @@
   #btns svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   #btns button.off { opacity: 0.45; }
   button:focus-visible { outline: 2px solid #ffd84a; outline-offset: 2px; }
-  #menu { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(8, 9, 12, 0.5); padding: 12px; overflow: auto; }
-  #menu.show { display: flex; }
+  #menu, #stats { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(8, 9, 12, 0.5); padding: 12px; overflow: auto; }
+  #menu.show, #stats.show { display: flex; }
+  #stats { background: rgba(8, 9, 12, 0.94); z-index: 3; } #stats .card { background: #14161b; }
+  #stWall { max-width: 480px; margin: 0 auto; } #stEnd0, #stEnd1 { cursor: pointer; }
+  #stats h3 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); font-weight: 600; }
+  #stats canvas { position: static; display: block; width: 100%; height: auto; border-radius: 8px; touch-action: auto; }
+  #stats .four { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; } #stats .four.wide { grid-template-columns: repeat(4, 1fr); }
+  #stats figure { margin: 0; } #stats figcaption { font-size: 12px; color: var(--dim); margin-bottom: 4px; } #stats figcaption b { color: var(--ink); font-weight: 600; }
+  #stats .key { font-size: 12px; color: var(--dim); margin: 6px 0 0; } #stats .key i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 5px 0 10px; }
+  #stNums { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin-top: 4px; } #stNums td, #stNums th { padding: 3px 0; text-align: right; font-weight: 400; } #stNums td:first-child { text-align: left; color: var(--dim); } #stNums td + td, #stNums th { white-space: nowrap; padding-left: 12px; } #stNums th { font-weight: 600; }
+  @media (min-width: 760px) { #stats .card { width: min(760px, 100%); } }
   body:has(#menu.show) #hint, body:has(#menu.show) #shot, body:has(#menu.show) #bLet, body:has(#menu.show) #bDive { visibility: hidden; }
   .card { background: rgba(18, 20, 26, 0.96); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; width: min(470px, 100%); max-height: calc(100% - 8px); overflow: auto; box-shadow: 0 16px 60px rgba(0, 0, 0, 0.5); -webkit-user-select: text; user-select: text; }
   .card h1 { margin: 0; font-size: 30px; letter-spacing: -0.01em; }
@@ -157,7 +166,7 @@
       <div id="pcard"><p></p><div class="bars"></div></div>
     </div><div>
     <div class="row"><span>Match</span><div class="seg" data-k="bestOf"><button data-v="1">One game</button><button data-v="3">Best of 3</button><button data-v="5">Best of 5</button></div></div>
-    <div class="go"><button id="bResume" class="alt" type="button" style="display:none">Resume</button><button id="bPlay" type="button">Play</button></div>
+    <div class="go"><button id="bResume" class="alt" type="button" style="display:none">Resume</button><button id="bStats" class="alt" type="button" style="display:none">Stats</button><button id="bPlay" type="button">Play</button></div>
     <details id="more">
       <summary>Options</summary>
       <div class="row"><span>Touch</span><div><div class="seg" data-k="swipe"><button data-v="classic">Classic</button><button data-v="reverse">Reverse</button><button data-v="highlow">High-low</button></div><small id="swipeNote"></small></div></div>
@@ -194,6 +203,24 @@
       <p style="margin:4px 0 0">The ball must reach the front wall above the tin and below the out lines before it bounces, and you must hit it before it bounces twice. A serve goes from the box to the front wall above the service line and lands in the opposite back quarter. A point every rally to 11, two clear at 10 all; the winner of the rally serves.</p>
     </details>
     </div></div>
+  </div>
+</div>
+<div id="stats">
+  <div class="card">
+    <h1>Match stats</h1>
+    <table id="stNums"></table>
+    <h3>Front wall</h3>
+    <canvas id="stWall" aria-label="Where each shot met the front wall"></canvas>
+    <p class="key" id="stKey"></p>
+    <h3>On court</h3>
+    <div class="four" id="stFour">
+      <figure><figcaption><b id="stN0"></b> · where you were</figcaption><canvas id="stCov0"></canvas></figure>
+      <figure><figcaption><b id="stN1"></b> · where they were</figcaption><canvas id="stCov1"></canvas></figure>
+      <figure><figcaption>Rallies <b>you lost</b> <span id="stE0"></span></figcaption><canvas id="stEnd0"></canvas></figure>
+      <figure><figcaption>Rallies <b>you won</b> <span id="stE1"></span></figcaption><canvas id="stEnd1"></canvas></figure>
+    </div>
+    <p class="key">In the last two, for a rally lost to a second bounce: three dots, small to large, are where the loser was when the ball was struck, at its first bounce and at its second, joined by their run. A ring is the first bounce, a cross the second, and the thin line is the gap that was left. A white dot is where a ball that went down or out was played from; a square, a referee's decision. Tap a floor to step through its rallies one at a time.</p>
+    <div class="go"><button id="bStatsBack" type="button">Back</button></div>
   </div>
 </div>
 <script type="module" src="main.js"></script>

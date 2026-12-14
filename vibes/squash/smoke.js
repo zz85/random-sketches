@@ -100,6 +100,21 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('a game is played to the end and scored', done.over && Math.max(...done.pts) >= 11 && Math.abs(done.pts[0] - done.pts[1]) >= 2, JSON.stringify(done.pts));
     check('the result card shows it', done.menu && /wins? \d–\d/.test(done.result) && /rallies/.test(done.result), done.result.slice(0, 140));
     await shot('result');
+    // ---- the stats page, after the game ----
+    await ev(`document.getElementById('bStats').click()`);
+    const inked = (id) => `(() => { const c = document.getElementById('${id}'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, seen = new Set(); for (let i = 0; i < d.length; i += 4 * 97) seen.add((d[i] >> 4) + ',' + (d[i + 1] >> 4) + ',' + (d[i + 2] >> 4)); return c.width > 100 && c.height > 100 ? seen.size : 0; })()`;
+    const st = await ev(`(() => { const S = __squash, r = S.game.rec, t = document.getElementById('stNums'); return { open: document.getElementById('stats').classList.contains('show'), wall: r.wall.length, ends: r.ends.length, rallies: S.game.stats.rallies, rows: t.rows.length, won: t.rows[1].cells[1].textContent, pts: S.game.match.history[0][0], head: t.rows[0].textContent, t: t.rows[9].textContent, ink: [${['stWall', 'stCov0', 'stCov1', 'stEnd0', 'stEnd1'].map(inked).join(', ')}] }; })()`);
+    check('Stats shows the match: front-wall contacts, coverage, where rallies ended, and the numbers', st.open && st.wall > 20 && st.ends === st.rallies && st.rows === 12 && +st.won === st.pts && /rallies/.test(st.head) && /\d+ %/.test(st.t) && st.ink[0] > 4 && st.ink[1] > 4 && st.ink[2] > 4 && st.ink[4] > 3, JSON.stringify(st));
+    const stp = await ev(`(() => { const c = document.getElementById('stEnd1'), cap = () => document.getElementById('stE1').textContent, n = __squash.game.rec.ends.filter((e) => e.winner === 0).length, all = cap(); c.click(); const one = cap(); for (let i = 0; i < n; i++) c.click(); return { all, one, back: cap(), n, first: __squash.game.rec.ends.filter((e) => e.call === 'Not up' && e.first && e.first.pos && e.last.pos).length }; })()`);
+    check('a rally lost shows three moments, and a tap on the floor steps through the rallies', stp.all === `· all ${stp.n}` && new RegExp(`^· 1 of ${stp.n}: `).test(stp.one) && stp.back === stp.all && stp.first > 3, JSON.stringify(stp));
+    await shot('stats');
+    await size(390, 844, true); await ev(`dispatchEvent(new Event('resize'))`); await sleep(150);
+    check('and fits a phone, scrolling inside its card', await ev(`(() => { const c = document.querySelector('#stats .card').getBoundingClientRect(), w = document.getElementById('stWall').getBoundingClientRect(); return c.top >= 0 && c.bottom <= innerHeight && c.right <= innerWidth && w.width > 250 && w.width < 390; })()`));
+    await shot('phone_stats');
+    await ev(`document.querySelector('#stats .card').scrollTop = 1e5`); await sleep(100); await shot('phone_stats_court');
+    await ev(`(() => { const c = document.getElementById('stEnd1'); c.click(); c.click(); document.querySelector('#stats .card').scrollTop = 1e5; })()`); await sleep(100); await shot('phone_stats_one');
+    await size(1280, 800, false); await ev(`dispatchEvent(new Event('resize')); document.getElementById('bStatsBack').click()`);
+    check('Back returns to the result', await ev(`!document.getElementById('stats').classList.contains('show') && document.getElementById('menu').classList.contains('show')`));
 
     // ---- the roster: pick an opponent and who to play as ----
     await open('');

@@ -7,6 +7,7 @@ import { Rally, Match } from './rules.js';
 import { DT, solveShot, stroke, launch, shotName, tighten } from './shots.js';
 import { predict, planIntercept, stretchOf, travelTime, scatter, Thinker } from './ai.js';
 import { PLAYERS, profile } from './players.js';
+import { Recorder } from './stats.js';
 import { BODY, CORRIDOR, HEAD, segDist, inFan, swingSpace, access, flightHits, decide, ballHit } from './interference.js';
 
 export { DT };
@@ -42,10 +43,11 @@ export class Game {
     this.match = new Match({ bestOf: this.o.bestOf, server: this.o.server ?? (this.rnd() < 0.5 ? 0 : 1) });
     this.stats = { rallies: 0, longest: 0, top: 0, won: [{}, {}], lets: 0, strokes: 0, noLets: 0 };
     this.last = null;
+    this.rec = new Recorder();
     this.toServe(true);
   }
   gauss() { return (this.rnd() + this.rnd() + this.rnd() + this.rnd() - 2) * 1.732; }
-  emit(e) { e.t = this.t; this.events.push(e); }
+  emit(e) { e.t = this.t; this.rec.event(e, this); this.events.push(e); }
 
   toServe(snap = false) {
     this.phase = 'serve'; this.phaseT = 0; this.rally = new Rally(this.o.tin); this.pred = null; this.pending = null;
@@ -101,6 +103,7 @@ export class Game {
   // ---- one step of 1/240 s ----
   step() {
     this.t += DT; this.phaseT += DT; this.tick++;
+    if (this.phase === 'rally' && this.tick % 24 === 0) this.rec.sample(this, 24 * DT);
     if (this.phase === 'serve') {
       this.movePlayers(0.55);
       this.holdBall();
