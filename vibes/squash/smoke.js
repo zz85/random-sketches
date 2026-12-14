@@ -65,8 +65,8 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t < 0.12`, 6000);
     const inRally = await ev(`__squash.game.phase === 'rally'`);
     if (inRally) {
-      await ptr('pointerdown', 640, 600); await sleep(60); await ptr('pointermove', 580, 490);
-      const mid = await ev(`__squash.trail && __squash.trail.label`); await sleep(60); await ptr('pointerup', 520, 380);
+      await ptr('pointerdown', 640, 600); for (const [x, y] of [[636, 575], [628, 548], [615, 520], [598, 505]]) await ptr('pointermove', x, y); await sleep(60); await ptr('pointermove', 580, 490);
+      const mid = await ev(`__squash.trail && __squash.trail.label`); await sleep(60); for (const [x, y] of [[560, 455], [540, 418]]) await ptr('pointermove', x, y); await ptr('pointerup', 520, 380);
       const tr = await ev(`(() => { const t = __squash.trail; return t && { label: t.label, pts: t.pts.length, fade: t.fade }; })()`);
       await ev(`__squash.step(0)`); await sleep(80); await shot('trail');
       check('the swipe leaves a trail labelled with the shot it was read as, while dragging and after', /^(Drive|Kill|Drop)/.test(mid || '') && tr && /^Drive to the left/.test(tr.label) && tr.pts >= 3 && tr.fade > 0.5, JSON.stringify({ mid, tr }));

@@ -281,9 +281,9 @@ export function readSwipe(dx, dy, secs, size, profile = 'classic') {
 let down = null;
 const cv = $('c');
 // ---- the swipe trail: the finger's path, and what the swipe was read as ----
-// While the finger is down the trail is drawn with what it would play if let go now; on release it stays a moment
+// A soft blob along the finger's path, faint. While the finger is down it is drawn with what it would play if let go now; on release it stays a moment
 // with what it played (or why nothing: a tap, too soon, not your shot), then fades.
-const trailCv = $('trail'), tg = trailCv.getContext('2d');
+const trailCv = $('trail'), tg = trailCv.getContext('2d'), blobCv = document.createElement('canvas'), bg = blobCv.getContext('2d');
 const KIND_COL = { drive: '#ffd84a', drop: '#7fe0a8', lob: '#8ab8ff', boast: '#ff9f6b', kill: '#ff5d6c', 'serve-hard': '#ffd84a', 'serve-lob': '#8ab8ff' };
 const SIDE_NAME = { L: ' to the left', R: ' to the right', S: '' };   // the side of the court, so from the left half a drive to the left is a straight one
 let trail = null;          // { pts: [[x, y, t]], label, col, fade }
@@ -305,22 +305,29 @@ function drawTrail(dt) {
   tg.setTransform(dpr, 0, 0, dpr, 0, 0); tg.clearRect(0, 0, innerWidth, innerHeight);
   if (!trail || opts.trail === 'off') return;
   if (!down && (trail.fade -= dt) <= 0) { trail = null; return; }
-  const a = down ? 1 : Math.min(1, trail.fade / 0.4), pts = trail.pts;
-  tg.globalAlpha = a; tg.lineCap = 'round'; tg.lineJoin = 'round';
-  for (let i = 1; i < pts.length; i++) {          // thin at the start, thick at the end
-    tg.strokeStyle = trail.col; tg.lineWidth = 3 + 9 * (i / pts.length);
-    tg.beginPath(); tg.moveTo(pts[i - 1][0], pts[i - 1][1]); tg.lineTo(pts[i][0], pts[i][1]); tg.stroke();
+  // A soft blob along the finger's path, a narrow tail swelling to a round head where it is (or came up),
+  // drawn solid on its own layer and laid over the court faint, so it guides without covering anything
+  const a = down ? 1 : Math.min(1, trail.fade / 0.4), pts = trail.pts, [x1, y1] = pts[pts.length - 1];
+  if (blobCv.width !== trailCv.width || blobCv.height !== trailCv.height) { blobCv.width = trailCv.width; blobCv.height = trailCv.height; }
+  bg.setTransform(dpr, 0, 0, dpr, 0, 0); bg.clearRect(0, 0, innerWidth, innerHeight);
+  // the path walked in steps of 3 px, so the discs overlap into one smooth shape
+  const path = [pts[0]];
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, ay] = path[path.length - 1], [bx, by] = pts[k], d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 3);
+    for (let m = 1; m <= n; m++) path.push([ax + (bx - ax) * m / n, ay + (by - ay) * m / n]);
   }
-  const [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1];
-  tg.fillStyle = trail.col; tg.beginPath(); tg.arc(x0, y0, 5, 0, 7); tg.fill();
-  if (pts.length > 1 && Math.hypot(x1 - x0, y1 - y0) > 12) {     // an arrowhead the way it went
-    const [xp, yp] = pts[Math.max(0, pts.length - 4)], ang = Math.atan2(y1 - yp, x1 - xp);
-    tg.beginPath(); tg.moveTo(x1 + 16 * Math.cos(ang), y1 + 16 * Math.sin(ang));
-    tg.lineTo(x1 + 12 * Math.cos(ang + 2.3), y1 + 12 * Math.sin(ang + 2.3)); tg.lineTo(x1 + 12 * Math.cos(ang - 2.3), y1 + 12 * Math.sin(ang - 2.3)); tg.fill();
-  }
+  const pop = down ? 1 : 1 + 0.25 * Math.max(0, trail.fade - 0.85) / 0.25;     // the head swells a little as it lets go
+  bg.fillStyle = trail.col;
+  path.forEach(([x, y], k) => { const f = path.length > 1 ? k / (path.length - 1) : 1; bg.beginPath(); bg.arc(x, y, (3 + 13 * Math.pow(f, 0.7)) * (f > 0.97 ? pop : 1), 0, 7); bg.fill(); });
+  bg.globalCompositeOperation = 'source-atop';                                    // a soft shine on top, inside the shape
+  const sh = bg.createRadialGradient(x1 - 5, y1 - 6, 1, x1, y1, 22); sh.addColorStop(0, 'rgba(255,255,255,0.75)'); sh.addColorStop(1, 'rgba(255,255,255,0)');
+  bg.fillStyle = sh; bg.fillRect(x1 - 30, y1 - 30, 60, 60); bg.globalCompositeOperation = 'source-over';
+  tg.setTransform(1, 0, 0, 1, 0, 0); tg.globalAlpha = 0.42 * a; tg.drawImage(blobCv, 0, 0); tg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // the label is a helper: kept clear
+  tg.globalAlpha = a;
   if (opts.trail === 'label' && trail.label) {
-    tg.font = '600 15px system-ui, sans-serif'; const tw = tg.measureText(trail.label).width, lx = Math.min(innerWidth - tw - 16, Math.max(8, x1 + 18)), ly = Math.min(innerHeight - 12, Math.max(28, y1 - 18));
-    tg.fillStyle = 'rgba(10,12,16,0.72)'; tg.beginPath(); tg.roundRect(lx - 8, ly - 19, tw + 16, 27, 8); tg.fill();
+    tg.font = '600 14px system-ui, sans-serif'; const tw = tg.measureText(trail.label).width, lx = Math.min(innerWidth - tw - 10, Math.max(8, x1 + 22)), ly = Math.min(innerHeight - 10, Math.max(22, y1 - 16));
+    tg.fillStyle = 'rgba(10,12,16,0.7)'; tg.beginPath(); tg.roundRect(lx - 8, ly - 17, tw + 16, 25, 12); tg.fill();
     tg.fillStyle = trail.col; tg.fillText(trail.label, lx, ly);
   }
   tg.globalAlpha = 1;
