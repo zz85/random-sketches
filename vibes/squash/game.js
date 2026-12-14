@@ -37,7 +37,7 @@ export class Game {
       const st = profile((this.o.players && this.o.players[id]) || (bot ? (this.o.levels && this.o.levels[id]) || this.o.level : 'you'));
       return { id, bot, st, x: W / 2, y: 7, vx: 0, vy: 0, legs: 1, reserve: 1, goto: null, manual: null, tap: null, plan: null, planT: 0, reactUntil: 0,
         queued: null, queuedAt: 0, cooldown: 0, think: null, swingT: -9, swingSide: 1, swingKind: 'drive', hitAt: null, splitT: -9, run: 0,
-        from: null, impeded: 0, lineBlocked: false, vcap: Infinity, letOffer: null, clearT: 0, clearTo: null, boxed: false, diveT: -9, downUntil: 0, diveAsk: 0, diveRoll: 1 };
+        from: null, impeded: 0, lineBlocked: false, vcap: Infinity, letOffer: null, clearT: 0, clearTo: null, boxed: false, diveT: -9, downUntil: 0, diveAsk: 0, diveRoll: 1, diveOffer: false };
     });
     this.match = new Match({ bestOf: this.o.bestOf, server: this.o.server ?? (this.rnd() < 0.5 ? 0 : 1) });
     this.stats = { rallies: 0, longest: 0, top: 0, won: [{}, {}], lets: 0, strokes: 0, noLets: 0 };
@@ -53,7 +53,7 @@ export class Game {
     const s = this.match.server, box = this.match.box;
     for (const p of this.players) {
       p.goto = p.id === s ? serveSpot(box) : receiveSpot(box);
-      p.plan = null; p.queued = null; p.think = null; p.tap = null; p.impeded = 0; p.letOffer = null; p.from = null;
+      p.plan = null; p.queued = null; p.think = null; p.tap = null; p.impeded = 0; p.letOffer = null; p.from = null; p.diveAsk = 0; p.diveOffer = false;
       if (snap) { p.x = p.goto.x; p.y = p.goto.y; p.vx = p.vy = 0; }
     }
     const b = this.ball; b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0; b.rolling = false;
@@ -93,7 +93,9 @@ export class Game {
   }
   // may this player dive now? The computer by its profile (decided once a shot); a person if dives are on, or just asked for
   mayDive(p) { return p.legs > 0.25 && this.t >= p.downUntil && (p.bot ? p.diveRoll < p.st.dive : (this.o.autoDive ?? this.o.assist) || this.t < p.diveAsk); }
-  dive(id) { this.players[id].diveAsk = this.t + 0.7; this.players[id].planT = 0; }
+  // Ask for a dive at the ball now in flight, if only a dive will reach it. With no swing made, the ball is
+  // scooped back as a cross-court lob.
+  dive(id) { const p = this.players[id]; p.diveAsk = this.t + 3; p.planT = 0; p.tap = null; }
   legsOf(p) { return { vmax: p.st.vmax * (0.62 + 0.38 * p.legs), accel: p.st.accel * (0.7 + 0.3 * p.legs), reach: p.st.reach, lunge: p.st.lunge, overrun: p.st.overrun }; }
 
   // ---- one step of 1/240 s ----
@@ -131,25 +133,27 @@ export class Game {
 
   // where a player wants to be, and (for the computer) what it means to play
   control(p, myTurn) {
-    p.cooldown -= DT; p.letOffer = null; p.vcap = Infinity;
+    p.cooldown -= DT; p.letOffer = null; p.vcap = Infinity; if (!myTurn) p.diveOffer = false;
     const other = this.players[1 - p.id], auto = p.bot || this.o.assist;
     if (myTurn && this.pred) {
       if (this.t >= p.planT) {
-        p.planT = this.t + 0.08;
+        p.planT = this.t + 0.08; p.diveOffer = false;
         const el = this.t - this.predT, st = this.legsOf(p), old = p.plan;
         // a plan that can still be made is kept, so the player (and the ring on the ball) does not dither
         const keep = old && !old.late && old.t > this.t + 0.03
-          && travelTime(Math.max(0, Math.hypot(old.stand.x - p.x, old.stand.y - p.y) - 0.3 - st.lunge), st.vmax, st.accel) <= old.t - this.t + 0.04;
+          && travelTime(Math.max(0, Math.hypot(old.stand.x - p.x, old.stand.y - p.y) - 0.3 - st.lunge - (old.dive ? DIVE : 0)), st.vmax, st.accel) <= old.t - this.t + 0.04;
         if (!keep) {
           const plan = planIntercept(this.pred, p, st, el + Math.max(0, p.reactUntil - this.t), p.st.aggression);
           if (plan) plan.t += this.predT;
           p.plan = plan;
-          if ((!plan || plan.late) && this.mayDive(p)) {
+          // out of reach of a lunge: would a dive get it? Taken if this player may dive; offered to a person who has not asked
+          if ((!plan || plan.late) && p.legs > 0.25 && this.t >= p.downUntil && (!p.bot || this.mayDive(p))) {
             const d = planIntercept(this.pred, p, { ...st, lunge: st.lunge + DIVE }, el + Math.max(0, p.reactUntil - this.t), 0);
-            if (d && !d.late) { d.t += this.predT; d.dive = true; p.plan = d; }
+            if (d && !d.late) { if (this.mayDive(p)) { d.t += this.predT; d.dive = true; p.plan = d; } else p.diveOffer = true; }
           }
         }
       }
+      if (!p.bot && p.plan && p.plan.dive && !p.queued && this.t < p.diveAsk) { p.queued = { kind: 'lob', side: p.plan.c.x < W / 2 ? 'R' : 'L', pace: 0.4 }; p.queuedAt = -9; }
       if (auto && this.t >= p.reactUntil) {
         p.goto = p.plan ? this.wayTo(p, p.plan.stand, other) : null;
         // no faster than it takes to be set a moment before the ball arrives: gliding, not sprinting, when there is time
@@ -417,7 +421,7 @@ export class Game {
     this.flightGood = !(this.pred.over && this.pred.over.winner !== p.id);
     p.swingT = this.t; p.swingSide = this.ball.x >= p.x ? 1 : -1; p.swingKind = spec.kind; p.hitAt = { x: p0.x, y: p0.y, z: p0.z };
     if (serve) p.swingSide = serve === 'R' ? -1 : 1;
-    p.cooldown = 0.3; p.queued = null; p.think = null; p.plan = null; p.tap = null; p.impeded = 0;
+    p.cooldown = 0.3; p.queued = null; p.think = null; p.plan = null; p.tap = null; p.impeded = 0; p.diveAsk = 0; p.diveOffer = false;
     // the other player's turn: a split step as the ball is struck, and the first step is quicker from a settled one
     const o = this.players[1 - p.id];
     o.plan = null; o.think = null; o.planT = 0; o.queued = null; o.impeded = 0; o.lineBlocked = false; o.from = { x: o.x, y: o.y }; o.splitT = this.t; o.clearTo = null;
@@ -488,7 +492,7 @@ export class Game {
   finish(winner, call, at, extra = {}) {
     const r = this.rally;
     this.phase = 'point'; this.phaseT = 0;
-    for (const p of this.players) { p.goto = null; p.queued = null; p.plan = null; p.think = null; p.tap = null; p.letOffer = null; }
+    for (const p of this.players) { p.goto = null; p.queued = null; p.plan = null; p.think = null; p.tap = null; p.letOffer = null; p.diveOffer = false; }
     this.stats.rallies++; this.stats.longest = Math.max(this.stats.longest, r.shots);
     if (call === 'Let') this.stats.lets++; else if (call === 'Stroke') this.stats.strokes++; else if (call === 'No let') this.stats.noLets++;
     if (winner === null) {

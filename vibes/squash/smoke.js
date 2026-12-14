@@ -201,6 +201,18 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await ptr('pointermove', wp.x, wp.y);
     await ptr('pointerdown', wp.x, wp.y); await ptr('pointerup', wp.x, wp.y);
     check('a tap on the front wall plays the ball there and the game goes on', await ev(`!__squash.aim && !__squash.view.pathOn && !__squash.view.pathDots.visible`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240, 1) && await ev(`(() => { const l = __squash.game.last; return l.player === 0 && l.kind === 'drive' && !l.timed; })()`), await ev(`JSON.stringify(__squash.game.last)`).then((t) => t.slice(0, 120)));
+    // ---- a manual dive on a touch screen ----
+    await size(390, 844, true);
+    await open('play&server=1&opp=club&dive=0');
+    await until(`g.phase === 'rally' && g.rally.striker === 1`);
+    const dt = await ev(`(() => { const S = __squash, g = S.game, c = document.getElementById('c'), tap = (x, y) => { for (const t of ['pointerdown', 'pointerup']) c.dispatchEvent(new PointerEvent(t, { clientX: x, clientY: y, pointerId: 1, bubbles: true })); };
+      tap(200, 560); const one = g.players[0].diveAsk > g.t, ran = !!g.players[0].tap; tap(204, 563); return { one, ran, two: g.players[0].diveAsk > g.t, tap: g.players[0].tap, auto: g.o.autoDive }; })()`);
+    check('one tap runs the player; a double tap asks for a dive', !dt.one && dt.ran && dt.two && dt.tap === null && dt.auto === false, JSON.stringify(dt));
+    check('the Dive button shows when only a dive will reach the ball, and asks for one', await ev(`(() => { const S = __squash, g = S.game, p = g.players[0], b = document.getElementById('bDive'); p.diveAsk = 0; const hidden = !b.classList.contains('show'); p.diveOffer = true; S.step(0); const shown = b.classList.contains('show') && /dive/i.test(document.getElementById('hint').textContent); b.click(); return hidden && shown && p.diveAsk > g.t; })()`), await ev(`document.getElementById('hint').textContent`));
+    await shot('phone_dive');
+    await size(1280, 800, false);
+    await open('play&server=1&opp=club');
+    await until(`g.phase === 'rally' && g.rally.striker === 1`);
     await key('keydown', 'KeyX');
     check('X asks for a dive', await ev(`__squash.game.players[0].diveAsk > __squash.game.t && __squash.game.o.autoDive === true`));
 

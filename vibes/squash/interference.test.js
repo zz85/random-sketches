@@ -233,3 +233,24 @@ test('preview: a swing made early is shown from where the ball will be played', 
   const pv = g.preview(0, { kind: 'drive', side: 'S', pace: 0.6 });
   assert.deepEqual(pv.pts[0], [plan.c.x, plan.c.y, plan.c.z]); assert.ok(pv.good && pv.wall);
 });
+
+test('a manual dive: offered when only a dive will reach the ball, taken when asked for, and it lobs', () => {
+  // a ball dying short in the front right corner; find a start from which a lunge is too late and a dive is not
+  const ball = { x: 5.9, y: 1.0, z: 0.9, vx: 0, vy: 2.5, vz: 0 }, them = { x: 0.6, y: 9.0 }, o = { assist: true, autoDive: false };
+  let at = null;
+  for (let y = 4; y <= 9 && !at; y += 0.25) { const g = stage(ball, { x: 3.2, y }, them, o); g.control(g.players[0], true); if (g.players[0].diveOffer) at = { x: 3.2, y }; }
+  assert.ok(at, 'a start where the dive is offered');
+  const run = (ask) => {
+    const g = stage(ball, at, them, o), p = g.players[0];
+    g.control(p, true);
+    assert.ok(p.diveOffer && p.plan.late && !p.plan.dive, 'offered, not taken');
+    if (ask) { g.dive(0); g.control(p, true); assert.ok(p.plan.dive && !p.plan.late && !p.diveOffer && p.queued.kind === 'lob' && p.queued.side === 'L', 'the dive is on, with a cross-court lob to play'); }
+    let hit = null, call = null;
+    for (let i = 0; i < 240 * 6 && !call; i++) { g.step(); hit = hit || g.events.find((e) => e.type === 'hit' && e.player === 0); call = g.events.find((e) => e.type === 'call'); if (hit) break; }
+    return { g, hit, call };
+  };
+  const yes = run(true);
+  assert.ok(yes.hit && yes.g.last.dive && yes.hit.kind === 'lob' && yes.hit.quality === 'Scrambled' && yes.g.stats.dives === 1 && yes.g.players[0].diveAsk === 0, 'dived, and scooped it back as a lob');
+  const no = run(false);
+  assert.ok(!no.hit && !no.g.stats.dives && no.call.winner === 1, 'not asked for: no dive, and the rally is lost');
+});

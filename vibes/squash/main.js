@@ -36,10 +36,10 @@ const sound = new Sound(); sound.on = opts.sound;
 let game, demo = true, paused = false, hintT = 0, callT = 0, shotT = 0, firstRally = true;
 const coarse = matchMedia('(pointer: coarse)').matches;
 
-let shownCard = 'opp', letHinted = false;
+let shownCard = 'opp', letHinted = false, diveHinted = false;
 const PROS = OPPONENTS.filter((id) => PLAYERS[id].nick);
 function start(human) {
-  demo = !human; paused = false; aim = null; firstRally = true; letHinted = false;
+  demo = !human; paused = false; aim = null; firstRally = true; letHinted = false; diveHinted = false;
   // behind the menu two of the professionals play each other
   const a = PROS[Math.floor(Math.random() * PROS.length)], b = PROS.filter((id) => id !== a)[Math.floor(Math.random() * (PROS.length - 1))];
   game = new Game({ bots: [!human, true], players: human ? [opts.self, opts.opp] : q.has('demo') ? q.get('demo').split(',') : [a, b], bestOf: human ? opts.bestOf : 1, tin: opts.tin, assist: opts.assist, autoDive: opts.dive, ...(seed !== undefined ? { seed } : {}), ...(q.has('server') ? { server: +q.get('server') } : {}) });
@@ -228,13 +228,19 @@ cv.addEventListener('pointerup', (e) => {
   if (!playing()) return;
   if (aim) { const k = view.pick(e.clientX, e.clientY); if (k) finishAim(targetIntent(k)); return; }
   if (s) return fire(s.kind, s.side, s.pace);
+  // two taps close together: dive
+  const now = performance.now(), twice = !!lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 70;
+  lastTap = twice ? null : { t: now, x: e.clientX, y: e.clientY };
+  if (twice && game.phase === 'rally') { game.dive(0); hint('', 0); return; }
   const f = view.floorPoint(e.clientX, e.clientY);
   if (!f) return;
   if (game.phase === 'serve') { if (game.match.server === 0) game.setBox(f.x < W / 2 ? 'L' : 'R'); } else game.goTo(0, f.x, f.y);
 });
 cv.addEventListener('pointercancel', () => { down = null; });
 
+let lastTap = null;
 $('bLet').addEventListener('click', () => { if (playing()) game.askLet(0); });
+$('bDive').addEventListener('click', () => { if (playing()) game.dive(0); });
 
 // ---- menu ----
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
@@ -261,7 +267,7 @@ function syncMenu() {
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
   $('touchHelp').innerHTML = [[G.drive, 'Drive. Faster is harder; lean it left or right to pick the side'], [G.drop, 'Drop'], [G.kill, 'Kill (needs a ball that sits up)'], [G.lob, 'Lob'],
-    ['Swipe sideways', 'Boast, off the side wall'], ['Tap the floor', 'Run there'], ['Let button', 'Ask for a let, when it shows'], ['Options › Touch', `${G.label}. The others: ${Object.values(TOUCH).filter((t) => t !== G).map((t) => t.label).join(', ')}`]].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+    ['Swipe sideways', 'Boast, off the side wall'], ['Tap the floor', 'Run there'], ['Double-tap', 'Dive for a ball out of reach (when Dives is off; it is automatic otherwise)'], ['Let button', 'Ask for a let, when it shows'], ['Options › Touch', `${G.label}. The others: ${Object.values(TOUCH).filter((t) => t !== G).map((t) => t.label).join(', ')}`]].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
 }
 for (const el of document.querySelectorAll('.pick')) {
   const k = el.dataset.k, ids = PICKS[k], sel = el.querySelector('select');
@@ -320,6 +326,9 @@ function hud(dt) {
   game.players.forEach((p, i) => { const el = $(`pl${i}`).querySelector('.legs'); el.firstElementChild.style.width = `${Math.round(p.legs * 100)}%`; el.lastElementChild.style.width = `${Math.round((1 - p.reserve) * 100)}%`; });
   const offer = playing() && game.phase === 'rally' && !!game.players[0].letOffer;
   $('bLet').classList.toggle('show', offer);
+  const dv = playing() && game.phase === 'rally' && !aim && !!game.players[0].diveOffer;
+  $('bDive').classList.toggle('show', dv);
+  if (dv && !diveHinted) { diveHinted = true; hint(coarse ? 'Out of reach? Double-tap to dive' : 'Out of reach? Press X to dive', 4); }
   if (offer && !letHinted) { letHinted = true; hint(coarse ? 'Held up? Tap Let, please' : 'Held up? Press F to ask for a let', 5); }
   document.body.classList.toggle('aiming', !!aim);
   if (!aim && view.pathOn) view.setPath(null);
