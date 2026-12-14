@@ -1,7 +1,7 @@
 // The match itself, with no drawing in it: two players, the ball, the marker, the referee and the score,
 // advanced in fixed steps of 1/240 s. The page draws it and feeds it swings; `node --test` and the bots play
 // it headless.
-import { W, L, SHORT, LINE, SERVICE, TIN_WSF, BALL_R } from './court.js';
+import { W, L, SHORT, LINE, SERVICE, TIN_WSF, FRONT_OUT, BALL_R } from './court.js';
 import { stepBall, makeBall, speedOf } from './physics.js';
 import { Rally, Match } from './rules.js';
 import { DT, solveShot, stroke, launch, shotName, tighten } from './shots.js';
@@ -13,6 +13,9 @@ export { DT };
 // the three levels of the first version, by their old names
 export const LEVELS = { easy: PLAYERS.club, medium: PLAYERS.county, hard: PLAYERS.pro };
 export const HUMAN = PLAYERS.you;
+// A dive: the last resort for a ball no lunge will reach. It reaches this much further (m), the ball comes back
+// scrambled, it costs a sixth of the legs, and the player is on the floor for a second.
+export const DIVE = 0.75, DIVE_DOWN = 1.0;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -34,7 +37,7 @@ export class Game {
       const st = profile((this.o.players && this.o.players[id]) || (bot ? (this.o.levels && this.o.levels[id]) || this.o.level : 'you'));
       return { id, bot, st, x: W / 2, y: 7, vx: 0, vy: 0, legs: 1, reserve: 1, goto: null, manual: null, tap: null, plan: null, planT: 0, reactUntil: 0,
         queued: null, queuedAt: 0, cooldown: 0, think: null, swingT: -9, swingSide: 1, swingKind: 'drive', hitAt: null, splitT: -9, run: 0,
-        from: null, impeded: 0, lineBlocked: false, vcap: Infinity, letOffer: null, clearT: 0, clearTo: null, boxed: false };
+        from: null, impeded: 0, lineBlocked: false, vcap: Infinity, letOffer: null, clearT: 0, clearTo: null, boxed: false, diveT: -9, downUntil: 0, diveAsk: 0, diveRoll: 1 };
     });
     this.match = new Match({ bestOf: this.o.bestOf, server: this.o.server ?? (this.rnd() < 0.5 ? 0 : 1) });
     this.stats = { rallies: 0, longest: 0, top: 0, won: [{}, {}], lets: 0, strokes: 0, noLets: 0 };
@@ -71,21 +74,26 @@ export class Game {
 
   // ---- input ----
   // intent: { kind: 'drive' | 'drop' | 'kill' | 'lob' | 'boast' | 'serve-lob' | 'serve-hard', side: 'L' | 'R' | 'S' (straight),
-  //           pace: 0..1, x: landing x (optional), depth: landing y (optional) }
+  //           pace: 0..1, x: landing x (optional), depth: landing y (optional),
+  //           wall: { x, z } a point on the front wall to hit (optional, in place of a landing point),
+  //           untimed: true for a swing made for the player, not timed by them }
   swing(id, intent) {
     const p = this.players[id];
     if (this.phase === 'serve') { if (this.match.server === id) { p.queued = intent; return true; } return false; }
     if (this.phase !== 'rally' || this.rally.striker === id) return false;
-    p.queued = intent; p.queuedAt = this.t;
+    p.queued = intent; p.queuedAt = intent.untimed ? -9 : this.t;
     return true;
   }
   move(id, x, y) { this.players[id].manual = x || y ? { x, y } : null; }
   goTo(id, x, y) { this.players[id].tap = { x: clamp(x, 0.3, W - 0.3), y: clamp(y, 0.4, L - 0.35) }; }
 
   canHit(p) {
-    const r = this.rally, b = this.ball;
-    return this.phase === 'rally' && !r.over && r.striker !== p.id && r.front && r.floor <= 1 && !b.rolling && p.cooldown <= 0 && b.z <= 2.6 && stretchOf(p, b) <= 1.25;
+    const r = this.rally, b = this.ball, st = p.plan && p.plan.dive ? { ...p.st, lunge: p.st.lunge + DIVE } : p.st;
+    return this.phase === 'rally' && !r.over && r.striker !== p.id && r.front && r.floor <= 1 && !b.rolling && p.cooldown <= 0 && b.z <= 2.6 && this.t >= p.downUntil && stretchOf(p, b, st) <= 1.25;
   }
+  // may this player dive now? The computer by its profile (decided once a shot); a person if dives are on, or just asked for
+  mayDive(p) { return p.legs > 0.25 && this.t >= p.downUntil && (p.bot ? p.diveRoll < p.st.dive : (this.o.autoDive ?? this.o.assist) || this.t < p.diveAsk); }
+  dive(id) { this.players[id].diveAsk = this.t + 0.7; this.players[id].planT = 0; }
   legsOf(p) { return { vmax: p.st.vmax * (0.62 + 0.38 * p.legs), accel: p.st.accel * (0.7 + 0.3 * p.legs), reach: p.st.reach, lunge: p.st.lunge, overrun: p.st.overrun }; }
 
   // ---- one step of 1/240 s ----
@@ -136,6 +144,10 @@ export class Game {
           const plan = planIntercept(this.pred, p, st, el + Math.max(0, p.reactUntil - this.t), p.st.aggression);
           if (plan) plan.t += this.predT;
           p.plan = plan;
+          if ((!plan || plan.late) && this.mayDive(p)) {
+            const d = planIntercept(this.pred, p, { ...st, lunge: st.lunge + DIVE }, el + Math.max(0, p.reactUntil - this.t), 0);
+            if (d && !d.late) { d.t += this.predT; d.dive = true; p.plan = d; }
+          }
         }
       }
       if (auto && this.t >= p.reactUntil) {
@@ -259,7 +271,7 @@ export class Game {
     for (const p of this.players) {
       const vmax = Math.min(p.vcap ?? Infinity, p.st.vmax * (0.62 + 0.38 * p.legs) * scale), a = p.st.accel * (0.7 + 0.3 * p.legs);
       let wx = 0, wy = 0;
-      if (p.goto) {
+      if (p.goto && this.t >= p.downUntil) {      // a player on the floor slides to a stop
         const dx = p.goto.x - p.x, dy = p.goto.y - p.y, d = Math.hypot(dx, dy);
         // a player who overruns brakes late and arrives on top of the ball
         if (d > 0.02) { const sp = Math.min(vmax, Math.sqrt(1.6 * a * d * (1 + 2 * p.st.overrun))); wx = dx / d * sp; wy = dy / d * sp; }
@@ -313,13 +325,14 @@ export class Game {
     const sw = swingSpace(N, c, p);
     if (sw) return this.askLet(p.id, 'swing', { prevented: sw === 2, atBall: true });
     const intent = q.bot ? (p.think && p.think.best) || { kind: 'drive', side: 'S', pace: 0.5 } : q;
-    const stretch = stretchOf(p, b), v = Math.hypot(p.vx, p.vy), sideGap = Math.min(b.x, W - b.x), backGap = L - b.y;
+    const stretch = stretchOf(p, b), dive = !!(p.plan && p.plan.dive) && stretch > 1, v = Math.hypot(p.vx, p.vy), sideGap = Math.min(b.x, W - b.x), backGap = L - b.y;
     // how loose the reply comes out: stretched or cramped, on the run, on tired legs, dug off a wall, or hurried by pace
     let loose = p.st.lungeCost * stretch + 0.25 * (v / p.st.vmax) ** 2 + 0.5 * (1 - p.legs) ** 2 + p.st.loose + 0.2 * p.st.overrun + 0.01 * speedOf(b)
       + (sideGap < 0.3 ? 0.5 * (1 - sideGap / 0.3) : 0) + (backGap < 0.5 ? 0.35 * (1 - backGap / 0.5) : 0)
       // hurried: got there with nothing in hand, so the racket is late and the feet are not set
       + (p.plan ? 0.5 * clamp((0.3 - p.plan.slack) / 0.3, 0, 1) : 0.3);
     // timing: a swing started as the ball arrives is the player's own; one made early is played for them, never perfectly
+    if (dive) loose = Math.max(loose, 1);
     let timed = false;
     if (!q.bot) { if (this.t - p.queuedAt <= 0.18) { loose -= 0.12; timed = true; } else loose += 0.1; }
     const near = c.x < W / 2 ? 'L' : 'R';
@@ -327,6 +340,7 @@ export class Game {
     let kind = intent.kind;
     if (kind === 'kill' && c.z < 0.25) kind = 'drive';
     const spec = tighten(stroke(kind, side, intent.pace ?? 0.5, c), p.st.err);
+    if (intent.wall && !spec.via) { spec.wall = { x: clamp(intent.wall.x, 0.15, W - 0.15), z: clamp(intent.wall.z, this.o.tin + 0.06, FRONT_OUT - 0.15) }; spec.via = null; spec.fixed = true; delete spec.land; }
     if (spec.land) {
       if (intent.x != null) spec.land.x = clamp(intent.x, 0.2, W - 0.2);
       if (intent.depth != null) spec.land.y = clamp(intent.depth, 0.6, L - 0.6);
@@ -338,6 +352,14 @@ export class Game {
     if (hit) return this.askLet(p.id, 'front', { wouldHit: hit, atBall: true });
     p.legs = Math.max(0.05, p.legs - 0.006 - 0.02 * Math.min(1, stretch));
     this.strike(p, c, spec, shot, o);
+    if (dive) {
+      // thrown full length at the ball: sliding on, down for a second, and the legs pay for it
+      const dx = c.x - p.x, dy = c.y - p.y, d = Math.hypot(dx, dy) || 1;
+      p.vx = dx / d * 3.2; p.vy = dy / d * 3.2; p.diveT = this.t; p.downUntil = this.t + DIVE_DOWN;
+      p.legs = Math.max(0.05, p.legs - 0.16 * p.st.stamina); p.reserve = Math.max(0.45, p.reserve - 0.04 * p.st.stamina);
+      this.stats.dives = (this.stats.dives || 0) + 1; this.last.dive = true;
+      this.emit({ type: 'dive', player: p.id });
+    }
   }
 
   // solve the launch for a stroke, spoiled by as much as the player was in trouble
@@ -352,7 +374,7 @@ export class Game {
       else spec.land.y = Math.max(4.4, spec.land.y - 1.8 * lam);     // a loose length falls short, there to be volleyed
       if (spec.kind === 'drive' || spec.kind === 'kill') spec.speed *= 1 - 0.2 * Math.min(1, lam);
     }
-    if (spec.wall) spec.wall.z += tin - TIN_WSF + 0.35 * lam;
+    if (spec.wall) spec.wall.z += (spec.fixed ? 0 : tin - TIN_WSF) + 0.35 * lam;
     return { sol: solveShot(p0, spec, tin, minWall ?? tin + spec.margin + 0.25 * lam), lam };
   }
 
@@ -371,6 +393,7 @@ export class Game {
     const o = this.players[1 - p.id];
     o.plan = null; o.think = null; o.planT = 0; o.queued = null; o.impeded = 0; o.lineBlocked = false; o.from = { x: o.x, y: o.y }; o.splitT = this.t; o.clearTo = null;
     p.clearT = 0; p.clearTo = null; p.boxed = false;
+    o.diveRoll = Math.abs(Math.sin(this.t * 91.7 + o.id * 13.3) * 43758.5453) % 1;
     o.reactUntil = this.t + o.st.react * (1 + 0.6 * Math.min(1, Math.hypot(o.vx, o.vy) / 2.5)) + (serve ? 0 : 0.09 * p.st.hold * (1 - Math.min(1, lam)));    // a ball held and disguised is read late; not when it is scrambled back
     const kmh = v * 3.6;
     if (kmh > this.stats.top) this.stats.top = kmh;

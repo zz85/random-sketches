@@ -2,7 +2,7 @@
 // errors, the whole court is on screen on a laptop and on a phone held upright, a key press and a swipe
 // become strokes, a tap runs the player, serves and rallies are scored, the menu pauses, the roster picks
 // the players, and a let asked for and a swing with no room are decided by the referee. The menu fits a
-// phone upright and on its side, and the swipes can be turned over.
+// phone upright and on its side, the swipes come in three profiles, and turn by turn stops for a target.
 // node smoke.js   Writes shot_*.png. SwiftShader is slow, so the game is stepped by hand, not timed.
 import http from 'http';
 import path from 'path';
@@ -183,6 +183,19 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('the hint names both', await ev(`/Swipe down to drive, swipe up to lob/.test(document.getElementById('hint').textContent)`), await ev(`document.getElementById('hint').textContent`));
     await ptr('pointerdown', 195, 600); await sleep(120); await ptr('pointerup', 195, 380);
     check('a swipe up on the court is now a lob', await ev(`(() => { const q = __squash.game.players[0].queued, l = __squash.game.last; return (!!q && q.kind === 'lob') || (l.player === 0 && l.kind === 'lob'); })()`), await ev(`JSON.stringify(__squash.game.players[0].queued || __squash.game.last.kind)`));
+
+    // ---- turn by turn: the game stops for a target ----
+    await size(1280, 800, false);
+    await open('play&server=1&opp=club&control=turn');
+    check('turn by turn: the game stops as the ball arrives and asks for a target', await until(`__squash.aim`, 240 * 20, 1) && await ev(`(() => { const S = __squash, t = S.game.t; S.step(60); return S.game.t === t && S.aim && !S.aim.timed && /target/.test(document.getElementById('hint').textContent) && document.body.classList.contains('aiming'); })()`), await ev(`document.getElementById('hint').textContent`));
+    const kinds = await ev(`(() => { const S = __squash, v = S.view, k = (x, y, z) => { const p = v.screen(x, y, z), q = v.pick(p.x, p.y); return q ? q.s + ':' + S.targetIntent(q).kind : 'none'; }; return [k(1.6, 0, 2.0), k(3.2, 0, 3.6), k(5, 0, 0.7), k(5.8, 1.2, 0), k(5.8, 7.5, 0), k(0, 5, 1.2), k(6.4, 5, 1.2)].join(' '); })()`);
+    check('targets: wall a drive, high a lob, low a kill; floor short a drop, deep a drive; side walls a boast', kinds === 'front:drive front:lob front:kill floor:drop floor:drive left:boast right:boast', kinds);
+    await shot('turn');
+    const wp = await ev(`__squash.view.screen(1.6, 0, 2.0)`);
+    await ptr('pointerdown', wp.x, wp.y); await ptr('pointerup', wp.x, wp.y);
+    check('a tap on the front wall plays the ball there and the game goes on', await ev(`!__squash.aim`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240, 1) && await ev(`(() => { const l = __squash.game.last; return l.player === 0 && l.kind === 'drive' && !l.timed; })()`), await ev(`JSON.stringify(__squash.game.last)`).then((t) => t.slice(0, 120)));
+    await key('keydown', 'KeyX');
+    check('X asks for a dive', await ev(`__squash.game.players[0].diveAsk > __squash.game.t && __squash.game.o.autoDive === true`));
 
     // ---- offline: everything the service worker precaches exists ----
     const shell = fs.readFileSync(path.join(DIR, 'sw.js'), 'utf8').match(/const SHELL = \[(.*?)\]/s)[1].match(/'[^']+'/g).map((s) => s.slice(1, -1)).filter((s) => s !== './');

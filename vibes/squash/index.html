@@ -100,6 +100,7 @@
   #bLet.show { display: block; }
   @keyframes pulse { from { box-shadow: 0 0 0 0 rgba(255, 216, 74, 0.5); } to { box-shadow: 0 0 0 8px rgba(255, 216, 74, 0); } }
   @media (prefers-reduced-motion: reduce) { #bLet { animation: none; } }
+  body.aiming canvas { cursor: crosshair; } body.aiming #hint { font-weight: 600; background: var(--glass); border: 1px solid rgba(255, 216, 74, 0.6); border-radius: 12px; padding: 8px 12px; width: auto; max-width: 92vw; }
   #swipeNote { display: block; color: var(--dim); font-size: 12px; margin: 4px 2px 0; }
   .go { display: flex; gap: 8px; margin-top: 16px; }
   .go button { flex: 1; border: 0; border-radius: 12px; padding: 12px; font-size: 16px; font-weight: 700; cursor: pointer; background: #ffd84a; color: #14161a; }
@@ -156,6 +157,8 @@
     <details id="more">
       <summary>Options</summary>
       <div class="row"><span>Touch</span><div><div class="seg" data-k="swipe"><button data-v="classic">Classic</button><button data-v="reverse">Reverse</button><button data-v="highlow">High-low</button></div><small id="swipeNote"></small></div></div>
+      <div class="row"><span>Control</span><div class="seg" data-k="control"><button data-v="live">Live</button><button data-v="turn">Turn by turn</button></div></div>
+      <div class="row"><span>Dives</span><div class="seg" data-k="dive"><button data-v="true">Auto</button><button data-v="false">Off</button></div></div>
       <div class="row"><span>Racket</span><div class="seg" data-k="racket"><button data-v="modern">Modern</button><button data-v="classic">Old round head</button></div></div>
       <div class="row"><span>Feet</span><div class="seg" data-k="assist"><button data-v="true">Run, clear and ask for me</button><button data-v="false">I do it</button></div></div>
       <div class="row"><span>Markers</span><div class="seg" data-k="markers"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
@@ -174,8 +177,13 @@
         <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Run up and back</td></tr>
         <tr><td>Serving</td><td><kbd>S</kbd> hard, <kbd>A</kbd> lob; <kbd>←</kbd> <kbd>→</kbd> first to change box</td></tr>
         <tr><td><kbd>F</kbd></td><td>Let, please</td></tr>
+        <tr><td><kbd>X</kbd></td><td>Dive for a ball that is past a lunge (automatic unless Dives is off)</td></tr>
         <tr><td><kbd>P</kbd> <kbd>C</kbd> <kbd>M</kbd> <kbd>T</kbd></td><td>Pause, camera, sound, markers</td></tr>
       </table>
+      <h3>Turn by turn</h3>
+      <p style="margin:4px 0 0">Options › Control. Swing as usual and the game stops and waits for a target: tap the front wall to hit that spot (high is a lob, just over the tin a kill), the floor for where the ball should first bounce (near the front is a drop), or a side wall for a boast. If you do not swing, it stops by itself as the ball reaches you, and the shot is a little looser for it.</p>
+      <h3>Dives</h3>
+      <p style="margin:4px 0 0">A ball past a full lunge can still be had with a dive. It comes back scrambled, costs a sixth of your legs, and leaves you on the floor for a second.</p>
       <h3>Lets and strokes</h3>
       <p style="margin:4px 0 0">Once you have hit the ball you must get out of the way: the other player is owed a straight line to the ball, room to swing, and the whole front wall to hit. If you are held up on your way to the ball, ask: <kbd>F</kbd>, or the Let button when it shows. The referee gives a <b>let</b> (play it again) if they were doing all they could to clear, a <b>stroke</b> (the rally is yours) if they were not, if you had no room to swing, or if your shot would have hit them on its way to the front wall, and <b>no let</b> (you lose the rally) if nothing was in your way or you could not have got the ball back. A swing there is no room for is stopped for you and asked about. It works both ways: stand on your own shot and the stroke goes against you. With "Run, clear and ask for me" your player clears and asks by itself.</p>
       <h3>Rules</h3>

@@ -63,7 +63,9 @@ export const PLAYERS = {
     vmax: 5.2, accel: 7.8, react: 0.145, reach: 0.89, lunge: 0.68, lungeCost: 0.65, hold: 0.3, err: 0.92, smart: 0.96, aggression: 0.85, read: 0.48, stamina: 0.92, pace: 1.05,
     habits: { kill: 0.08, boast: 0.05, drive: 0.05 } }),
 };
-for (const [id, p] of Object.entries(PLAYERS)) { p.id = id; p.label = p.short; }
+// how readily each dives for a ball that is past a lunge (Coll is known for it)
+const DIVES = { club: 0.05, county: 0.12, pro: 0.3, farag: 0.4, coll: 0.9, ashour: 0.35, gawad: 0.2, matthew: 0.3, willstrop: 0.1, elias: 0.25, gaultier: 0.5 };
+for (const [id, p] of Object.entries(PLAYERS)) { p.id = id; p.label = p.short; p.dive = DIVES[id] ?? 0.2; }
 
 export const OPPONENTS = ['club', 'county', 'pro', 'farag', 'coll', 'ashour', 'gawad', 'matthew', 'willstrop', 'elias', 'gaultier'];
 export const SELVES = ['you', 'farag', 'coll', 'ashour', 'gawad', 'matthew', 'willstrop', 'elias', 'gaultier'];

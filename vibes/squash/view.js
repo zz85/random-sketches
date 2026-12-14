@@ -182,6 +182,19 @@ export class View {
     const t = -o.y / d.y, x = o.x + d.x * t, y = o.z + d.z * t;
     return x < -0.5 || x > W + 0.5 || y < -0.5 || y > L + 0.5 ? null : { x, y };
   }
+  // the court surface under a screen position: { s: 'front' | 'floor' | 'left' | 'right', x, y, z } in game coordinates, or null
+  pick(cx, cy) {
+    const r = this.canvas.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera);
+    const o = this.ray.ray.origin, d = this.ray.ray.direction; let best = null;
+    const at = (t, s) => {
+      if (!(t > 0) || (best && t >= best.t)) return;
+      const x = o.x + d.x * t, z = o.y + d.y * t, y = o.z + d.z * t;
+      if (x > -0.01 && x < W + 0.01 && y > -0.01 && y < L + 0.01 && z > -0.01 && z < (s === 'floor' ? 0.01 : FRONT_OUT)) best = { t, s, x, y, z };
+    };
+    at(-o.y / d.y, 'floor'); at(-o.z / d.z, 'front'); at(-o.x / d.x, 'left'); at((W - o.x) / d.x, 'right');
+    return best;
+  }
   // a game point in screen pixels
   screen(x, y, z = 0) { const r = this.canvas.getBoundingClientRect(), v = this.v.set(x, z, y).project(this.camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; }
   mark(x, z, strength) {

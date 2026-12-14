@@ -8,7 +8,7 @@ import { predict } from './ai.js';
 import { solveShot, stroke } from './shots.js';
 import { BODY, inFan, swingSpace, access, flightHits, decide, ballHit } from './interference.js';
 import { PLAYERS, OPPONENTS, SELVES, profile, bars } from './players.js';
-import { Game } from './game.js';
+import { Game, DIVE_DOWN } from './game.js';
 
 test('8.1.4 the front wall: who is in the fan', () => {
   const c = { x: 5.9, y: 8.0 };                                       // a ball in the back right corner
@@ -173,4 +173,33 @@ test('profiles: complete, and the professionals beat the club player', () => {
     for (let i = 0; g.phase !== 'over' && i < 240 * 60 * 30; i++) { g.step(); g.events.length = 0; }
     assert.equal(g.match.winner, 1, `${id} ${g.match.history}`);
   }
+});
+
+test('dives: for the ball past a lunge; scrambled, costly, and a second on the floor', () => {
+  const run = (players) => {
+    const g = new Game({ bots: [true, true], players, bestOf: 1, seed: 3 }), legs = [1, 1]; let n = 0;
+    for (let i = 0; g.phase !== 'over' && i < 240 * 60 * 40; i++) {
+      g.players.forEach((p, k) => { legs[k] = p.legs; });
+      g.step();
+      for (const e of g.events) if (e.type === 'dive') {
+        const p = g.players[e.player]; n++;
+        assert.ok(g.last.player === e.player && g.last.dive && g.last.loose >= 1, 'the ball comes back scrambled');
+        assert.ok(legs[e.player] - p.legs >= 0.1 || p.legs <= 0.06, `legs ${legs[e.player].toFixed(2)} -> ${p.legs.toFixed(2)}`);
+        assert.ok(Math.abs(p.downUntil - g.t - DIVE_DOWN) < 1e-6 && !g.canHit(p), 'down for a second');
+        assert.ok(Math.hypot(p.vx, p.vy) > 3, 'sliding on');
+      }
+      g.events.length = 0;
+    }
+    return n;
+  };
+  assert.ok(run(['coll', 'farag']) >= 3, 'Coll and Farag dive');
+  assert.equal(run([{ ...PLAYERS.coll, dive: 0 }, { ...PLAYERS.farag, dive: 0 }]), 0, 'and not when they will not');
+});
+
+test('a target on the front wall is where the ball goes; a swing made for the player is not timed', () => {
+  const g = stage({ x: 3.2, y: 6.5, z: 0.6 }, { x: 4.2, y: 6.8 }, { x: 1.0, y: 8.6 });
+  g.swing(0, { kind: 'drive', side: 'S', pace: 0.6, wall: { x: 1.5, z: 2.0 }, untimed: true }); g.playShot(g.players[0]);
+  assert.equal(g.rally.striker, 0); assert.equal(g.last.timed, false);
+  let hit = null; for (let i = 0; i < 240 && !hit; i++) { g.step(); hit = g.events.find((e) => e.type === 'bounce'); }
+  assert.equal(hit.s, 'front'); assert.ok(Math.abs(hit.x - 1.5) < 0.6 && Math.abs(hit.z - 2.0) < 0.6, `hit the wall at ${hit.x.toFixed(2)}, ${hit.z.toFixed(2)}`);
 });

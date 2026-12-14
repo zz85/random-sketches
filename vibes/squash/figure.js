@@ -138,6 +138,8 @@ export function poseFigure(f, p, game, dt, myTurn) {
     if (splitOn && split < 0.1) pick = hash(p.splitT) < 0.5 ? 0 : 1;
     if (pick >= 0) { const ft = f.feet[pick]; ft.u = 0; ft.sx = ft.x; ft.sy = ft.y; ft.dur = ft.force ? 0.19 : clamp(0.3 - 0.036 * sp, 0.12, 0.27); ft.h = ft.force ? 0.1 : 0.05 + 0.02 * sp; }
   }
+  // in a dive the feet leave the floor and trail out behind
+  if ((f.dk || 0) > 0.3 && f.dv) f.feet.forEach((ft, i) => { const s = i ? 1 : -1, q = 1 - Math.exp(-dt * 14); ft.x = lerp(ft.x, p.x - f.dv.x * 0.85 + rx * 0.12 * s, q); ft.y = lerp(ft.y, p.y - f.dv.z * 0.85 + ry * 0.12 * s, q); ft.u = 1; });
   for (const ft of f.feet) {
     if (ft.u >= 1) { ft.lift = 0; continue; }
     ft.u = Math.min(1, ft.u + dt / ft.dur);
@@ -149,16 +151,21 @@ export function poseFigure(f, p, game, dt, myTurn) {
   const thigh = 0.45 * k, shin = 0.45 * k, leg = thigh + shin - 0.02;
   // in a lunge the weight goes over the lead leg: the hips move towards that foot and drop, so the lead knee bends
   // over the foot and the trailing leg straightens out behind
-  const lf = f.feet[f.lead], cx = p.x + 0.42 * f.lunge * (lf.x - p.x), cy = p.y + 0.42 * f.lunge * (lf.y - p.y);
+  const lf = f.feet[f.lead], over = 0.42 * f.lunge * (1 - (f.dk || 0)), cx = p.x + over * (lf.x - p.x), cy = p.y + over * (lf.y - p.y);      // not in a dive: the feet are behind
   let hipH = 0.93 * k - 0.05 - 0.05 * Math.min(1, sp / 3) - 0.24 * f.lunge * (0.55 + 0.45 * f.low) - (splitOn && split > 0.08 ? 0.07 * Math.sin(Math.PI * (split - 0.08) / 0.32) : 0) - (w > 0.4 ? 0.06 * f.low * w : 0);
   f.feet.forEach((ft, i) => { const s = i ? 1 : -1, d = Math.hypot(ft.x - (cx + rx * 0.1 * s), ft.y - (cy + ry * 0.1 * s)); hipH = Math.min(hipH, Math.sqrt(Math.max(0.2, leg * leg - d * d)) + 0.08 + ft.lift); });
   f.hip = lerp(f.hip, Math.max(0.5 * k, hipH), 1 - Math.exp(-dt * 22));
-  J.pel.set(cx, f.hip, cy);
+  // a dive: thrown flat at the ball over the last fifth of a second, down for most of a second, then up
+  const dvT = t - (p.diveT ?? -9), dkT = dvT >= 0 && dvT < 1 ? (dvT < 0.6 ? 1 : 1 - ease((dvT - 0.6) / 0.4)) : plan && plan.dive && toHit < 0.22 ? 0.8 * ease(1 - Math.max(0, toHit) / 0.22) : 0;
+  f.dk = lerp(f.dk || 0, dkT, 1 - Math.exp(-dt * 18));
+  J.pel.set(cx, lerp(f.hip, 0.2, f.dk), cy);
 
   // ---- spine: leaning into the lunge and into a run ----
   if (hitAt && (w > 0 || lunging)) { J.W.set(hitAt.x - p.x, 0, hitAt.y - p.y); if (J.W.lengthSq() < 1e-4) J.W.copy(J.F); J.W.normalize(); } else J.W.copy(J.F);
-  const lean = 0.1 + 0.34 * f.lunge + 0.1 * Math.min(1, sp / 4) + 0.1 * w * f.low;
-  J.S.copy(UP).multiplyScalar(Math.cos(lean)).addScaledVector(f.lunge > 0.1 || w > 0.3 ? J.W : J.F, Math.sin(lean)).normalize();
+  // the line of a dive is set as the player takes off and kept while they slide
+  if (f.dk > 0.1) { if (hitAt && !(dvT > 0.03 && dvT < 1) || !f.dv) (f.dv ||= V()).copy(J.W); else J.W.copy(f.dv); }
+  const lean = lerp(0.1 + 0.34 * f.lunge + 0.1 * Math.min(1, sp / 4) + 0.1 * w * f.low, 1.48, f.dk);
+  J.S.copy(UP).multiplyScalar(Math.cos(lean)).addScaledVector(f.lunge > 0.1 || w > 0.3 || f.dk > 0.1 ? J.W : J.F, Math.sin(lean)).normalize();
   if (sp > 0.8 && f.lunge < 0.1) { J.S.x += 0.06 * p.vx / sp; J.S.z += 0.06 * p.vy / sp; J.S.normalize(); }
   J.chest.copy(J.pel).addScaledVector(J.S, 0.48 * k);
   J.neck.copy(J.chest).addScaledVector(J.S, 0.12 * k);
