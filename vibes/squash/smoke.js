@@ -65,7 +65,11 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t < 0.12`, 6000);
     const inRally = await ev(`__squash.game.phase === 'rally'`);
     if (inRally) {
-      await ptr('pointerdown', 640, 600); await sleep(120); await ptr('pointerup', 520, 380);
+      await ptr('pointerdown', 640, 600); await sleep(60); await ptr('pointermove', 580, 490);
+      const mid = await ev(`__squash.trail && __squash.trail.label`); await sleep(60); await ptr('pointerup', 520, 380);
+      const tr = await ev(`(() => { const t = __squash.trail; return t && { label: t.label, pts: t.pts.length, fade: t.fade }; })()`);
+      await ev(`__squash.step(0)`); await sleep(80); await shot('trail');
+      check('the swipe leaves a trail labelled with the shot it was read as, while dragging and after', /^(Drive|Kill|Drop)/.test(mid || '') && tr && /^Drive to the left/.test(tr.label) && tr.pts >= 3 && tr.fade > 0.5, JSON.stringify({ mid, tr }));
       check('a swipe up and to the left is a drive to the left', await ev(`(() => { const q = __squash.game.players[0].queued; return !!q && q.kind === 'drive' && q.side === 'L'; })()`) || await ev(`__squash.game.last.player === 0`));
     } else check('a second ball came back to swipe at', true, '(the Club player missed; skipped)');
 

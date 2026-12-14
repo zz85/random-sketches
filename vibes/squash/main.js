@@ -9,7 +9,7 @@ import { drawWall, drawCoverage, drawEnds, SHOW, PRESETS } from './statsview.js'
 const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const store = (() => { try { return JSON.parse(localStorage.getItem('squash') || '{}'); } catch (e) { return {}; } })();
-const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', aimBy: 'point', pull: 'long', input: 'swipe', dive: true, endShow: PRESETS.strike.show, ...store };
+const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', trail: 'label', aimBy: 'point', pull: 'long', input: 'swipe', dive: true, endShow: PRESETS.strike.show, ...store };
 if (!Array.isArray(opts.endShow)) opts.endShow = PRESETS.strike.show;
 if (q.has('level')) opts.opp = q.get('level');
 for (const k of ['opp', 'self', 'cam']) if (q.has(k)) opts[k] = q.get(k);
@@ -22,6 +22,8 @@ if (q.has('input')) opts.input = q.get('input');
 opts.input = opts.input === 'keys' ? 'keys' : 'swipe';      // what the hints and the help teach: swipes (touch or mouse) or the keyboard. Both work either way
 if (q.has('dive')) opts.dive = q.get('dive') !== '0';
 opts.control = opts.control === 'turn' ? 'turn' : 'live';
+if (q.has('trail')) opts.trail = q.get('trail');
+opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label';
 if (q.has('aimBy')) opts.aimBy = q.get('aimBy');
 opts.aimBy = opts.aimBy === 'sling' ? 'sling' : 'point'; opts.pull = opts.pull === 'short' ? 'short' : 'long';
 // Touch profiles: what each swipe plays. Sideways is the boast in all of them.
@@ -278,8 +280,60 @@ export function readSwipe(dx, dy, secs, size, profile = 'classic') {
 }
 let down = null;
 const cv = $('c');
-cv.addEventListener('pointermove', (e) => showAim(e.clientX, e.clientY));
-cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
+// ---- the swipe trail: the finger's path, and what the swipe was read as ----
+// While the finger is down the trail is drawn with what it would play if let go now; on release it stays a moment
+// with what it played (or why nothing: a tap, too soon, not your shot), then fades.
+const trailCv = $('trail'), tg = trailCv.getContext('2d');
+const KIND_COL = { drive: '#ffd84a', drop: '#7fe0a8', lob: '#8ab8ff', boast: '#ff9f6b', kill: '#ff5d6c', 'serve-hard': '#ffd84a', 'serve-lob': '#8ab8ff' };
+const SIDE_NAME = { L: ' to the left', R: ' to the right', S: '' };   // the side of the court, so from the left half a drive to the left is a straight one
+let trail = null;          // { pts: [[x, y, t]], label, col, fade }
+function trailRead(x, y) {
+  if (!down) return null;
+  const s = readSwipe(x - down.x, y - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
+  return s;
+}
+function trailLabel(sw, serve) {
+  if (!sw) return { text: 'Tap', col: '#ffffff' };
+  const kind = serve ? (sw.kind === 'drive' || sw.kind === 'kill' ? 'serve-hard' : 'serve-lob') : sw.kind;
+  const name = { 'serve-hard': 'Hard serve', 'serve-lob': 'Lob serve' }[kind] || kind[0].toUpperCase() + kind.slice(1);
+  const side = serve || kind === 'boast' ? '' : SIDE_NAME[sw.side];
+  return { text: `${name}${side} · ${Math.round(sw.pace * 100)} %`, col: KIND_COL[kind] };
+}
+function drawTrail(dt) {
+  const dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (trailCv.width !== w || trailCv.height !== h) { trailCv.width = w; trailCv.height = h; }
+  tg.setTransform(dpr, 0, 0, dpr, 0, 0); tg.clearRect(0, 0, innerWidth, innerHeight);
+  if (!trail || opts.trail === 'off') return;
+  if (!down && (trail.fade -= dt) <= 0) { trail = null; return; }
+  const a = down ? 1 : Math.min(1, trail.fade / 0.4), pts = trail.pts;
+  tg.globalAlpha = a; tg.lineCap = 'round'; tg.lineJoin = 'round';
+  for (let i = 1; i < pts.length; i++) {          // thin at the start, thick at the end
+    tg.strokeStyle = trail.col; tg.lineWidth = 3 + 9 * (i / pts.length);
+    tg.beginPath(); tg.moveTo(pts[i - 1][0], pts[i - 1][1]); tg.lineTo(pts[i][0], pts[i][1]); tg.stroke();
+  }
+  const [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1];
+  tg.fillStyle = trail.col; tg.beginPath(); tg.arc(x0, y0, 5, 0, 7); tg.fill();
+  if (pts.length > 1 && Math.hypot(x1 - x0, y1 - y0) > 12) {     // an arrowhead the way it went
+    const [xp, yp] = pts[Math.max(0, pts.length - 4)], ang = Math.atan2(y1 - yp, x1 - xp);
+    tg.beginPath(); tg.moveTo(x1 + 16 * Math.cos(ang), y1 + 16 * Math.sin(ang));
+    tg.lineTo(x1 + 12 * Math.cos(ang + 2.3), y1 + 12 * Math.sin(ang + 2.3)); tg.lineTo(x1 + 12 * Math.cos(ang - 2.3), y1 + 12 * Math.sin(ang - 2.3)); tg.fill();
+  }
+  if (opts.trail === 'label' && trail.label) {
+    tg.font = '600 15px system-ui, sans-serif'; const tw = tg.measureText(trail.label).width, lx = Math.min(innerWidth - tw - 16, Math.max(8, x1 + 18)), ly = Math.min(innerHeight - 12, Math.max(28, y1 - 18));
+    tg.fillStyle = 'rgba(10,12,16,0.72)'; tg.beginPath(); tg.roundRect(lx - 8, ly - 19, tw + 16, 27, 8); tg.fill();
+    tg.fillStyle = trail.col; tg.fillText(trail.label, lx, ly);
+  }
+  tg.globalAlpha = 1;
+}
+const swipeMode = () => !aim && !live && !demo;
+cv.addEventListener('pointermove', (e) => {
+  if (down && trail && e.pointerId === down.id) {
+    trail.pts.push([e.clientX, e.clientY]);
+    const l = trailLabel(trailRead(e.clientX, e.clientY), game.phase === 'serve'); trail.label = l.text === 'Tap' ? '' : l.text; trail.col = l.col;
+  }
+  showAim(e.clientX, e.clientY);
+});
+cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; trail = swipeMode() ? { pts: [[e.clientX, e.clientY]], label: '', col: '#ffffff', fade: 0 } : null; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
 cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
   const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
@@ -289,6 +343,12 @@ cv.addEventListener('pointerup', (e) => {
   if (aim && opts.aimBy === 'sling') { if (aim) aim.pull = null; const t = sl || aim.def; if (t && playing()) finishAim(targetIntent(t.k, t.pace)); return; }
   if (!playing()) return;
   if (aim) { const k = view.pick(e.clientX, e.clientY); if (k) finishAim(targetIntent(k)); return; }
+  if (trail) {                                       // what the swipe did, left on the trail for a moment
+    trail.pts.push([e.clientX, e.clientY]);
+    const serve = game.phase === 'serve', l = trailLabel(s, serve);
+    const why = !s ? '' : serve && game.match.server !== 0 ? ' · not your serve' : !serve && game.rally.striker === 0 ? ' · wait for their shot' : '';
+    trail.label = s ? l.text + why : ''; trail.col = why ? '#9aa0aa' : l.col; trail.fade = s ? 1.1 : 0.25;
+  }
   if (s) return fire(s.kind, s.side, s.pace);
   // two taps close together: dive
   const now = performance.now(), twice = !!lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 70;
@@ -298,7 +358,7 @@ cv.addEventListener('pointerup', (e) => {
   if (!f) return;
   if (game.phase === 'serve') { if (game.match.server === 0) game.setBox(f.x < W / 2 ? 'L' : 'R'); } else game.goTo(0, f.x, f.y);
 });
-cv.addEventListener('pointercancel', () => { down = null; });
+cv.addEventListener('pointercancel', () => { down = null; trail = null; });
 
 let lastTap = null;
 $('bLet').addEventListener('click', () => { if (playing()) game.askLet(0); });
@@ -346,6 +406,7 @@ for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click
   opts[k] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
   if (!demo && (k === 'assist' || k === 'markers')) game.o.assist = opts.assist;   // these apply at once, as does the swipe; the rest at the next match
   if (k === 'swipe' || k === 'input') hint('', 0);
+  if (k === 'trail') trail = null;
   if (k === 'racket') view.racket = opts.racket;
   if (k === 'dive' && !demo) game.o.autoDive = opts.dive;
   if ((k === 'control' || k === 'aimBy') && live) { live = null; view.setPath(null); }
@@ -421,6 +482,7 @@ function advance(dt) {
   game.players.forEach((p, i) => { const a = Math.hypot(p.vx - prevV[i][0], p.vy - prevV[i][1]) / dt; prevV[i] = [p.vx, p.vy]; if (a > 11 && Math.hypot(p.vx, p.vy) > 1.2 && Math.random() < dt * 9) sound.squeak(); });
 }
 function hud(dt) {
+  drawTrail(dt);
   if ((callT -= dt) <= 0) $('call').classList.remove('show');
   if ((shotT -= dt) <= 0) $('shot').classList.remove('show');
   if (hintT > 0 && (hintT -= dt) <= 0) $('hint').classList.remove('show');
@@ -454,6 +516,6 @@ if ('serviceWorker' in navigator && !held && !q.has('nosw')) navigator.serviceWo
 
 // for the smoke test and the console
 window.__squash = {
-  get game() { return game; }, get aim() { return aim; }, get live() { return live; }, view, opts, sound, start, readSwipe, TOUCH, targetIntent,
+  get game() { return game; }, get aim() { return aim; }, get live() { return live; }, get trail() { return trail; }, view, opts, sound, start, readSwipe, TOUCH, targetIntent,
   step(n = 1, draw = true) { for (let i = 0; i < n && game.phase !== 'over'; i++) { if (!tick()) break; } if (draw) { view.render(game, n * DT, { markers: opts.markers && !demo }); hud(n * DT); } return game.t; },
 };
