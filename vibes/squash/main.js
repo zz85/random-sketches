@@ -1,5 +1,5 @@
 // The page: runs the match at 240 steps a second, turns keys and swipes into swings, and shows the score.
-import { Game, DT } from './game.js';
+import { Game, DT, TIMING } from './game.js';
 import { PLAYERS, OPPONENTS, SELVES, profile, bars } from './players.js';
 import { View } from './view.js';
 import { Sound } from './audio.js';
@@ -25,6 +25,8 @@ opts.control = opts.control === 'turn' ? 'turn' : 'live';
 if (q.has('trail')) opts.trail = q.get('trail');
 opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label';
 if (q.has('aimBy')) opts.aimBy = q.get('aimBy');
+if (q.has('timing')) opts.timing = q.get('timing');
+opts.timing = TIMING[opts.timing] ? opts.timing : 'assist'; opts.offset = clamp(Math.round(+opts.offset || 0), -150, 150);   // ms
 opts.aimBy = opts.aimBy === 'sling' ? 'sling' : 'point'; opts.pull = opts.pull === 'short' ? 'short' : 'long';
 // Touch profiles: what each swipe plays. Sideways is the boast in all of them.
 const TOUCH = {
@@ -43,6 +45,8 @@ const view = new View($('c'), { tin: opts.tin });
 const sound = new Sound(); sound.on = opts.sound;
 let game, demo = true, paused = false, hintT = 0, callT = 0, shotT = 0, firstRally = true;
 const coarse = matchMedia('(pointer: coarse)').matches;
+// timing it yourself is for Live play: turn by turn stops for the shot, so there is nothing to time
+const timingNow = () => (opts.control === 'turn' ? 'assist' : opts.timing), mineT = () => !demo && timingNow() !== 'assist';
 const sw = () => opts.input === 'swipe', mouse = coarse ? '' : ' with the mouse';
 
 let shownCard = 'opp', letHinted = false, diveHinted = false;
@@ -51,7 +55,7 @@ function start(human) {
   demo = !human; paused = false; aim = null; firstRally = true; letHinted = false; diveHinted = false;
   // behind the menu two of the professionals play each other
   const a = PROS[Math.floor(Math.random() * PROS.length)], b = PROS.filter((id) => id !== a)[Math.floor(Math.random() * (PROS.length - 1))];
-  game = new Game({ bots: [!human, true], players: human ? [opts.self, opts.opp] : q.has('demo') ? q.get('demo').split(',') : [a, b], bestOf: human ? opts.bestOf : 1, tin: opts.tin, assist: opts.assist, autoDive: opts.dive, ...(seed !== undefined ? { seed } : {}), ...(q.has('server') ? { server: +q.get('server') } : {}) });
+  game = new Game({ bots: [!human, true], players: human ? [opts.self, opts.opp] : q.has('demo') ? q.get('demo').split(',') : [a, b], bestOf: human ? opts.bestOf : 1, tin: opts.tin, assist: opts.assist, autoDive: opts.dive, timing: timingNow(), offset: opts.offset / 1000, ...(seed !== undefined ? { seed } : {}), ...(q.has('server') ? { server: +q.get('server') } : {}) });
   view.setTin(opts.tin); view.setCamera(opts.cam); view.racket = opts.racket;
   $('cpuName').textContent = game.players[1].st.short;
   $('pl0').querySelector('span:last-child').textContent = human ? 'You' : game.players[0].st.short;
@@ -78,9 +82,15 @@ function score() {
 function call(big, small, secs = 1.8) { const c = $('call'); c.firstElementChild.textContent = big; c.lastElementChild.textContent = small || ''; c.classList.add('show'); callT = secs; }
 function hint(text, secs = 4) { const h = $('hint'); h.textContent = text; h.classList.toggle('show', !!text); hintT = secs; }
 const QCOL = { Perfect: '#35e06a', Good: '#bfe86a', Loose: '#ffb347', Scrambled: '#ff6a52' };
+const msOf = (err) => { const ms = Math.round(err * 1000); return Math.abs(ms) < 5 ? 'on time' : `${Math.abs(ms)} ms ${ms < 0 ? 'early' : 'late'}`; };
 function shot(e) {
+  const s = $('shot'), tm = e.timing && e.timing.err != null ? ` · ${msOf(e.timing.err)}` : !e.timed && !e.serve ? ', early' : '';
+  s.innerHTML = `<i style="background:${e.player ? 'var(--cpu)' : 'var(--you)'}"></i>${e.name} · ${Math.round(e.kmh)} km/h${e.player === 0 && !demo && e.quality ? `<em style="color:${QCOL[e.quality]}">${e.quality}${tm}</em>` : ''}`;
+  s.classList.add('show'); shotT = 2.2;
+}
+function whiff(e) {
   const s = $('shot');
-  s.innerHTML = `<i style="background:${e.player ? 'var(--cpu)' : 'var(--you)'}"></i>${e.name} · ${Math.round(e.kmh)} km/h${e.player === 0 && !demo && e.quality ? `<em style="color:${QCOL[e.quality]}">${e.quality}${!e.timed && !e.serve ? ', early' : ''}</em>` : ''}`;
+  s.innerHTML = `<i style="background:var(--you)"></i>Air shot<em style="color:${QCOL.Scrambled}">${msOf(e.err)}</em>`;
   s.classList.add('show'); shotT = 2.2;
 }
 const who = (i) => (i === 0 && !demo ? 'You' : game.players[i].st.short);
@@ -88,7 +98,7 @@ const whom = (i) => (i === 0 && !demo ? 'you' : game.players[i].st.short);
 
 function handle() {
   for (const e of game.events) {
-    if (e.type === 'dive') { sound.floor(9); sound.squeak(); } else if (e.type === 'hit') { sound.racket(e.speed); shot(e); if (!demo && e.player === 0) hint('', 0); } else if (e.type === 'bounce') {
+    if (e.type === 'dive') { sound.floor(9); sound.squeak(); } else if (e.type === 'whiff') { sound.swish(); if (!demo && e.player === 0) { whiff(e); hint('', 0); } } else if (e.type === 'hit') { sound.racket(e.speed); shot(e); if (!demo && e.player === 0) hint('', 0); } else if (e.type === 'bounce') {
       if (e.s === 'floor') sound.floor(e.vn); else sound.wall(e.vn, e.s === 'front');
       if (e.s === 'front' && !e.dead) view.mark(e.x, e.z, clamp(e.vn / 35, 0, 1));
     } else if (e.type === 'call') {
@@ -109,7 +119,7 @@ function handle() {
       score();
       const G = TOUCH[opts.swipe], lc = (t) => t[0].toLowerCase() + t.slice(1);
       if (!demo && e.server === 0) hint(sw() ? `Your serve: ${lc(G.drive)}${mouse} for a hard one, ${lc(G.lob)} for a lob${e.choose ? ` · ${coarse ? 'tap' : 'click'} the other box to serve from it` : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
-      else if (!demo && firstRally && e.server === 1) hint(sw() ? `${G.drive}${mouse} to drive, ${lc(G.lob)} to lob, as the ring on the ball turns green` : 'Hold S, let go as the ring on the ball turns green', 12);
+      else if (!demo && firstRally && e.server === 1) hint(mineT() ? (sw() ? `${G.drive}${mouse} to drive, ${lc(G.lob)} to lob: you swing as you let go, so finish it as the ring closes on the ball` : 'Hold S and let go as the ring closes on the ball: you swing as you let go') : sw() ? `${G.drive}${mouse} to drive, ${lc(G.lob)} to lob, as the ring on the ball turns green` : 'Hold S, let go as the ring on the ball turns green', 12);
       firstRally = false;
     } else if (e.type === 'match') {
       if (demo) { start(false); return; }
@@ -393,6 +403,8 @@ function syncMenu() {
   const p = PLAYERS[opts[shownCard]], card = $('pcard');
   card.querySelector('p').textContent = p.blurb;
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
+  $('rowOffset').hidden = opts.timing === 'assist'; $('offV').textContent = `${opts.offset > 0 ? '+' : ''}${opts.offset} ms`;
+  { const t = game && game.rec.summary(0).timing; $('offMine').disabled = !t || t.n < 8; $('offMine').title = t && t.n >= 8 ? `Your average over ${t.n} swings: ${Math.round(t.raw * 1000)} ms` : 'Needs 8 self-timed swings in this match'; }
   $('rowSwipe').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
@@ -409,18 +421,24 @@ for (const el of document.querySelectorAll('.pick')) {
 }
 for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  const k = seg.dataset.k, v = b.dataset.v;
+  const k = seg.dataset.k, v = b.dataset.v; if (!k) return;
   opts[k] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
   if (!demo && (k === 'assist' || k === 'markers')) game.o.assist = opts.assist;   // these apply at once, as does the swipe; the rest at the next match
   if (k === 'swipe' || k === 'input') hint('', 0);
   if (k === 'trail') trail = null;
   if (k === 'racket') view.racket = opts.racket;
   if (k === 'dive' && !demo) game.o.autoDive = opts.dive;
+  if ((k === 'timing' || k === 'control') && !demo) game.o.timing = timingNow();
   if ((k === 'control' || k === 'aimBy') && live) { live = null; view.setPath(null); }
   if ((k === 'control' || k === 'aimBy') && aim) { aim = null; hint('', 0); view.setPath(null); }
   if (k === 'aimBy' || k === 'control') { $('rowPull').hidden = opts.aimBy !== 'sling'; }
   save(); syncMenu();
 });
+// the timing offset: what to take off each swing's error for the delay between a finger and the screen
+const setOffset = (ms) => { opts.offset = clamp(Math.round(ms), -150, 150); if (!demo) game.o.offset = opts.offset / 1000; save(); syncMenu(); };
+$('offDn').addEventListener('click', () => setOffset(opts.offset - 10));
+$('offUp').addEventListener('click', () => setOffset(opts.offset + 10));
+$('offMine').addEventListener('click', () => { const t = game.rec.summary(0).timing; if (t.n >= 8) setOffset(t.raw * 1000); });
 function pause(on) {
   if (demo || game.phase === 'over') return;
   paused = on; charge = null; keys.clear();
@@ -436,6 +454,8 @@ function drawStats() {
   $('stNums').innerHTML = `<tr><td>${S[0].rallies} rallies${S[0].lets ? `, ${S[0].lets} lets` : ''}</td><th style="color:${cols[0]}">${names[0]}</th><th style="color:${cols[1]}">${names[1]}</th></tr>`
     + row('Rallies won', (s) => s.won) + row('Winners', (s) => s.winners) + row('Errors: down, out, fault', (s) => s.errors) + row('Strokes and decisions won', (s) => s.strokesWon)
     + row('Shots played', (s) => s.shots) + row('Drive · drop · lob · boast · kill', (s) => ['drive', 'drop', 'lob', 'boast', 'kill'].map((k) => s.kinds[k] || 0).join(' · '))
+    + (S[0].timing.n ? row('Timing: average · spread', (s) => (s.timing.n ? `${msOf(s.timing.mean)} · ±${Math.round(s.timing.sd * 1000)} ms` : '-'))
+      + row('Timing: perfect · early · air shots', (s) => (s.timing.n ? `${s.timing.perfect} · ${pc(s.timing.early)} · ${s.timing.miss}` : '-')) : '')
     + row('Front wall: average height', (s) => (s.wallN ? `${s.wallHeight.toFixed(2)} m` : '-')) + row('Front wall: below the service line', (s) => (s.wallN ? pc(s.wallLow) : '-'))
     + row('Time within 1 m of the T', (s) => pc(s.onT)) + row('Distance run in rallies', (s) => `${Math.round(s.ran)} m`)
     + row('When beaten: metres from the second bounce', (s) => (s.beatenBy ? s.beatenBy.toFixed(1) : '-'));

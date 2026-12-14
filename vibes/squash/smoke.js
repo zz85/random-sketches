@@ -256,6 +256,18 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     const lp = await ev(`__squash.live && __squash.live.pull`);
     await ptr('pointerup', 600, 520);
     check('pull back and let go: that is the swing', lp > 0.15 && await ev(`!__squash.live`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 3, 1) && await ev(`__squash.game.last && __squash.game.last.player === 0`), await ev(`JSON.stringify(__squash.game.last)`));
+    // ---- timing it yourself: the release is the swing ----
+    await open('play&server=1&opp=club&aimBy=sling&timing=mine');
+    const ready = await until(`__squash.live && g.idealT(g.players[0]) != null && g.idealT(g.players[0]) - g.t > 0.55`, 240 * 20, 1);
+    await ptr('pointerdown', 640, 420); await ptr('pointerup', 640, 420);
+    const wf = await ev(`__squash.step(1) && ({ whiffs: __squash.game.stats.whiffs || 0, chip: document.getElementById('shot').textContent, cd: __squash.game.players[0].cooldown })`);
+    check('Timing › Mine: a swing far too early is an air shot, and says how early', ready && wf.whiffs === 1 && /Air shot/.test(wf.chip) && /ms early/.test(wf.chip) && wf.cd > 0.2, JSON.stringify(wf));
+    const due = await until(`g.players[0].cooldown <= 0 && g.idealT(g.players[0]) != null && g.t >= g.idealT(g.players[0]) - 0.004`, 240 * 3, 1);
+    await ptr('pointerdown', 640, 420); await ptr('pointerup', 640, 420);
+    const hit = due && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1);
+    const tm = await ev(`({ last: __squash.game.last && __squash.game.last.player === 0 ? __squash.game.last.timing : null, chip: document.getElementById('shot').textContent })`);
+    check('a release as the ring closes plays the shot, graded by its timing', hit && tm.last && Math.abs(tm.last.err) < 0.02 && /on time|ms (early|late)/.test(tm.chip), JSON.stringify(tm));
+    check('the timing options show', await ev(`(() => { const r = document.getElementById('rowOffset'); return !!document.querySelector('.seg[data-k="timing"] button.on[data-v="mine"]') && !r.hidden; })()`));
     // ---- a manual dive on a touch screen ----
     await size(390, 844, true);
     await open('play&server=1&opp=club&dive=0');

@@ -37,6 +37,7 @@ export class Sound {
   wall(vn, front) { const v = Math.min(1, vn / 35); if (v < 0.02) return; this.tone(front ? 150 : 185, 0.09 + 0.05 * v, 0.2 + 0.75 * v, 'sine', front ? 70 : 95); this.burst(front ? 700 : 950, 0.8, 0.05, 0.08 + 0.3 * v); }
   floor(vn) { const v = Math.min(1, vn / 10); if (v < 0.04) return; this.burst(2300, 2.5, 0.035, 0.1 + 0.35 * v); this.tone(240, 0.045, 0.1 + 0.25 * v, 'sine', 150); }
   tin() { for (const [f, g] of [[412, 0.28], [733, 0.2], [1107, 0.16], [1688, 0.1], [2451, 0.06]]) this.tone(f, 0.5, g, 'square', f * 0.995); this.burst(3200, 0.7, 0.12, 0.3); }
+  swish() { this.burst(900, 0.5, 0.14, 0.18); }
   squeak() { const f = 2300 + Math.random() * 1500; this.tone(f, 0.06 + Math.random() * 0.05, 0.035, 'sawtooth', f * (1.1 + Math.random() * 0.25)); }
   say(text) {
     if (!this.on || !this.voice || !window.speechSynthesis) return;

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { W, L, LINE, FRONT_OUT, BACK_OUT, SERVICE, CEIL, BALL_R, floorLines } from './court.js';
 import { buildFigure, disposeFigure, poseFigure } from './figure.js';
+import { TIMING } from './game.js';
 
 const RED = 0xc5262c;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -248,13 +249,14 @@ export class View {
     this.bounceRing.visible = !!nb; if (nb) this.bounceRing.position.set(nb.x, 0.008, nb.y);
     const plan = mine && me.plan;
     this.standRing.visible = !!plan; if (plan) this.standRing.position.set(plan.stand.x, 0.009, plan.stand.y);
-    const tt = plan ? plan.t - t : -1;
+    // timing it yourself, the ring closes on the moment held for the swing, and is green within the Good window
+    const win = TIMING[game.o.timing], ideal = plan && win ? game.idealT(me) : null, tt = plan ? (ideal ?? plan.t) - t : -1;
     this.timeRing.visible = !!plan && tt < 0.9 && tt > -0.15;
     if (this.timeRing.visible) {
       const tight = Math.min(plan.c.x, W - plan.c.x) < 0.22 || plan.c.y > L - 0.4;
       this.timeRing.position.copy(this.ball.position); this.timeRing.quaternion.copy(cam.quaternion);
       this.timeRing.scale.setScalar(BALL_R * s * 2.2 + Math.max(0, tt) * 0.9);
-      this.timeRing.material.color.set(tt < 0.18 ? 0x35e06a : tight ? 0xff8a1f : 0xffffff);
+      this.timeRing.material.color.set((win ? Math.abs(tt) <= win[1] : tt < 0.18) ? 0x35e06a : tight ? 0xff8a1f : 0xffffff);
     }
     this.renderer.render(this.scene, cam);
   }

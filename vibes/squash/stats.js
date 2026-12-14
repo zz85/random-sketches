@@ -10,6 +10,7 @@ export class Recorder {
     this.wall = [];            // { p, x, z, kind, serve, bad: 'Down' | 'Out' | undefined }: first contact with the front wall of each shot
     this.ends = [];            // one a rally, see event()
     this.heat = [new Float32Array(NX * NY), new Float32Array(NX * NY)];      // seconds in each 40 cm cell, in rallies
+    this.timing = [[], []];     // { err, raw, grade | 'Miss' }: each self-timed swing, error in seconds, - early
     this.secs = 0; this.nearT = [0, 0]; this.dist = [0, 0]; this.shots = [{}, {}];
     this.last = null; this.waiting = false; this.first = null; this.prev = null;
   }
@@ -24,6 +25,8 @@ export class Recorder {
     this.prev = g.players.map((p) => [p.x, p.y]);
   }
   event(e, g) {
+    if (e.type === 'whiff') this.timing[e.player].push({ err: e.err, raw: e.raw, grade: 'Miss' });
+    if (e.type === 'hit' && e.timing && e.timing.err != null) this.timing[e.player].push({ err: e.timing.err, raw: e.timing.raw, grade: e.timing.grade });
     if (e.type === 'hit') {
       this.last = { player: e.player, kind: e.kind, name: e.name, x: e.x, y: e.y, z: e.z, serve: e.serve, pos: g.players.map((p) => [p.x, p.y]) };
       this.shots[e.player][e.kind] = (this.shots[e.player][e.kind] || 0) + 1;
@@ -54,7 +57,17 @@ export class Recorder {
       onT: this.secs ? this.nearT[id] / this.secs : 0, ran: this.dist[id], secs: this.secs,
       wallN: wall.length, wallHeight: wall.length ? wall.reduce((a, q) => a + q.z, 0) / wall.length : 0, wallLow: wall.length ? n(wall, (q) => q.z < SERVICE) / wall.length : 0,
       // when beaten by a ball that bounced twice: how far away the player was from where it died
+      timing: timingOf(this.timing[id]),
       beatenBy: lostUp.length ? lostUp.reduce((a, e) => a + Math.hypot(e.pos[id][0] - e.at.x, e.pos[id][1] - e.at.y), 0) / lostUp.length : 0,
     };
   }
+}
+
+// a player's self-timed swings: how many, the mean error and its spread (s, - early), the share early, and the misses.
+// `raw` is before the timing offset, which is what an offset should be set from.
+export function timingOf(list) {
+  const n = list.length, m = (k) => list.reduce((a, q) => a + q[k], 0) / n;
+  if (!n) return { n: 0 };
+  const mean = m('err'), sd = Math.sqrt(list.reduce((a, q) => a + (q.err - mean) ** 2, 0) / n);
+  return { n, mean, raw: m('raw'), sd, early: list.filter((q) => q.err < 0).length / n, miss: list.filter((q) => q.grade === 'Miss').length, perfect: list.filter((q) => q.grade === 'Perfect').length };
 }

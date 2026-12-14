@@ -184,3 +184,53 @@ test('a person who never swings loses every rally; without auto-run they stand s
   assert.equal(calls, 2);
   assert.ok(moved < 0.8, `moved ${moved.toFixed(2)} m in the rallies`);
 });
+
+// Timing it yourself: play a human (player 0) against the computer, swinging `off` seconds from the ideal moment
+// of contact on each ball that comes, and collect what came of the swings.
+function selfTimed(timing, off, seconds = 90, seed = 7) {
+  const g = new Game({ bots: [false, true], seed, timing, server: 1, autoDive: false }), out = { hits: [], whiffs: [] };
+  for (let i = 0; i < 240 * seconds && g.phase !== 'over'; i++) {
+    const p = g.players[0];
+    if (g.phase === 'serve' && g.match.server === 0 && !p.queued) g.swing(0, { kind: 'serve-lob', pace: 0.5 });
+    const ideal = g.idealT(p);
+    if (g.phase === 'rally' && g.rally.striker === 1 && ideal != null && !p.queued && p.cooldown <= 0 && !p.tried && !(p.plan && p.plan.dive) && g.t >= ideal + off) { p.tried = ideal; g.swing(0, { kind: 'drive', side: 'S', pace: 0.6 }); }
+    if (p.tried && g.rally.striker === 0) p.tried = 0;
+    g.step();
+    for (const e of g.events) { if (e.type === 'hit' && e.player === 0 && !e.serve) out.hits.push(e); if (e.type === 'whiff') out.whiffs.push(e); }
+    g.events.length = 0;
+  }
+  return out;
+}
+
+test('timing it yourself: on time is Perfect, a little off is graded, far off misses', () => {
+  const on = selfTimed('mine', 0);
+  assert.ok(on.hits.length >= 8, `hits ${on.hits.length}`);
+  assert.ok(on.hits.every((e) => e.timing && Math.abs(e.timing.err) < 0.01 && e.timing.grade === 'Perfect'), JSON.stringify(on.hits.map((e) => e.timing)));
+  const late = selfTimed('mine', 0.07);
+  assert.ok(late.hits.length >= 5 && late.hits.every((e) => e.timing.grade === 'Good' && e.timing.err > 0.06), JSON.stringify(late.hits.map((e) => e.timing)));
+  assert.ok(late.hits.every((e) => e.quality !== 'Perfect'), 'the worse of position and timing');
+  const strict = selfTimed('strict', 0.07);
+  assert.ok(strict.hits.length >= 3 && strict.hits.every((e) => e.timing.grade === 'Loose'), JSON.stringify(strict.hits.map((e) => e.timing)));
+  const early = selfTimed('mine', -0.3, 30);
+  assert.ok(early.whiffs.length >= 3 && early.hits.length === 0, `whiffs ${early.whiffs.length}, hits ${early.hits.length}`);
+  assert.ok(early.whiffs.every((e) => e.err < -0.15));
+});
+
+test('timing it yourself: early pulls the ball across, late pushes it down the near wall', () => {
+  // the same ball, struck with a timing error and without, from the right of the court
+  const side = (err) => {
+    const g = new Game({ bots: [false, true], seed: 3, timing: 'mine' }), p = g.players[0], p0 = { x: 4.6, y: 7.5, z: 0.6 };
+    g.phase = 'rally'; g.gauss = () => 0;
+    const spec = stroke('drive', 'R', 0.6, p0), shot = g.aim(p, p0, spec, { loose: 0 });
+    g.strike(p, p0, spec, shot, { timing: err == null ? null : { err, grade: 'Good' } });
+    return Math.atan2(g.ball.vx, -g.ball.vy);
+  };
+  const a0 = side(null);
+  assert.ok(side(-0.05) < a0 - 0.08, 'early: further to the left, across the court');
+  assert.ok(side(0.05) > a0 + 0.08, 'late: further to the right, the near wall');
+});
+
+test('assisted timing is unchanged: an early swing waits for the ball', () => {
+  const r = selfTimed('assist', -0.3, 40);
+  assert.ok(r.whiffs.length === 0 && r.hits.length >= 3 && r.hits.every((e) => !e.timing));
+});

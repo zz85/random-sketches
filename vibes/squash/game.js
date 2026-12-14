@@ -17,6 +17,13 @@ export const HUMAN = PLAYERS.you;
 // A dive: the last resort for a ball no lunge will reach. It reaches this much further (m), the ball comes back
 // scrambled, it costs a sixth of the legs, and the player is on the floor for a second.
 export const DIVE = 0.75, DIVE_DOWN = 1.0;
+// Timing it yourself (o.timing): the swing is made the moment it is asked for. Its error against the ideal moment of
+// contact grades it, in seconds: Perfect, Good and Loose within these; past the last it misses the ball.
+export const TIMING = { mine: [0.04, 0.09, 0.15], strict: [0.025, 0.06, 0.10] };
+// early contact, in front of the body, pulls the ball across the court; late pushes it to the side wall and up: rad/s of error
+export const TIMING_TURN = 0.0873 / 0.05;
+// after an air shot, the racket is back for another go after this long
+export const WHIFF_RECOVER = 0.35;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -55,7 +62,7 @@ export class Game {
     const s = this.match.server, box = this.match.box;
     for (const p of this.players) {
       p.goto = p.id === s ? serveSpot(box) : receiveSpot(box);
-      p.plan = null; p.queued = null; p.think = null; p.tap = null; p.impeded = 0; p.letOffer = null; p.from = null; p.diveAsk = 0; p.diveOffer = false;
+      p.plan = null; p.queued = null; p.think = null; p.tap = null; p.impeded = 0; p.letOffer = null; p.from = null; p.diveAsk = 0; p.diveOffer = false; p.ringT = null;
       if (snap) { p.x = p.goto.x; p.y = p.goto.y; p.vx = p.vy = 0; }
     }
     const b = this.ball; b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0; b.rolling = false;
@@ -84,7 +91,28 @@ export class Game {
     if (this.phase === 'serve') { if (this.match.server === id) { p.queued = intent; return true; } return false; }
     if (this.phase !== 'rally' || this.rally.striker === id) return false;
     p.queued = intent; p.queuedAt = intent.untimed ? -9 : this.t;
+    if (this.selfTimed(p, intent)) this.selfSwing(p);
     return true;
+  }
+  // Is this swing the player's own to time? Not the computer's, not one made for the player, and not a dive's scoop.
+  selfTimed(p, intent) { return !p.bot && !intent.untimed && !intent.bot && !!TIMING[this.o.timing] && !(p.plan && p.plan.dive); }
+  // the moment the ball should be met: the plan's, held once the ring has started to close so it does not move under the swing
+  idealT(p) { return p.ringT != null ? p.ringT : p.plan && !p.plan.late ? p.plan.t : null; }
+  // A self-timed swing, made now: graded by its error, played as the ball arrives (or now, if it has), or missed.
+  selfSwing(p) {
+    const ideal = this.idealT(p);
+    if (ideal == null) return;                       // no moment to time against (a ball reached late): played as it can be
+    const raw = this.t - ideal, err = raw - (this.o.offset || 0);
+    if (Math.abs(err) > TIMING[this.o.timing][2]) return this.airShot(p, err, raw);
+    p.queued = { ...p.queued, self: { err, raw, due: Math.max(this.t, ideal) } };
+  }
+  // the racket goes through and meets nothing
+  airShot(p, err, raw) {
+    const b = this.ball, c = p.plan ? p.plan.c : b;
+    p.queued = null; p.ringT = null; p.cooldown = WHIFF_RECOVER;
+    p.swingT = this.t; p.swingSide = c.x >= p.x ? 1 : -1; p.swingKind = 'drive'; p.hitAt = { x: c.x, y: c.y, z: c.z };
+    this.stats.whiffs = (this.stats.whiffs || 0) + 1;
+    this.emit({ type: 'whiff', player: p.id, err, raw });
   }
   move(id, x, y) { this.players[id].manual = x || y ? { x, y } : null; }
   goTo(id, x, y) { this.players[id].tap = { x: clamp(x, 0.3, W - 0.3), y: clamp(y, 0.4, L - 0.35) }; }
@@ -126,7 +154,11 @@ export class Game {
     if (this.phase !== 'rally') return;          // a let was asked for
     this.control(N, false);
     this.movePlayers(1);
-    if (S.queued && this.canHit(S) && (!S.plan || this.t >= S.plan.t - DT || S.plan.late)) { this.playShot(S); if (this.phase !== 'rally') return; }
+    if (S.queued && S.queued.self) {
+      if (this.t >= S.queued.self.due - DT / 2) {
+        if (this.canHit(S)) { this.playShot(S); if (this.phase !== 'rally') return; } else this.airShot(S, S.queued.self.err, S.queued.self.raw);
+      }
+    } else if (S.queued && this.canHit(S) && (!S.plan || this.t >= S.plan.t - DT || S.plan.late)) { this.playShot(S); if (this.phase !== 'rally') return; }
     const ev = [];
     stepBall(b, DT, ev);
     for (const e of ev) { r.onEvent(e); this.emit({ type: 'bounce', ...e }); }
@@ -155,6 +187,11 @@ export class Game {
             if (d && !d.late) { if (this.mayDive(p)) { d.t += this.predT; d.dive = true; p.plan = d; } else p.diveOffer = true; }
           }
         }
+      }
+      // the moment to time is held once the ring is closing, and let go once it has passed with no swing
+      if (!p.bot && TIMING[this.o.timing]) {
+        if (p.ringT != null && this.t > p.ringT + TIMING[this.o.timing][2] + 0.05 && !p.queued) p.ringT = null;
+        if (p.ringT == null && p.plan && !p.plan.late && !p.plan.dive && p.plan.t - this.t < 0.3 && p.plan.t > this.t) p.ringT = p.plan.t;
       }
       if (!p.bot && p.plan && p.plan.dive && !p.queued && this.t < p.diveAsk) { p.queued = { kind: 'lob', side: p.plan.c.x < W / 2 ? 'R' : 'L', pace: 0.4 }; p.queuedAt = -9; }
       if (auto && this.t >= p.reactUntil) {
@@ -360,8 +397,12 @@ export class Game {
       + (p.plan ? 0.5 * clamp((0.3 - p.plan.slack) / 0.3, 0, 1) : 0.3);
     // timing: a swing started as the ball arrives is the player's own; one made early is played for them, never perfectly
     if (dive) loose = Math.max(loose, 1);
-    let timed = false;
-    if (!q.bot) { if ((ahead ? p.plan.t : this.t) - queuedAt <= 0.18) { loose -= 0.12; timed = true; } else loose += 0.1; }
+    let timed = false, timing = null;
+    if (q.self) {
+      const e = Math.abs(q.self.err), w = TIMING[this.o.timing] || TIMING.mine, grade = e <= w[0] ? 'Perfect' : e <= w[1] ? 'Good' : 'Loose';
+      loose += grade === 'Perfect' ? -0.12 : grade === 'Good' ? 0.04 : 0.3; timed = true;
+      timing = { err: q.self.err, raw: q.self.raw, grade };
+    } else if (!q.bot) { if ((ahead ? p.plan.t : this.t) - queuedAt <= 0.18) { loose -= 0.12; timed = true; } else loose += 0.1; }
     const near = c.x < W / 2 ? 'L' : 'R';
     const side = intent.side === 'L' || intent.side === 'R' ? intent.side : near;
     let kind = intent.kind;
@@ -372,7 +413,7 @@ export class Game {
       if (intent.x != null) spec.land.x = clamp(intent.x, 0.2, W - 0.2);
       if (intent.depth != null) spec.land.y = clamp(intent.depth, 0.6, L - 0.6);
     }
-    const o = { loose, volley: this.rally.floor === 0, timed, stretch };
+    const o = { loose, volley: this.rally.floor === 0, timed, stretch, timing };
     const shot = this.aim(p, c, spec, o);
     return { spec, o, shot, stretch, dive };
   }
@@ -415,26 +456,30 @@ export class Game {
   }
 
   // the racket meets the ball
-  strike(p, p0, spec, { sol, lam }, { serve = null, volley = false, timed = false, stretch = 0 } = {}) {
+  strike(p, p0, spec, { sol, lam }, { serve = null, volley = false, timed = false, stretch = 0, timing = null } = {}) {
     const sig = scatter(p.st.err, lam);
-    const a = sol.a + sig * this.gauss(), b = sol.b + 0.7 * sig * this.gauss(), v = sol.speed * (1 + 0.03 * (1 + 2 * lam) * this.gauss());
+    // timed early, the ball is met in front and pulled across; late, it is pushed to the near side wall and up
+    const side = Math.sign(p0.x - W / 2) || 1, te = timing && !serve ? timing.err : 0;
+    const a = sol.a + sig * this.gauss() + side * TIMING_TURN * te, b = sol.b + 0.7 * sig * this.gauss() + (te > 0 ? 0.3 * TIMING_TURN * te : 0), v = sol.speed * (1 + 0.03 * (1 + 2 * lam) * this.gauss());
     launch(p0, a, b, v, sol.cut, this.ball);
     this.rally.hit(p.id, serve);
     this.pred = predict(this.ball, this.rally); this.predT = this.t;
     this.flightGood = !(this.pred.over && this.pred.over.winner !== p.id);
     p.swingT = this.t; p.swingSide = this.ball.x >= p.x ? 1 : -1; p.swingKind = spec.kind; p.hitAt = { x: p0.x, y: p0.y, z: p0.z };
     if (serve) p.swingSide = serve === 'R' ? -1 : 1;
-    p.cooldown = 0.3; p.queued = null; p.think = null; p.plan = null; p.tap = null; p.impeded = 0; p.diveAsk = 0; p.diveOffer = false;
+    p.cooldown = 0.3; p.queued = null; p.ringT = null; p.think = null; p.plan = null; p.tap = null; p.impeded = 0; p.diveAsk = 0; p.diveOffer = false;
     // the other player's turn: a split step as the ball is struck, and the first step is quicker from a settled one
     const o = this.players[1 - p.id];
-    o.plan = null; o.think = null; o.planT = 0; o.queued = null; o.impeded = 0; o.lineBlocked = false; o.from = { x: o.x, y: o.y }; o.splitT = this.t; o.clearTo = null;
+    o.plan = null; o.think = null; o.planT = 0; o.queued = null; o.ringT = null; o.impeded = 0; o.lineBlocked = false; o.from = { x: o.x, y: o.y }; o.splitT = this.t; o.clearTo = null;
     p.clearT = 0; p.clearTo = null; p.boxed = false;
     o.diveRoll = Math.abs(Math.sin(this.t * 91.7 + o.id * 13.3) * 43758.5453) % 1;
     o.reactUntil = this.t + o.st.react * (1 + 0.6 * Math.min(1, Math.hypot(o.vx, o.vy) / 2.5)) + (serve ? 0 : 0.09 * p.st.hold * (1 - Math.min(1, lam)));    // a ball held and disguised is read late; not when it is scrambled back
     const kmh = v * 3.6;
     if (kmh > this.stats.top) this.stats.top = kmh;
-    const quality = serve ? '' : lam < 0.12 ? 'Perfect' : lam < 0.4 ? 'Good' : lam < 0.8 ? 'Loose' : 'Scrambled';
-    this.last = { player: p.id, name: shotName(spec.kind, p0, sol.land, volley), kmh, quality, loose: lam, timed, stretch, target: sol.land, kind: spec.kind };
+    const Q = ['Perfect', 'Good', 'Loose', 'Scrambled'];
+    let quality = serve ? '' : lam < 0.12 ? 'Perfect' : lam < 0.4 ? 'Good' : lam < 0.8 ? 'Loose' : 'Scrambled';
+    if (quality && timing) quality = Q[Math.max(Q.indexOf(quality), Q.indexOf(timing.grade))];      // the worse of the position and the timing
+    this.last = { player: p.id, name: shotName(spec.kind, p0, sol.land, volley), kmh, quality, loose: lam, timed, stretch, target: sol.land, kind: spec.kind, timing: serve ? null : timing };
     this.emit({ type: 'hit', serve: !!serve, speed: v, x: p0.x, y: p0.y, z: p0.z, ...this.last });
   }
 
@@ -495,7 +540,7 @@ export class Game {
   finish(winner, call, at, extra = {}) {
     const r = this.rally;
     this.phase = 'point'; this.phaseT = 0;
-    for (const p of this.players) { p.goto = null; p.queued = null; p.plan = null; p.think = null; p.tap = null; p.letOffer = null; p.diveOffer = false; }
+    for (const p of this.players) { p.goto = null; p.queued = null; p.ringT = null; p.plan = null; p.think = null; p.tap = null; p.letOffer = null; p.diveOffer = false; }
     this.stats.rallies++; this.stats.longest = Math.max(this.stats.longest, r.shots);
     if (call === 'Let') this.stats.lets++; else if (call === 'Stroke') this.stats.strokes++; else if (call === 'No let') this.stats.noLets++;
     if (winner === null) {
