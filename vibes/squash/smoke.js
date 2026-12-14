@@ -242,6 +242,16 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('a longer pull is a harder shot', h1 > h2 + 0.1, JSON.stringify({ h1, h2 }));
     await ptr('pointermove', p1.x, p1.y); await ptr('pointerup', p1.x, p1.y);
     check('letting go plays it, at that weight', await ev(`!__squash.aim`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240, 1) && await ev(`__squash.game.last.player === 0`), await ev(`JSON.stringify(__squash.game.last)`));
+    // ---- live slingshot: sights while the ball comes, nothing stops ----
+    await open('play&server=1&opp=club&aimBy=sling');
+    const lv0 = await until(`__squash.live && __squash.live.pv`, 240 * 20, 1);
+    await sleep(150);
+    const lv = await ev(`(() => { const S = __squash, t = S.game.t; S.step(12); return { moved: S.game.t > t, live: !!S.live, aim: !!S.aim, path: S.view.pathOn, bar: document.getElementById('power').classList.contains('show'), hint: document.getElementById('hint').textContent }; })()`);
+    check('live slingshot: sights come up as the ball comes, and the game keeps going', lv0 && lv.moved && lv.live && !lv.aim && lv.path && lv.bar && /to swing/.test(lv.hint), JSON.stringify(lv));
+    await ptr('pointerdown', 640, 420); await ptr('pointermove', 600, 520);
+    const lp = await ev(`__squash.live && __squash.live.pull`);
+    await ptr('pointerup', 600, 520);
+    check('pull back and let go: that is the swing', lp > 0.15 && await ev(`!__squash.live`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 3, 1) && await ev(`__squash.game.last && __squash.game.last.player === 0`), await ev(`JSON.stringify(__squash.game.last)`));
     // ---- a manual dive on a touch screen ----
     await size(390, 844, true);
     await open('play&server=1&opp=club&dive=0');

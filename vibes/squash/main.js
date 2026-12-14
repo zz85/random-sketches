@@ -145,22 +145,24 @@ function beginAim(timed) {
 // them the other way from the pull, SLING times as far, and the pull's length is the weight, longer harder (or, with Pull › Short, shorter harder).
 const SLING = 2;
 // the shot the sights start on: a straight drive on the ball's side, half weight
-function sight() {
-  const b = game.ball, x = (b ? b.x : game.players[0].x) < W / 2 ? 1.3 : W - 1.3, k = { s: 'front', x, y: 0, z: 1.9 };
+function sight(id = 0) {
+  const pl = game.players[id].plan, b = game.ball, x = (pl ? pl.c.x : b ? b.x : game.players[id].x) < W / 2 ? 1.3 : W - 1.3, k = { s: 'front', x, y: 0, z: 1.9 };
   return { k, pace: 0.5, scr: view.screen(k.x, 0, k.z) };
 }
 function sling(x, y) {
-  if (!down || !aim || !aim.def) return null;
+  const a = live || aim;
+  if (!down || !a || !a.def) return null;
   const dx = down.x - x, dy = down.y - y, len = Math.hypot(dx, dy) / Math.min(innerWidth, innerHeight);
   if (len < 0.03) return null;
   const f = clamp((len - 0.03) / 0.17, 0, 1);
-  return { x: aim.def.scr.x + dx * SLING, y: aim.def.scr.y + dy * SLING, pace: 0.15 + 0.85 * (opts.pull === 'long' ? f : 1 - f), from: down };
+  return { x: a.def.scr.x + dx * SLING, y: a.def.scr.y + dy * SLING, pace: 0.15 + 0.85 * (opts.pull === 'long' ? f : 1 - f), from: down };
 }
 function slingAim(x, y) { const t = sling(x, y); if (!t) return null; const k = view.pick(t.x, t.y); return k ? { k, pace: t.pace } : null; }
 // while aiming, the shot under the pointer is flown ahead and drawn
 let aimAt = null;
 function showAim(x, y) {
-  aimAt = { x, y };
+  if (x >= 0) aimAt = { x, y };
+  if (live) return showLive(x, y);
   if (!aim) return;
   const sl = opts.aimBy === 'sling' ? slingAim(x, y) || aim.def : null, k = opts.aimBy === 'sling' ? sl && sl.k : view.pick(x, y), pace = sl ? sl.pace : undefined;
   aim.pull = sl ? sl.pace : null;
@@ -171,6 +173,34 @@ function showAim(x, y) {
   const pv = aim.pv = game.preview(0, targetIntent(k, pace), aim.timed);
   view.setPath(pv);
   hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`}${pace === undefined ? '' : ` · ${Math.round(pace * 100)} % weight`} · ${pace === undefined ? `${coarse ? 'let go' : 'click'} to play it` : down ? 'let go to play it' : `${coarse ? 'tap' : 'click'} to play it, or pull back to change it`}`, 600);
+}
+// Live slingshot: the sights come up as the ball comes to you, without stopping the game, and follow where it will
+// be played; pull back to change them and let go to swing, so the release is the swing's timing.
+let live = null, liveT = 0;
+const liveDue = () => {
+  if (demo || opts.control !== 'live' || opts.aimBy !== 'sling' || aim || !playing() || game.phase !== 'rally' || game.rally.striker !== 1) return false;
+  const p = game.players[0];
+  return !!p.plan && !p.queued;
+};
+function showLive(x, y) {
+  const sl = slingAim(x, y) || live.def, intent = targetIntent(sl.k, sl.pace);
+  live.pull = sl.pace;
+  const key = `${sl.k.s}:${Math.round(sl.k.x * 25)}:${Math.round(sl.k.y * 25)}:${Math.round(sl.k.z * 25)}:${Math.round(sl.pace * 20)}:${live.n}`;
+  if (key === live.key) return;
+  live.key = key; live.intent = intent;
+  const pv = live.pv = game.preview(0, intent, true);
+  view.setPath(pv);
+  hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`} · ${Math.round(sl.pace * 100)} % weight · ${down ? 'let go to swing' : `${coarse ? 'tap' : 'click'} to swing, or pull back to change it`}`, 600);
+}
+// once a frame: start, follow and end the live sights
+function updateLive(dt) {
+  const due = liveDue();
+  if (!due) { if (live) { live = null; view.setPath(null); if (!aim) hint('', 0); } return; }
+  if (!live) { live = { key: '', n: 0, def: sight() }; liveT = 0; showLive(-1, -1); return; }
+  if ((liveT += dt) < 0.12) return;
+  liveT = 0; live.n++;                                      // the ball, the player and the camera move: draw it again
+  if (!down) live.def = sight();
+  showLive(aimAt && down ? aimAt.x : -1, aimAt && down ? aimAt.y : -1);
 }
 function finishAim(intent) {
   if (!aim.timed) intent.untimed = true;
@@ -196,6 +226,7 @@ function tick() {
   if (aim) return false;
   if (turnDue()) { beginAim(false); return false; }
   input(); game.step(); if (game.events.length) handle();
+  updateLive(1 / 240);
   return true;
 }
 const paceOf = (c) => clamp((performance.now() - c.t0) / 1000 / 0.55, 0, 1);
@@ -252,8 +283,9 @@ cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.c
 cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
   const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
-  const sl = aim && opts.aimBy === 'sling' ? slingAim(e.clientX, e.clientY) : null;
+  const sl = (aim || live) && opts.aimBy === 'sling' ? slingAim(e.clientX, e.clientY) : null;
   down = null;
+  if (live) { const t = sl || live.def; live = null; view.setPath(null); hint('', 0); if (t && playing()) game.swing(0, targetIntent(t.k, t.pace)); return; }
   if (aim && opts.aimBy === 'sling') { if (aim) aim.pull = null; const t = sl || aim.def; if (t && playing()) finishAim(targetIntent(t.k, t.pace)); return; }
   if (!playing()) return;
   if (aim) { const k = view.pick(e.clientX, e.clientY); if (k) finishAim(targetIntent(k)); return; }
@@ -294,7 +326,7 @@ function syncMenu() {
   const p = PLAYERS[opts[shownCard]], card = $('pcard');
   card.querySelector('p').textContent = p.blurb;
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
-  $('rowSwipe').hidden = !sw(); $('rowAimBy').hidden = opts.control !== 'turn'; $('rowPull').hidden = opts.control !== 'turn' || opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
+  $('rowSwipe').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
   $('touchHelp').innerHTML = [[G.drive, 'Drive. Faster is harder; lean it left or right to pick the side'], [G.drop, 'Drop'], [G.kill, 'Kill (needs a ball that sits up)'], [G.lob, 'Lob'],
@@ -316,8 +348,9 @@ for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click
   if (k === 'swipe' || k === 'input') hint('', 0);
   if (k === 'racket') view.racket = opts.racket;
   if (k === 'dive' && !demo) game.o.autoDive = opts.dive;
+  if ((k === 'control' || k === 'aimBy') && live) { live = null; view.setPath(null); }
   if ((k === 'control' || k === 'aimBy') && aim) { aim = null; hint('', 0); view.setPath(null); }
-  if (k === 'aimBy' || k === 'control') { $('rowAimBy').hidden = opts.control !== 'turn'; $('rowPull').hidden = opts.control !== 'turn' || opts.aimBy !== 'sling'; }
+  if (k === 'aimBy' || k === 'control') { $('rowPull').hidden = opts.aimBy !== 'sling'; }
   save(); syncMenu();
 });
 function pause(on) {
@@ -399,8 +432,8 @@ function hud(dt) {
   if (dv && !diveHinted) { diveHinted = true; hint(sw() ? `Out of reach? Double-${coarse ? 'tap' : 'click'} to dive` : 'Out of reach? Press X to dive', 4); }
   if (offer && !letHinted) { letHinted = true; hint(sw() ? `Held up? ${coarse ? 'Tap' : 'Click'} Let, please` : 'Held up? Press F to ask for a let', 5); }
   document.body.classList.toggle('aiming', !!aim);
-  if (!aim && view.pathOn) view.setPath(null);
-  const pull = aim && aim.pull != null ? aim.pull : null;
+  if (!aim && !live && view.pathOn) view.setPath(null);
+  const am = aim || live, pull = am && am.pull != null ? am.pull : null;
   $('power').classList.toggle('show', (!!charge || pull != null) && playing());
   if (charge) $('power').firstElementChild.style.width = `${Math.round(paceOf(charge) * 100)}%`; else if (pull != null) $('power').firstElementChild.style.width = `${Math.round(pull * 100)}%`;
 }
@@ -421,6 +454,6 @@ if ('serviceWorker' in navigator && !held && !q.has('nosw')) navigator.serviceWo
 
 // for the smoke test and the console
 window.__squash = {
-  get game() { return game; }, get aim() { return aim; }, view, opts, sound, start, readSwipe, TOUCH, targetIntent,
+  get game() { return game; }, get aim() { return aim; }, get live() { return live; }, view, opts, sound, start, readSwipe, TOUCH, targetIntent,
   step(n = 1, draw = true) { for (let i = 0; i < n && game.phase !== 'over'; i++) { if (!tick()) break; } if (draw) { view.render(game, n * DT, { markers: opts.markers && !demo }); hud(n * DT); } return game.t; },
 };
