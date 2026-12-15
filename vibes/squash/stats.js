@@ -25,7 +25,7 @@ export class Recorder {
     this.prev = g.players.map((p) => [p.x, p.y]);
   }
   event(e, g) {
-    if (e.type === 'whiff') this.timing[e.player].push({ err: e.err, raw: e.raw, grade: 'Miss' });
+    if (e.type === 'whiff' && !e.assist) this.timing[e.player].push({ err: e.err, raw: e.raw, grade: 'Miss' });
     if (e.type === 'hit' && e.timing && e.timing.err != null) this.timing[e.player].push({ err: e.timing.err, raw: e.timing.raw, grade: e.timing.grade });
     if (e.type === 'hit') {
       this.last = { player: e.player, kind: e.kind, name: e.name, x: e.x, y: e.y, z: e.z, serve: e.serve, pos: g.players.map((p) => [p.x, p.y]) };

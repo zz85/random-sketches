@@ -234,3 +234,29 @@ test('assisted timing is unchanged: an early swing waits for the ball', () => {
   const r = selfTimed('assist', -0.3, 40);
   assert.ok(r.whiffs.length === 0 && r.hits.length >= 3 && r.hits.every((e) => !e.timing));
 });
+
+// Assisted, with the release picking the contact: swing `d` s after each of the opponent's strokes
+function picked(d, seconds = 150) {
+  const g = new Game({ bots: [false, true], seed: 11, pick: true, server: 1 }), c = { soon: 0, volley: 0, half: 0, ground: 0 };
+  let hitT = null, tried = false;
+  for (let i = 0; i < 240 * seconds && g.phase !== 'over'; i++) {
+    const p = g.players[0];
+    if (g.phase === 'serve' && g.match.server === 0 && !p.queued) g.swing(0, { kind: 'serve-lob', pace: 0.5 });
+    if (g.phase === 'rally' && g.rally.striker === 1 && hitT != null && !tried && g.t >= hitT + d && p.cooldown <= 0) { tried = true; g.swing(0, { kind: 'drive', side: 'S', pace: 0.6 }); }
+    g.step();
+    for (const e of g.events) {
+      if (e.type === 'hit' && e.player === 1) { hitT = g.t; tried = false; } else if (e.type === 'hit' && !e.serve) c[/^Volley/.test(e.name) ? 'volley' : e.half ? 'half' : 'ground']++;
+      if (e.type === 'whiff' && e.assist) { c.soon++; tried = false; hitT = g.t - d + 0.4; }
+    }
+    g.events.length = 0;
+  }
+  return c;
+}
+
+test('assisted: the release picks the contact: too soon swings at nothing, in the air a volley, later off the floor', () => {
+  const soon = picked(0.1), air = picked(0.7), late = picked(1.9);
+  assert.ok(soon.soon >= 10, JSON.stringify(soon));
+  assert.ok(air.volley + air.half > 0 && air.volley / (air.volley + air.half + air.ground) > 0.25, JSON.stringify(air));
+  assert.ok(late.volley === 0 && late.ground >= 5 && late.soon <= 1, JSON.stringify(late));
+  assert.ok(air.half > 0, 'a half volley among them');
+});

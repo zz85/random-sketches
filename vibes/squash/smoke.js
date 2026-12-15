@@ -252,6 +252,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await sleep(150);
     const lv = await ev(`(() => { const S = __squash, t = S.game.t; S.step(12); return { moved: S.game.t > t, live: !!S.live, aim: !!S.aim, path: S.view.pathOn, bar: document.getElementById('power').classList.contains('show'), hint: document.getElementById('hint').textContent }; })()`);
     check('live slingshot: sights come up as the ball comes, and the game keeps going', lv0 && lv.moved && lv.live && !lv.aim && lv.path && lv.bar && /to swing/.test(lv.hint), JSON.stringify(lv));
+    await until(`g.players[0].plan && g.players[0].plan.t - g.t < 0.2`, 240 * 3, 1);      // the release is the swing: let go as the ball comes, not at once
     await ptr('pointerdown', 640, 420); await ptr('pointermove', 600, 520);
     const lp = await ev(`__squash.live && __squash.live.pull`);
     await ptr('pointerup', 600, 520);
@@ -295,6 +296,15 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     const tm = await ev(`({ last: __squash.game.last && __squash.game.last.player === 0 ? __squash.game.last.timing : null, chip: document.getElementById('shot').textContent })`);
     check('a release as the ring closes plays the shot, graded by its timing', hit && tm.last && Math.abs(tm.last.err) < 0.02 && /on time|ms (early|late)/.test(tm.chip), JSON.stringify(tm));
     check('the timing options show', await ev(`(() => { const r = document.getElementById('rowOffset'); return !!document.querySelector('.seg[data-k="timing"] button.on[data-v="mine"]') && !r.hidden; })()`));
+    // ---- assisted: the ring says what letting go now plays; Easy waits as before ----
+    await open('play&server=1&opp=club');
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan`, 240 * 20, 1);
+    const pk = [];
+    for (let i = 0; i < 60 && await ev(`__squash.game.rally.striker === 1`); i++) { const k = await ev(`(__squash.step(4), __squash.game.pickNow(__squash.game.players[0]))`); if (k && pk[pk.length - 1] !== k) pk.push(k); }
+    check('Assisted: the ring goes from too soon to a volley or off the bounce as the ball comes', pk[0] === 'soon' && pk.some((k) => ['volley', 'half', 'ground'].includes(k)) && await ev(`__squash.view.timeRing.visible || __squash.game.rally.striker !== 1`), pk.join(' '));
+    await open('play&server=1&opp=club&timing=easy');
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan`, 240 * 20, 1);
+    check('Timing › Easy: an early swing waits for the ball', await ev(`(() => { const g = __squash.game; g.swing(0, { kind: 'drive', side: 'S', pace: 0.6 }); return !g.o.pick && !!g.players[0].queued && !g.stats.whiffs && g.pickNow(g.players[0]) === null; })()`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 3, 1));
     // ---- a manual dive on a touch screen ----
     await size(390, 844, true);
     await open('play&server=1&opp=club&dive=0');

@@ -57,14 +57,8 @@ export function standFor(c, p, st = p.st) {
   return { x: Math.min(W - 0.35, Math.max(0.35, c.x + r * dx)), y: Math.min(L - 0.4, Math.max(0.6, c.y + r * dy)) };
 }
 
-// The best contact on a predicted flight for a player at p, whose legs are `st` (vmax, accel, reach, lunge,
-// overrun). `after` skips samples before that time (reaction).
-// Returns { t, c: {x, y, z}, stand, slack, late, volley, comfort, lunge } or null if the flight is never playable.
-export function planIntercept(pred, p, st, after = 0, aggression = 0.5) {
-  let best = null, bestScore = -Infinity, fb = null;
-  for (const s of pred.samples) {
-    if (!s.front || s.floor > 1 || s.t < after) continue;
-    if (s.z < 0.1 || s.z > 2.3) continue;
+// One sample of a flight as a contact for a player at p, whose legs are `st`: where to stand, the time in hand, and how comfortable it is
+function candidate(s, p, st, after) {
     const stand = standFor(s, p, st);
     // a full lunge reaches further than a comfortable stance, and the reply is looser for it
     const d = Math.max(0, Math.hypot(stand.x - p.x, stand.y - p.y) - 0.3);
@@ -77,13 +71,38 @@ export function planIntercept(pred, p, st, after = 0, aggression = 0.5) {
     const ch = 1 - Math.min(1, Math.abs(s.z - 0.7) / 1.3);
     const comfort = 1.1 * ch + 0.9 * (1 - Math.min(1, speed / 20)) + 1.4 * Math.min(1, side / 0.5) * Math.min(1, back / 0.8) + 0.4 * (1 - Math.min(1, Math.abs(s.vz) / 4)) - 1.6 * lunge;
     const volley = s.floor === 0;
-    const cand = { t: s.t, c: { x: s.x, y: s.y, z: s.z }, stand, slack, late: slack < 0, volley, comfort, lunge };
+    return { cand: { t: s.t, c: { x: s.x, y: s.y, z: s.z }, stand, slack, late: slack < 0, volley, comfort, lunge }, easy };
+}
+const playable = (s, after) => s.front && s.floor <= 1 && s.t >= after && s.z >= 0.1 && s.z <= 2.3;
+// The best contact on a predicted flight for a player at p, whose legs are `st` (vmax, accel, reach, lunge,
+// overrun). `after` skips samples before that time (reaction).
+// Returns { t, c: {x, y, z}, stand, slack, late, volley, comfort, lunge } or null if the flight is never playable.
+export function planIntercept(pred, p, st, after = 0, aggression = 0.5) {
+  let best = null, bestScore = -Infinity, fb = null;
+  for (const s of pred.samples) {
+    if (!playable(s, after)) continue;
+    const { cand, easy } = candidate(s, p, st, after), { slack, comfort, volley } = cand;
     if (slack >= 0) {
       const score = comfort + (volley ? (s.z > 0.45 ? 1.3 * aggression - 0.45 : -1) : 0) - 0.25 * s.t + 0.6 * Math.min(easy, 0.35);
       if (score > bestScore) { bestScore = score; best = cand; }
     } else if (!fb || slack > fb.slack) fb = cand;
   }
   return best || fb;
+}
+
+// The contact a swing made at `tc` (flight time) asks for, in place of the best one: the first the legs reach
+// from tc - 0.05 on. A volley while the ball is in the air, a half volley just after it lands, and so on.
+// Returns the plan; { early, first } where nothing is in reach until well after tc (the racket goes through
+// air); or the most nearly reached contact after tc, `late`, where none is in reach any more (a last ditch lunge).
+export function planAt(pred, p, st, after, tc, win = 0.3) {
+  let near = null;
+  for (const s of pred.samples) {
+    if (!playable(s, after) || s.t < tc - 0.05) continue;
+    const { cand } = candidate(s, p, st, after);
+    if (cand.slack >= 0) return cand.t <= tc + win ? cand : { early: true, first: cand };
+    if (!near || cand.slack > near.slack) near = cand;
+  }
+  return near;
 }
 
 // one standard deviation of a stroke's direction, in radians: the player's own, more the looser the shot

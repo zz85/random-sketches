@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { W, L, LINE, FRONT_OUT, BACK_OUT, SERVICE, CEIL, BALL_R, floorLines } from './court.js';
 import { buildFigure, disposeFigure, poseFigure } from './figure.js';
 import { TIMING } from './game.js';
+// what letting go now plays, as the ring on the ball shows it (main.js labels it)
+export const PICK_COL = { soon: 0x9aa0aa, volley: 0x8ab8ff, half: 0x5fe0d0, ground: 0x35e06a, stretch: 0xffb347, dive: 0xff6a52 };
 
 const RED = 0xc5262c;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -251,12 +253,14 @@ export class View {
     this.standRing.visible = !!plan; if (plan) this.standRing.position.set(plan.stand.x, 0.009, plan.stand.y);
     // timing it yourself, the ring closes on the moment held for the swing, and is green within the Good window
     const win = TIMING[game.o.timing], ideal = plan && win ? game.idealT(me) : null, tt = plan ? (ideal ?? plan.t) - t : -1;
-    this.timeRing.visible = !!plan && tt < 0.9 && tt > -0.15;
+    // assisted with the release picking the contact: the ring is up the whole way in, coloured by what letting go now plays
+    const pk = mine ? game.pickNow(me) : null;
+    this.timeRing.visible = !!plan && ((tt < 0.9 && tt > -0.15) || !!pk);
     if (this.timeRing.visible) {
       const tight = Math.min(plan.c.x, W - plan.c.x) < 0.22 || plan.c.y > L - 0.4;
       this.timeRing.position.copy(this.ball.position); this.timeRing.quaternion.copy(cam.quaternion);
-      this.timeRing.scale.setScalar(BALL_R * s * 2.2 + Math.max(0, tt) * 0.9);
-      this.timeRing.material.color.set((win ? Math.abs(tt) <= win[1] : tt < 0.18) ? 0x35e06a : tight ? 0xff8a1f : 0xffffff);
+      this.timeRing.scale.setScalar(BALL_R * s * 2.2 + clamp(tt, 0, 0.9) * 0.9);
+      if (pk) this.timeRing.material.color.set(PICK_COL[pk]); else this.timeRing.material.color.set((win ? Math.abs(tt) <= win[1] : tt < 0.18) ? 0x35e06a : tight ? 0xff8a1f : 0xffffff);
     }
     this.renderer.render(this.scene, cam);
   }

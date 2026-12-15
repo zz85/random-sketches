@@ -188,14 +188,14 @@ export function tighten(spec, err) {
 }
 
 // Name a shot the way a commentator would.
-export function shotName(kind, contact, land, volley) {
+export function shotName(kind, contact, land, volley, half = false) {
   const cross = land && (land.x - W / 2) * (contact.x - W / 2) < 0;
-  const v = volley ? 'Volley ' : '';
+  const v = volley ? 'Volley ' : half ? 'Half volley ' : '';
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
   if (kind === 'boast') return volley ? 'Volley boast' : 'Boast';
   if (kind === 'serve-lob') return 'Lob serve';
   if (kind === 'serve-hard') return 'Hard serve';
-  if (kind === 'drive') return cap(`${v}${cross ? 'cross-court' : volley ? 'drive' : 'straight drive'}`.toLowerCase());
+  if (kind === 'drive') return cap(`${v}${cross ? 'cross-court' : volley || half ? 'drive' : 'straight drive'}`.toLowerCase());
   if (kind === 'kill') return volley && contact.z > 1.9 ? 'Smash' : cap(`${v}${cross ? 'cross-court kill' : 'kill'}`.toLowerCase());
   return cap(`${v}${cross ? 'cross-court ' : ''}${kind}`.toLowerCase());
 }

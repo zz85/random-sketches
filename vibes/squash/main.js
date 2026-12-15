@@ -1,7 +1,7 @@
 // The page: runs the match at 240 steps a second, turns keys and swipes into swings, and shows the score.
 import { Game, DT, TIMING } from './game.js';
 import { PLAYERS, OPPONENTS, SELVES, profile, bars } from './players.js';
-import { View } from './view.js';
+import { View, PICK_COL } from './view.js';
 import { Sound } from './audio.js';
 import { W } from './court.js';
 import { drawWall, drawCoverage, drawEnds, SHOW, PRESETS } from './statsview.js';
@@ -31,7 +31,7 @@ if (q.has('tutorial')) opts.tutorial = q.get('tutorial') !== '0'; else if (!('tu
 opts.tutorial = opts.tutorial === true;
 if (q.has('aimBy')) opts.aimBy = q.get('aimBy');
 if (q.has('timing')) opts.timing = q.get('timing');
-opts.timing = TIMING[opts.timing] ? opts.timing : 'assist'; opts.offset = clamp(Math.round(+opts.offset || 0), -150, 150);   // ms
+opts.timing = TIMING[opts.timing] || opts.timing === 'easy' ? opts.timing : 'assist'; opts.offset = clamp(Math.round(+opts.offset || 0), -150, 150);   // ms
 opts.aimBy = opts.aimBy === 'sling' ? 'sling' : 'point'; opts.pull = opts.pull === 'short' ? 'short' : 'long';
 // Touch profiles: what each swipe plays. Sideways is the boast in all of them.
 const TOUCH = {
@@ -51,7 +51,9 @@ const sound = new Sound(); sound.on = opts.sound;
 let game, demo = true, paused = false, hintT = 0, callT = 0, shotT = 0, firstRally = true;
 const coarse = matchMedia('(pointer: coarse)').matches;
 // timing it yourself is for Live play: turn by turn stops for the shot, so there is nothing to time
-const timingNow = () => (opts.control === 'turn' ? 'assist' : opts.timing), mineT = () => !demo && timingNow() !== 'assist';
+// Easy: a swing let go early waits for the ball, as Assisted did before the release picked the contact
+const timingNow = () => (opts.control === 'turn' ? 'assist' : opts.timing), mineT = () => !demo && !!TIMING[timingNow()];
+const picksNow = () => opts.control === 'live' && opts.timing === 'assist';
 const sw = () => opts.input === 'swipe', mouse = coarse ? '' : ' with the mouse';
 
 let shownCard = 'opp', letHinted = false, diveHinted = false;
@@ -60,7 +62,7 @@ function start(human) {
   demo = !human; paused = false; aim = null; firstRally = true; letHinted = false; diveHinted = false;
   // behind the menu two of the professionals play each other
   const a = PROS[Math.floor(Math.random() * PROS.length)], b = PROS.filter((id) => id !== a)[Math.floor(Math.random() * (PROS.length - 1))];
-  game = new Game({ bots: [!human, true], players: human ? [opts.self, opts.opp] : q.has('demo') ? q.get('demo').split(',') : [a, b], bestOf: human ? opts.bestOf : 1, tin: opts.tin, assist: opts.assist, autoDive: opts.dive, timing: timingNow(), offset: opts.offset / 1000, ...(seed !== undefined ? { seed } : {}), ...(q.has('server') ? { server: +q.get('server') } : {}) });
+  game = new Game({ bots: [!human, true], players: human ? [opts.self, opts.opp] : q.has('demo') ? q.get('demo').split(',') : [a, b], bestOf: human ? opts.bestOf : 1, tin: opts.tin, assist: opts.assist, autoDive: opts.dive, timing: timingNow(), pick: picksNow(), offset: opts.offset / 1000, ...(seed !== undefined ? { seed } : {}), ...(q.has('server') ? { server: +q.get('server') } : {}) });
   view.setTin(opts.tin); view.setCamera(opts.cam); view.racket = opts.racket;
   $('cpuName').textContent = game.players[1].st.short;
   $('pl0').querySelector('span:last-child').textContent = human ? 'You' : game.players[0].st.short;
@@ -95,7 +97,7 @@ function shot(e) {
 }
 function whiff(e) {
   const s = $('shot');
-  s.innerHTML = `<i style="background:var(--you)"></i>Air shot<em style="color:${QCOL.Scrambled}">${msOf(e.err)}</em>`;
+  s.innerHTML = e.assist ? `<i style="background:var(--you)"></i>Swung too soon<em style="color:${QCOL.Loose}">swing again</em>` : `<i style="background:var(--you)"></i>Air shot<em style="color:${QCOL.Scrambled}">${msOf(e.err)}</em>`;
   s.classList.add('show'); shotT = 2.2;
 }
 const who = (i) => (i === 0 && !demo ? 'You' : game.players[i].st.short);
@@ -142,11 +144,11 @@ const SHOTS = { KeyS: 'drive', Space: 'drive', KeyD: 'drop', KeyA: 'lob', KeyW: 
 const keys = new Set();
 let charge = null;
 const playing = () => !demo && !paused && game.phase !== 'over';
-function fire(kind, side, pace) {
+function fire(kind, side, pace, helped = false) {
   if (!playing()) return;
   if (game.phase === 'serve') { if (game.match.server === 0) { game.swing(0, { kind: kind === 'drive' || kind === 'kill' ? 'serve-hard' : 'serve-lob', pace }); hint('', 0); } return; }
   if (opts.control === 'turn' && game.rally.striker === 1) return beginAim(true);
-  game.swing(0, { kind, side, pace });
+  game.swing(0, { kind, side, pace, helped });
 }
 
 // ---- turn by turn: the game stops at the swing (or, with none, as the ball arrives) and waits for a target ----
@@ -315,11 +317,22 @@ function trailLabel(sw, serve) {
   const side = serve || kind === 'boast' ? '' : SIDE_NAME[sw.side];
   return { text: `${name}${side} · ${Math.round(sw.pace * 100)} %`, col: KIND_COL[kind] };
 }
+// beside the ball, what letting go now plays (Assisted, as the ring's colour says it)
+const PICK_TEXT = { soon: 'Too soon', volley: 'Volley', half: 'Half volley', ground: 'Off the bounce', stretch: 'Stretch', dive: 'Dive' };
+function drawPick() {
+  if (demo || !opts.markers || !playing()) return;
+  const k = game.pickNow(game.players[0]);
+  if (!k) return;
+  const b = game.ball, at = view.screen(b.x, b.y, b.z), txt = PICK_TEXT[k], col = `#${PICK_COL[k].toString(16).padStart(6, '0')}`;
+  tg.font = '700 12px system-ui, sans-serif'; const tw = tg.measureText(txt).width, x = Math.min(innerWidth - tw - 14, at.x + 16), y = Math.max(16, at.y - 14);
+  tg.fillStyle = 'rgba(10,12,16,0.65)'; tg.beginPath(); tg.roundRect(x - 6, y - 13, tw + 12, 19, 9); tg.fill();
+  tg.fillStyle = col; tg.textAlign = 'left'; tg.textBaseline = 'alphabetic'; tg.fillText(txt, x, y + 1);
+}
 function drawTrail(dt) {
   const dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
   if (trailCv.width !== w || trailCv.height !== h) { trailCv.width = w; trailCv.height = h; }
   tg.setTransform(dpr, 0, 0, dpr, 0, 0); tg.clearRect(0, 0, innerWidth, innerHeight);
-  drawGuide();
+  drawPick(); drawGuide();
   if (!trail || opts.trail === 'off') return;
   if (!down && (trail.fade -= dt) <= 0) { trail = null; return; }
   // A soft blob along the finger's path, a narrow tail swelling to a round head where it is (or came up),
@@ -440,6 +453,7 @@ cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
   const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - swipeT0()) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
   const sl = (aim || live) && opts.aimBy === 'sling' ? slingAim(e.clientX, e.clientY) : null;
+  const helped = tutorialHeld();        // swiped with the game held for the guide: the contact is chosen for you
   down = null;
   if (live) { const t = sl || live.def; live = null; view.setPath(null); hint('', 0); if (t && playing()) game.swing(0, targetIntent(t.k, t.pace)); return; }
   if (aim && opts.aimBy === 'sling') { if (aim) aim.pull = null; const t = sl || aim.def; if (t && playing()) finishAim(targetIntent(t.k, t.pace)); return; }
@@ -452,7 +466,7 @@ cv.addEventListener('pointerup', (e) => {
     trail.label = s ? l.text + why : ''; trail.col = why ? '#9aa0aa' : l.col; trail.fade = s ? 1.1 : 0.25;
   }
   if (s && trail && swipeDue() && opts.guide === 'learn' && opts.guideN < GUIDE_LEARN) { opts.guideN++; save(); }
-  if (s) return fire(s.kind, s.side, s.pace);
+  if (s) return fire(s.kind, s.side, s.pace, helped);
   // two taps close together: dive
   const now = performance.now(), twice = !!lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 70;
   lastTap = twice ? null : { t: now, x: e.clientX, y: e.clientY };
@@ -489,7 +503,7 @@ function syncMenu() {
   const p = PLAYERS[opts[shownCard]], card = $('pcard');
   card.querySelector('p').textContent = p.blurb;
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
-  $('rowOffset').hidden = opts.timing === 'assist'; $('offV').textContent = `${opts.offset > 0 ? '+' : ''}${opts.offset} ms`;
+  $('rowOffset').hidden = !TIMING[opts.timing]; $('offV').textContent = `${opts.offset > 0 ? '+' : ''}${opts.offset} ms`;
   { const t = game && game.rec.summary(0).timing; $('offMine').disabled = !t || t.n < 8; $('offMine').title = t && t.n >= 8 ? `Your average over ${t.n} swings: ${Math.round(t.raw * 1000)} ms` : 'Needs 8 self-timed swings in this match'; }
   $('rowSwipe').hidden = !sw(); $('rowGuide').hidden = !sw(); $('rowTutorial').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
@@ -515,7 +529,7 @@ for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click
   if (k === 'guide' && v === 'learn') opts.guideN = 0;       // learning again: the guide comes back
   if (k === 'racket') view.racket = opts.racket;
   if (k === 'dive' && !demo) game.o.autoDive = opts.dive;
-  if ((k === 'timing' || k === 'control') && !demo) game.o.timing = timingNow();
+  if ((k === 'timing' || k === 'control') && !demo) { game.o.timing = timingNow(); game.o.pick = picksNow(); }
   if ((k === 'control' || k === 'aimBy') && live) { live = null; view.setPath(null); }
   if ((k === 'control' || k === 'aimBy') && aim) { aim = null; hint('', 0); view.setPath(null); }
   if (k === 'aimBy' || k === 'control') { $('rowPull').hidden = opts.aimBy !== 'sling'; }
