@@ -26,7 +26,8 @@ if (q.has('trail')) opts.trail = q.get('trail');
 opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label';
 if (q.has('guide')) opts.guide = q.get('guide');
 opts.guide = ['learn', 'on', 'off'].includes(opts.guide) ? opts.guide : 'learn'; opts.guideN = +opts.guideN || 0;
-if (q.has('tutorial')) opts.tutorial = q.get('tutorial') !== '0';
+// Tutorial is on for a new player (nothing saved yet), and stays as they leave it
+if (q.has('tutorial')) opts.tutorial = q.get('tutorial') !== '0'; else if (!('tutorial' in store)) opts.tutorial = Object.keys(store).length === 0;
 opts.tutorial = opts.tutorial === true;
 if (q.has('aimBy')) opts.aimBy = q.get('aimBy');
 if (q.has('timing')) opts.timing = q.get('timing');
@@ -255,6 +256,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyP' || e.code === 'Escape') { if (!demo) pause(!paused); return; }
   if (e.code === 'KeyC') return $('bCam').click();
   if (e.code === 'KeyM') return $('bSnd').click();
+  if (e.code === 'KeyG') return $('bTut').click();
   if (e.code === 'KeyT') { opts.markers = !opts.markers; save(); syncMenu(); return; }
   if (menu) return;
   if (e.code === 'KeyF') { if (playing()) game.askLet(0); return; }
@@ -379,8 +381,9 @@ const ARROW = { L: '◀ ', R: ' ▶', S: '' };
 const kindOf = (k) => k.replace(/[LRS]$/, ''), sideOf = (k) => (/[LRS]$/.test(k) ? k.slice(-1) : '');
 const gLabel = (k) => { const kd = kindOf(k), sd = sideOf(k); return sd === 'L' ? `${ARROW.L}${GNAME[kd]}` : sd === 'R' ? `${GNAME[kd]}${ARROW.R}` : GNAME[kd]; };
 const guideOn = () => opts.tutorial || opts.guide === 'on' || (opts.guide === 'learn' && opts.guideN < GUIDE_LEARN);
-// the game held for a tutorial press: the finger is down on a shot and the hold has not run out
-const tutorialHeld = () => !!(down && down.guide && down.hold && !down.moved && (performance.now() - down.t) / 1000 < TUTORIAL_HOLD);
+// The game waits while the guide is up and being read: the finger down on a shot and still, from the moment the
+// guide shows (at once in Tutorial, after 0.04 s otherwise, which a flick never reaches) for up to 3 s
+const tutorialHeld = () => { if (!down || !down.guide || down.moved) return false; const t = (performance.now() - down.t) / 1000; return (down.hold || t > 0.04) && t < TUTORIAL_HOLD; };
 // a swipe's speed is timed from when the finger starts moving, so a pause to read the guide does not make it slow
 const swipeT0 = () => (down.mt ?? down.t);
 // is a swipe now one that plays a shot? Your serve, or the ball on its way to you, in Live
@@ -414,9 +417,9 @@ function drawGuide() {
   for (const s of G.outer) sector(s, r0, r1, false);
   for (const s of G.inner) sector(s, 10, r0, true);
   tg.globalAlpha = a; tg.textAlign = 'center'; tg.textBaseline = 'alphabetic'; tg.font = '500 12px system-ui, sans-serif'; tg.fillStyle = 'rgba(255,255,255,0.8)';
-  const left = TUTORIAL_HOLD - since, held = down.hold && !down.moved && left > 0;
+  const left = TUTORIAL_HOLD - since, held = !down.moved && left > 0;
   tg.fillText(serve ? 'Swipe to serve · tap the floor to change box' : 'Short in the middle, long out to the ring · faster is harder', cx, Math.min(innerHeight - 8, cy + r1 + 22));
-  if (down.hold) { tg.font = '700 13px system-ui, sans-serif'; const msg = held ? `Paused · ${Math.ceil(left)} s · swipe to play` : 'Playing on · swipe now', tw = tg.measureText(msg).width, ty = Math.max(20, cy - r1 - 14);
+  { tg.font = '700 13px system-ui, sans-serif'; const msg = held ? `Paused · ${Math.ceil(left)} s · swipe to play` : 'Playing on · swipe now', tw = tg.measureText(msg).width, ty = Math.max(20, cy - r1 - 14);
     tg.fillStyle = 'rgba(10,12,16,0.75)'; tg.beginPath(); tg.roundRect(cx - tw / 2 - 10, ty - 16, tw + 20, 24, 12); tg.fill();
     tg.fillStyle = held ? '#ffd84a' : 'rgba(255,255,255,0.8)'; tg.fillText(msg, cx, ty + 1); }
   tg.restore();
@@ -424,7 +427,7 @@ function drawGuide() {
 cv.addEventListener('pointermove', (e) => {
   if (down && e.pointerId === down.id) {
     down.lx = e.clientX; down.ly = e.clientY;
-    if (down.hold && down.mt == null && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 0.02 * Math.min(innerWidth, innerHeight)) { down.mt = performance.now(); down.moved = true; }
+    if (down.guide && down.mt == null && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 0.02 * Math.min(innerWidth, innerHeight)) { down.mt = performance.now(); down.moved = true; }
   }
   if (down && trail && e.pointerId === down.id) {
     trail.pts.push([e.clientX, e.clientY]);
@@ -472,7 +475,7 @@ const face = (p) => `<svg viewBox="0 0 44 44" aria-hidden="true"><rect width="44
 const tag = (p) => (p.nick ? `“${p.nick}” · ${p.from}` : p.id === 'you' ? 'Your own game' : `Level ${OPPONENTS.indexOf(p.id) + 1} of 3`);
 function syncMenu() {
   for (const seg of document.querySelectorAll('.seg')) for (const b of seg.children) b.classList.toggle('on', String(opts[seg.dataset.k]) === b.dataset.v);
-  $('bSnd').classList.toggle('off', !opts.sound);
+  $('bSnd').classList.toggle('off', !opts.sound); $('bTut').classList.toggle('off', !opts.tutorial); $('bTut').setAttribute('aria-pressed', opts.tutorial);
   for (const el of document.querySelectorAll('.pick')) {
     const k = el.dataset.k, ids = PICKS[k], p = PLAYERS[opts[k]];
     el.classList.toggle('on', shownCard === k);
@@ -571,6 +574,8 @@ addEventListener('resize', () => { if ($('stats').classList.contains('show')) dr
 $('bResume').addEventListener('click', () => pause(false));
 $('bMenu').addEventListener('click', () => { if (demo) $('menu').classList.toggle('show'); else pause(!paused); });
 $('bCam').addEventListener('click', () => { opts.cam = opts.cam === 'behind' ? 'high' : 'behind'; view.setCamera(opts.cam); save(); });
+// the tutorial on and off from the corner, mid-rally too
+$('bTut').addEventListener('click', () => { opts.tutorial = !opts.tutorial; save(); syncMenu(); hint(opts.tutorial ? `Tutorial on: press and hold to see every swipe, with the game paused` : 'Tutorial off', 2.5); });
 $('bSnd').addEventListener('click', () => { opts.sound = !opts.sound; sound.on = opts.sound; if (!opts.sound && window.speechSynthesis) speechSynthesis.cancel(); sound.wake(); save(); syncMenu(); });
 addEventListener('resize', () => view.resize());
 document.addEventListener('visibilitychange', () => { if (document.hidden && !demo) pause(true); });

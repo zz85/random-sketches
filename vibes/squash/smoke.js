@@ -29,7 +29,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
   const errors = () => b.events.filter((e) => (e.method === 'Runtime.consoleAPICalled' && (e.params.type === 'error' || e.params.type === 'warning')) || e.method === 'Runtime.exceptionThrown')
     .map((e) => e.params.exceptionDetails?.exception?.description || e.params.args?.map((a) => a.value ?? a.description).join(' ')).filter((s) => !/GPU stall|ReadPixels|WebGL-|speechSynthesis/.test(s || ''));
   // settings are kept between visits: each page starts from none
-  const open = async (q) => { try { await b.evaluate('localStorage.clear()'); } catch (e) { /* about:blank */ } await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/squash/?pause&seed=3&${q}` }); await waitFor(() => b.evaluate('!!window.__squash'), 60000); await b.evaluate('localStorage.clear(); __squash.step(1)'); await sleep(250); };
+  const open = async (q) => { try { await b.evaluate('localStorage.clear()'); } catch (e) { /* about:blank */ } await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/squash/?pause&seed=3&${/tutorial=/.test(q) ? '' : 'tutorial=0&'}${q}` }); await waitFor(() => b.evaluate('!!window.__squash'), 60000); await b.evaluate('localStorage.clear(); __squash.step(1)'); await sleep(250); };
   const ev = (s) => b.evaluate(s);
   const fits = () => ev(`(() => { const v = __squash.view, r = []; for (const [x, y, z] of [[0, 9.75, 0], [6.4, 9.75, 0], [0, 0, 0], [6.4, 0, 0], [0, 0, 4.62], [6.4, 0, 4.62], [0, 9.75, 2.13], [6.4, 9.75, 2.13]]) { const p = v.screen(x, y, z); r.push(p.x >= 0 && p.x <= innerWidth && p.y >= 0 && p.y <= innerHeight); } return r.every(Boolean); })()`);
   // step until the test says stop; `cond` is an expression over g (the game)
@@ -272,6 +272,12 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     const tu1 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(5); return { held: S.held, moved: S.game.t > t }; })()`);
     await ptr('pointerup', 640, 300);
     check('Tutorial: a press shows the guide and holds the game; a swipe plays on', tu0.held && tu0.guide && tu0.still && !tu1.held && tu1.moved, JSON.stringify({ tu0, tu1 }));
+    check('the cap button turns the tutorial off and on, mid-rally', await ev(`(() => { const b = document.getElementById('bTut'), was = __squash.opts.tutorial; b.click(); const off = !__squash.opts.tutorial && b.classList.contains('off'); b.click(); return was && off && __squash.opts.tutorial && !b.classList.contains('off'); })()`));
+    await open('play&server=1&opp=club&guide=on');
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t > 0.4`, 240 * 20, 1);
+    await ptr('pointerdown', 640, 500); await sleep(120);
+    check('the guide pauses the game while it is read, outside Tutorial too', await ev(`(() => { const S = __squash, t = S.game.t; S.step(20); return S.held && S.game.t === t; })()`));
+    await ptr('pointerup', 640, 500);
     await open('play&server=1&opp=club&guide=off');
     await until(`g.phase === 'rally' && g.rally.striker === 1`, 240 * 20, 1);
     await ptr('pointerdown', 640, 500); const off = await ev(`__squash.guide`); await ptr('pointerup', 640, 500);
