@@ -310,7 +310,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     const pa = await until(`__squash.aim && __squash.aim.until`, 240 * 20, 1);
     const pa1 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(30); return { still: S.game.t === t, clock: S.aim.until - performance.now() }; })()`);
     await ev(`(__squash.aim.until = performance.now() - 1, __squash.step(1))`);
-    check('Live, pause to aim: the game stops as the ball arrives, and plays the shot when the time is up', pa && pa1.still && pa1.clock > 1000 && pa1.clock <= 2500 && await ev(`!__squash.aim`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`), JSON.stringify(pa1));
+    check('Live, pause to aim: the game stops as the ball arrives, and plays the shot when the time is up', pa && pa1.still && pa1.clock > 400 && pa1.clock <= 1000 && await ev(`!document.getElementById('rowAimTime').hidden`) && await ev(`!__squash.aim`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`), JSON.stringify(pa1));
     // ---- a manual dive on a touch screen ----
     await size(390, 844, true);
     await open('play&server=1&opp=club&dive=0');

@@ -23,7 +23,9 @@ opts.input = opts.input === 'keys' ? 'keys' : 'swipe';      // what the hints an
 if (q.has('dive')) opts.dive = q.get('dive') !== '0';
 opts.control = ['turn', 'pause'].includes(opts.control) ? opts.control : 'live';
 // Pause to aim: live play, but the game stops for this long as the ball arrives, for you to aim; then the shot shown is played
-const AIM_PAUSE = 2.5;
+export const AIM_TIMES = [0.6, 1, 1.5, 2.5];
+if (q.has('aimTime')) opts.aimTime = +q.get('aimTime');
+opts.aimTime = AIM_TIMES.includes(+opts.aimTime) ? +opts.aimTime : 1;       // Options › Aim time, 1 s unless chosen
 if (q.has('trail')) opts.trail = q.get('trail');
 opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label';
 if (q.has('guide')) opts.guide = q.get('guide');
@@ -158,7 +160,7 @@ let aim = null;
 function beginAim(timed) {
   if (aim) return;
   aim = { timed, key: '' }; charge = null; down = null;
-  if (opts.control === 'pause') aim.until = performance.now() + AIM_PAUSE * 1000;
+  if (opts.control === 'pause') aim.until = performance.now() + opts.aimTime * 1000; aim.span = opts.aimTime;
   if (opts.aimBy === 'sling') { aim.def = sight(); return showAim(-1, -1); }
   hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
   if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y);
@@ -348,7 +350,7 @@ function drawAimClock() {
   const tw = tg.measureText(msg).width, x = innerWidth / 2, y = Math.min(innerHeight * 0.2, 150);
   tg.fillStyle = 'rgba(10,12,16,0.75)'; tg.beginPath(); tg.roundRect(x - tw / 2 - 12, y - 18, tw + 24, 28, 14); tg.fill();
   tg.fillStyle = 'rgba(255,255,255,0.18)'; tg.fillRect(x - tw / 2 - 2, y + 4, tw + 4, 3);
-  tg.fillStyle = '#ffd84a'; tg.fillRect(x - tw / 2 - 2, y + 4, (tw + 4) * left / AIM_PAUSE, 3);
+  tg.fillStyle = '#ffd84a'; tg.fillRect(x - tw / 2 - 2, y + 4, (tw + 4) * Math.min(1, left / aim.span), 3);
   tg.fillText(msg, x, y + 1);
 }
 function drawTrail(dt) {
@@ -528,6 +530,7 @@ function syncMenu() {
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
   $('rowOffset').hidden = !TIMING[opts.timing]; $('offV').textContent = `${opts.offset > 0 ? '+' : ''}${opts.offset} ms`;
   { const t = game && game.rec.summary(0).timing; $('offMine').disabled = !t || t.n < 8; $('offMine').title = t && t.n >= 8 ? `Your average over ${t.n} swings: ${Math.round(t.raw * 1000)} ms` : 'Needs 8 self-timed swings in this match'; }
+  $('rowAimTime').hidden = opts.control !== 'pause';
   $('rowSwipe').hidden = !sw(); $('rowGuide').hidden = !sw(); $('rowTutorial').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
