@@ -29,7 +29,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
   const errors = () => b.events.filter((e) => (e.method === 'Runtime.consoleAPICalled' && (e.params.type === 'error' || e.params.type === 'warning')) || e.method === 'Runtime.exceptionThrown')
     .map((e) => e.params.exceptionDetails?.exception?.description || e.params.args?.map((a) => a.value ?? a.description).join(' ')).filter((s) => !/GPU stall|ReadPixels|WebGL-|speechSynthesis/.test(s || ''));
   // settings are kept between visits: each page starts from none
-  const open = async (q) => { try { await b.evaluate('localStorage.clear()'); } catch (e) { /* about:blank */ } await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/squash/?pause&seed=3&${/tutorial=/.test(q) ? '' : 'tutorial=0&'}${/reasons=/.test(q) ? '' : 'reasons=1&'}${q}` }); await waitFor(() => b.evaluate('!!window.__squash'), 60000); await b.evaluate('localStorage.clear(); __squash.step(1)'); await sleep(250); };
+  const open = async (q) => { try { await b.evaluate('localStorage.clear()'); } catch (e) { /* about:blank */ } await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/squash/?pause&seed=3&${/tutorial=/.test(q) ? '' : 'tutorial=0&'}${/swipe=/.test(q) ? '' : 'swipe=classic&'}${/reasons=/.test(q) ? '' : 'reasons=1&'}${q}` }); await waitFor(() => b.evaluate('!!window.__squash'), 60000); await b.evaluate('localStorage.clear(); __squash.step(1)'); await sleep(250); };
   const ev = (s) => b.evaluate(s);
   const fits = () => ev(`(() => { const v = __squash.view, r = []; for (const [x, y, z] of [[0, 9.75, 0], [6.4, 9.75, 0], [0, 0, 0], [6.4, 0, 0], [0, 0, 4.62], [6.4, 0, 4.62], [0, 9.75, 2.13], [6.4, 9.75, 2.13]]) { const p = v.screen(x, y, z); r.push(p.x >= 0 && p.x <= innerWidth && p.y >= 0 && p.y <= innerHeight); } return r.every(Boolean); })()`);
   // step until the test says stop; `cond` is an expression over g (the game)
@@ -284,6 +284,20 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await until(`g.phase === 'rally' && g.rally.striker === 1`, 240 * 20, 1);
     await ptr('pointerdown', 640, 500); const off = await ev(`__squash.guide`); await ptr('pointerup', 640, 500);
     check('Swipe guide › Off: none', off === false);
+    // ---- Aim swipes: a marker on the court, the shot what it is on ----
+    await open('play&server=1&opp=club&noswipe=1');
+    check('a new player swipes with Aim', await ev(`__squash.opts.swipe === 'aim' && !document.getElementById('rowSnap').hidden && /marker/.test(document.getElementById('swipeNote').textContent)`), await ev(`__squash.opts.swipe`));
+    await open('play&server=1&opp=club&swipe=aim&guide=on');
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t > 0.4`, 240 * 20, 1);
+    await ptr('pointerdown', 640, 500); await sleep(250); await ptr('pointermove', 640, 470);
+    const am = await ev(`(() => { const S = __squash; S.step(1); const r = S.readNow(0, -30, 0.3); return { guide: S.guide, path: !!S.aimPath, held: S.held, read: r && r.kind + ':' + r.zone }; })()`);
+    await shot('aim_guide');
+    await ptr('pointermove', 640, 560);
+    const back = await ev(`(() => { const S = __squash; S.step(1); return S.aimPath && S.aimPath.key; })()`);
+    await ptr('pointermove', 640, 330);
+    await ptr('pointerup', 640, 330);
+    const aq = await ev(`(() => { const q = __squash.game.players[0].queued, l = __squash.game.last; return (q && q.kind) || (l && l.player === 0 && l.kind); })()`);
+    check('Aim: the guide labels the court, the marker draws its flight, down is the back wall, and the shot is played', am.guide && am.path && am.held && am.read === 'drop:tin' && /^backwall/.test(back || '') && aq === 'drive', JSON.stringify({ am, back, aq }));
     // ---- timing it yourself: the release is the swing ----
     await open('play&server=1&opp=club&aimBy=sling&timing=mine');
     const ready = await until(`__squash.live && g.idealT(g.players[0]) != null && g.idealT(g.players[0]) - g.t > 0.55`, 240 * 20, 1);

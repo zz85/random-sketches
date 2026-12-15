@@ -260,3 +260,32 @@ test('assisted: the release picks the contact: too soon swings at nothing, in th
   assert.ok(late.volley === 0 && late.ground >= 5 && late.soon <= 1, JSON.stringify(late));
   assert.ok(air.half > 0, 'a half volley among them');
 });
+
+test('Aim swipes: the marker on the court picks the shot, the speed its weight', async () => {
+  const { readAim } = await import('./swipeaim.js');
+  const r = (dx, dy, secs, x0 = 1.5) => { const s = readAim(dx, dy, secs, 800, x0, 0.48, true); return s && `${s.kind}:${s.zone}`; };
+  assert.equal(r(2, 3, 0.1), null, 'a tap');
+  assert.equal(r(0, -60, 0.04), 'kill:tin', 'a short quick flick up: just over the tin, a kill');
+  assert.equal(r(0, -60, 0.3), 'drop:tin', 'the same, slow: a drop');
+  assert.equal(r(0, -160, 0.12), 'drive:mid');
+  assert.equal(r(0, -320, 0.3), 'lob:high');
+  assert.equal(r(-80, -50, 0.04), 'kill:nick', 'low into the near front corner');
+  assert.equal(r(-80, -50, 0.3), 'drop:nick');
+  assert.equal(r(-200, -100, 0.12), 'boast:side', 'past the corner: the side wall');
+  assert.equal(r(500, -100, 0.12), 'boast:side', 'all the way across: the far wall');
+  assert.equal(r(10, 120, 0.15), 'backwall:back', 'down: the back wall');
+  // a drive goes on the line it is aimed on: straight ahead lands down the near wall, aimed across lands across
+  assert.ok(readAim(0, -160, 0.12, 800, 1.2).intent.x < 1.5 && readAim(260, -160, 0.12, 800, 1.2).intent.x > 4);
+  // snap off: a narrower nick, and a lean over the wall's foot is a boast at once
+  assert.equal(readAim(-70, -50, 0.04, 800, 1.5, 0.48, false).zone, 'tin');
+  assert.equal(readAim(-70, -50, 0.04, 800, 1.5, 0.48, true).zone, 'nick');
+});
+
+test('a kill aimed into the nick lands where the floor meets the side wall', () => {
+  // struck clean (aim() takes the spec as shape() makes it, before any looseness moves it off the wall)
+  const g = new Game({ bots: [false, true], seed: 3 }), p = g.players[0], c = { x: 4.5, y: 5, z: 0.6 };
+  g.phase = 'rally'; g.aim = (pl, p0, spec) => ({ spec });
+  const land = (it) => g.shape(p, { kind: 'kill', side: 'L', pace: 0.6, untimed: true, ...it }, c, 0).spec.land.x;
+  near(land({ nick: true, depth: 2.2 }), BALL_R, 0.01, 'the nick');
+  assert.ok(land({}) > 0.2, 'a kill not aimed at the nick keeps off the wall');
+});

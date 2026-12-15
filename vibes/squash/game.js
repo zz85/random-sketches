@@ -446,6 +446,8 @@ export class Game {
     if (spec.land) {
       if (intent.x != null) spec.land.x = clamp(intent.x, 0.2, W - 0.2);
       if (intent.depth != null) spec.land.y = clamp(intent.depth, 0.6, L - 0.6);
+      // the nick: the first bounce right where the floor meets the side wall, so the ball rolls out
+      if (intent.nick) spec.land.x = side === 'L' ? BALL_R + 0.004 : W - BALL_R - 0.004;
     }
     const o = { loose, volley: this.rally.floor === 0, half, timed, stretch, timing };
     const shot = this.aim(p, c, spec, o);
