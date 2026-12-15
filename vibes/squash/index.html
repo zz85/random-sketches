@@ -159,7 +159,7 @@
 <div id="menu" class="show">
   <div class="card">
     <h1>Squash</h1>
-    <p id="result">A full-size court: 9.75 m by 6.4 m, a point every rally, first to 11.</p>
+    <p id="result">First to 11, a point every rally.</p>
     <div class="cols"><div>
       <div class="pick" id="pickOpp" data-k="opp">
         <button type="button" class="nav" data-d="-1" aria-label="Previous"><svg viewBox="0 0 20 20"><path d="M12.5 4 6.5 10l6 6"/></svg></button>
@@ -177,18 +177,21 @@
     <div class="go"><button id="bResume" class="alt" type="button" style="display:none">Resume</button><button id="bStats" class="alt" type="button" style="display:none">Stats</button><button id="bPlay" type="button">Play</button></div>
     <details id="more">
       <summary>Options</summary>
-      <div class="row"><span>Play with</span><div><div class="seg" data-k="input"><button data-v="swipe">Swipes</button><button data-v="keys">Keyboard</button></div><small>On a computer, swipe with a quick mouse drag. Keys still work either way; this picks what the hints teach.</small></div></div>
+      <div class="row"><span>Play with</span><div><div class="seg" data-k="input"><button data-v="swipe">Swipes</button><button data-v="keys">Keyboard</button></div><small>Mouse: a quick drag is a swipe.</small></div></div>
       <div class="row"><span>Swipe trail</span><div class="seg" data-k="trail"><button data-v="label">With its shot</button><button data-v="line">Trail only</button><button data-v="off">Off</button></div></div>
-      <div class="row" id="rowGuide"><span>Swipe guide</span><div><div class="seg" data-k="guide"><button data-v="learn">While learning</button><button data-v="on">Always</button><button data-v="off">Off</button></div><small>A ring round your finger as it goes down, showing what each way of swiping plays; the one you are swiping lights up. While learning: for your first 40 swipes.</small></div></div>
-      <div class="row" id="rowTutorial"><span>Tutorial</span><div><div class="seg" data-k="tutorial"><button data-v="true">On</button><button data-v="false">Off</button></div><small>On for a new player, and from the cap button in the corner (G) at any time. Press when the ball comes and the guide comes up at once, with the game paused until you let go. Swipe while it waits; it plays on as you lift your finger, and the swipe's speed counts from when you start moving.</small></div></div>
+      <div class="row" id="rowGuide"><span>Swipe guide</span><div><div class="seg" data-k="guide"><button data-v="learn">While learning</button><button data-v="on">Always</button><button data-v="off">Off</button></div><small>Hold to see what each swipe plays.</small></div></div>
+      <div class="row" id="rowTutorial"><span>Tutorial</span><div><div class="seg" data-k="tutorial"><button data-v="true">On</button><button data-v="false">Off</button></div><small>The guide shows at once and the game waits for you. Cap button or G.</small></div></div>
       <div class="row" id="rowSwipe"><span>Swipes</span><div><div class="seg" data-k="swipe"><button data-v="classic">Classic</button><button data-v="reverse">Reverse</button><button data-v="highlow">High-low</button></div><small id="swipeNote"></small></div></div>
       <div class="row"><span>Control</span><div class="seg" data-k="control"><button data-v="live">Live</button><button data-v="pause">Pause to aim</button><button data-v="turn">Turn by turn</button></div></div>
       <div class="row" id="rowAimTime"><span>Aim time</span><div class="seg" data-k="aimTime"><button data-v="0.6">0.6 s</button><button data-v="1">1 s</button><button data-v="1.5">1.5 s</button><button data-v="2.5">2.5 s</button></div></div>
       <div class="row" id="rowAimSlow"><span>Aim with</span><div class="seg" data-k="aimSlow"><button data-v="true">Slow motion</button><button data-v="false">A stop</button></div></div>
-      <div class="row" id="rowAimBy"><span>Aim by</span><div><div class="seg" data-k="aimBy"><button data-v="point">Pointing</button><button data-v="sling">Slingshot</button></div><small>Slingshot: sights come up as the ball comes to you (Live) or as the game stops (Pause to aim, Turn by turn). Pull back to move them, let go to swing.</small></div></div>
+      <div class="row" id="rowAimBy"><span>Aim by</span><div><div class="seg" data-k="aimBy"><button data-v="point">Pointing</button><button data-v="sling">Slingshot</button></div><small>Slingshot: pull back, let go.</small></div></div>
       <div class="row" id="rowPull"><span>Pull</span><div class="seg" data-k="pull"><button data-v="long">Longer is harder</button><button data-v="short">Shorter is harder</button></div></div>
-      <div class="row"><span>Timing</span><div><div class="seg" data-k="timing"><button data-v="easy">Easy</button><button data-v="assist">Assisted</button><button data-v="mine">Mine</button><button data-v="strict">Mine, strict</button></div><small>Easy: let go early and the swing waits for the ball. Assisted: you run and the racket meets the ball, but when you let go picks which ball: in the air a volley, as it lands a half volley, then off the bounce, and late a last ditch lunge or dive; too soon swings at nothing, so swing again; the ring on the ball, and the word beside it, say which you would get now. Mine: you swing the moment you let go, graded against the ring closing on the ball; too early or late misses. Early pulls the ball across, late pushes it to the side wall. Live control only.</small></div></div>
-      <div class="row" id="rowOffset"><span>Timing offset</span><div><div class="seg num"><button id="offDn" type="button" aria-label="Less offset">&minus;</button><b id="offV">0 ms</b><button id="offUp" type="button" aria-label="More offset">+</button><button id="offMine" type="button">Use my average</button></div><small>If your swings come out late on this screen, add the delay here. Use my average sets it from this match's swings.</small></div></div>
+      <div class="row"><span>Timing</span><div><div class="seg" data-k="timing"><button data-v="easy">Easy</button><button data-v="assist">Assisted</button><button data-v="mine">Mine</button><button data-v="strict">Mine, strict</button></div><small>Easy: any time. Assisted: when you let go picks volley, half volley or bounce. Mine: you time it.</small></div></div>
+      <div class="row" id="rowOffset"><span>Timing offset</span><div><div class="seg num"><button id="offDn" type="button" aria-label="Less offset">&minus;</button><b id="offV">0 ms</b><button id="offUp" type="button" aria-label="More offset">+</button><button id="offMine" type="button">Use my average</button></div><small>For a laggy screen.</small></div></div>
+      <div class="row"><span>Hints</span><div class="seg" data-k="hints"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
+      <div class="row"><span>Referee</span><div class="seg" data-k="reasons"><button data-v="false">Call only</button><button data-v="true">With reason</button></div></div>
+      <div class="row"><span>Voice</span><div class="seg" data-k="voice"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
       <div class="row"><span>Dives</span><div class="seg" data-k="dive"><button data-v="true">Auto</button><button data-v="false">Off</button></div></div>
       <div class="row"><span>Racket</span><div class="seg" data-k="racket"><button data-v="modern">Modern</button><button data-v="classic">Old round head</button></div></div>
       <div class="row"><span>Feet</span><div class="seg" data-k="assist"><button data-v="true">Run, clear and ask for me</button><button data-v="false">I do it</button></div></div>
@@ -197,36 +200,34 @@
     </details>
     <details id="help">
       <summary>How to play</summary>
-      <p style="margin-top:8px">Your player (on the left of the score) runs to the ball: the blue ring is where to stand, the orange ring where the ball bounces next. Swing as the ring closing on the ball turns green. Swing too early and the shot is played for you, a little loose. A ball taken at full stretch, on the run or on tired legs comes out loose too.</p>
-      <div id="helpSwipe"><h3>Swipes, by touch or mouse</h3>
+      <p style="margin-top:8px">You run to the ball by yourself. Blue ring: where to stand. Orange ring: next bounce.</p>
+      <div id="helpSwipe"><h3>Swipes</h3>
       <table id="touchHelp"></table>
-      <p style="margin:4px 0 0">Each swipe leaves a faint soft trail, narrow where you pressed and round where you let go, with the shot it was read as, such as "Drive to the left · 70 %" (the side of the court it goes to), in the shot's colour, shown while you drag and for a moment after. Grey means it was not played: not your serve, or the ball was not yet yours. Options › Swipe trail turns the label or the trail off.</p>
-      <p style="margin:4px 0 0">With a mouse, a swipe is a quick drag: press, flick and let go. For the keyboard, Options › Play with › Keyboard.</p></div>
+      <p style="margin:4px 0 0">Hold a finger down to see what each swipe plays.</p></div>
       <div id="helpKeys"><h3>Keyboard</h3>
       <table>
-        <tr><td><kbd>S</kbd> or <kbd>Space</kbd></td><td>Drive. Hold for weight, let go to swing</td></tr>
+        <tr><td><kbd>S</kbd> <kbd>Space</kbd></td><td>Drive (hold for power)</td></tr>
         <tr><td><kbd>D</kbd> <kbd>A</kbd> <kbd>W</kbd> <kbd>E</kbd></td><td>Drop, lob, boast, kill</td></tr>
-        <tr><td><kbd>←</kbd> <kbd>→</kbd> held</td><td>With a shot key down: aim at that side. Otherwise run</td></tr>
-        <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Run up and back</td></tr>
-        <tr><td>Serving</td><td><kbd>S</kbd> hard, <kbd>A</kbd> lob; <kbd>←</kbd> <kbd>→</kbd> first to change box</td></tr>
-        <tr><td><kbd>F</kbd></td><td>Let, please</td></tr>
-        <tr><td><kbd>X</kbd></td><td>Dive for a ball that is past a lunge (automatic unless Dives is off)</td></tr>
-        <tr><td><kbd>P</kbd> <kbd>C</kbd> <kbd>M</kbd> <kbd>T</kbd></td><td>Pause, camera, sound, markers</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>With a shot: aim. Else: run</td></tr>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Run</td></tr>
+        <tr><td><kbd>F</kbd> <kbd>X</kbd></td><td>Let, dive</td></tr>
+        <tr><td><kbd>P</kbd> <kbd>C</kbd> <kbd>M</kbd> <kbd>T</kbd> <kbd>G</kbd> <kbd>Q</kbd></td><td>Pause, camera, sound, markers, tutorial, aim mode</td></tr>
+      </table></div>
+      <h3>Ring on the ball</h3>
+      <p style="margin:4px 0 0">Its colour says what you get if you let go now: <b style="color:#9aa0aa">too soon</b>, <b style="color:#8ab8ff">volley</b>, <b style="color:#5fe0d0">half volley</b>, <b style="color:#35e06a">bounce</b>, <b style="color:#ffb347">stretch</b>, <b style="color:#ff6a52">dive</b>.</p>
+      <h3>Aim mode</h3>
+      <p style="margin:4px 0 0">Crosshair button. The game slows as the ball comes. Aim at:</p>
+      <table>
+        <tr><td>Front wall</td><td>Drive · high: lob · low: kill</td></tr>
+        <tr><td>Floor</td><td>Where it lands · short: drop</td></tr>
+        <tr><td>Side wall</td><td>Boast · far wall: reverse</td></tr>
+        <tr><td>Floor behind you</td><td>Back-wall boast</td></tr>
       </table>
-      <p style="margin:4px 0 0">Swipes and clicks still work too. For swipes, Options › Play with › Swipes.</p></div>
-      <h3>Turn by turn, and Pause to aim</h3>
-      <p style="margin:4px 0 0">What you can aim at: the front wall (a drive to that spot; high a lob, low a kill), the floor where it should land (short a drop), the side wall on your side (a boast) or the far one (a reverse boast), higher on the wall for a higher boast, and the floor behind you (a back-wall boast, up into the back wall and the length of the court to the front). A quick tap or click plays at medium weight; hold for more, up to full after a second, on the power bar.</p>
-      <p style="margin:4px 0 0">Options › Control › Pause to aim: the rally runs live, and a swipe plays as it does in Live, but leave the ball and as it reaches you the game stops for a moment for you to aim (1 s, or as Options › Aim time sets: 0.6, 1, 1.5 or 2.5 s), with a clock at the top. Point (or touch and slide), or pull back with Aim by › Slingshot, and let go to play; when the time is up the shot shown is played, a straight drive if you aimed at nothing. A finger still down holds it until you let go. By default (Aim with › Slow motion) the game doesn't stop: it slows as the ball comes, so that its last third of a second takes the aim time, and the sights follow it; if the ball gets there first the shot shown is played. The crosshair button in the corner (Q) turns Pause to aim on and off.</p>
-      <p style="margin:4px 0 0">Options › Control. Swing as usual and the game stops and waits for a target. Point at one (or touch and slide) and the shot is drawn: a dotted path, a ring where it meets the front wall and one where it lands, red if it would be down or out. Click or let go to play it: the front wall to hit that spot (high is a lob, just over the tin a kill), the floor for where the ball should first bounce (near the front is a drop), or a side wall for a boast. If you do not swing, it stops by itself as the ball reaches you, and the shot is a little looser for it.</p>
-      <p style="margin:4px 0 0">With Aim by › Slingshot and Live control, the sights come up while the ball is still on its way, follow where you will play it, and nothing stops: tap to swing at the shot shown, or press, pull back and let go, and the moment you let go is the swing, timed by the green ring as any swing is. In turn by turn the sights come up as the game stops for your shot, on a straight drive at medium weight: tap or click to play that. To change it, press anywhere and pull back, as in Angry Birds: the sights move the other way from the pull, twice as far, so pulling down moves them up the front wall and pulling right moves them left. The bar shows the weight: a longer pull hits harder, or, with Pull › Shorter is harder, a short pull does. Let go to play it.</p>
-      <p style="margin:4px 0 0"><b>Swipe guide.</b> Not sure which way to swipe? Put a finger down (or hold the mouse button) when it is your serve or the ball is coming to you, and a ring comes up round it with every shot: a short swipe ends inside the middle disc, a long one out in the ring, and the slice it ends in is the shot, which lights up as you swipe. Where the speed matters it says so (fast: Kill). A quick flick is over before it shows. Options › Swipe guide: While learning (your first 40 swipes, the default), Always, or Off. Whenever the guide is up the game waits, until you lift your finger. With Tutorial on (the cap button in the corner, or G; on for a new player) a press brings the guide up at once, every time; swipe while it waits, and it plays on as you let go, with the swipe's speed timed from when you started moving.</p>
-      <p style="margin:4px 0 0"><b>Timing.</b> With Options › Timing › Assisted (Live control), your feet and the racket's timing are done for you, but the moment you let go picks the contact: the first one your legs reach from just after it. Let go while the ball is in the air and you volley it, as it lands and you half volley it (a little harder to keep down), after it and you play it off the bounce, late and you stretch or dive for it. Let go before anything is in reach, such as before the ball has come off the front wall, and the racket swings through nothing; swing again. A swipe made with the game paused for the swipe guide is timed for you. The ring on the ball shows which you would get if you let go now, in its colour and a word beside it: grey too soon, blue volley, teal half volley, green off the bounce, orange stretch, red dive. Timing › Easy is the old way: let go when you like and the swing waits for the best ball. With <b>Mine</b>, the racket goes through the moment you let go of the swipe, the key or the pull, and is graded against the moment the ring closes on the ball: within 40 ms Perfect, 90 ms Good, 150 ms Loose (25, 60 and 100 ms with Mine, strict), and past that it misses, with a moment to recover before you can swing again. Early contact pulls the ball across the court, about 5° every 50 ms; late pushes it towards the side wall and up. The shot shows how early or late you were, and the stats page your average. If everything comes out late on your screen, set Timing offset, or press Use my average after a few rallies.</p>
-      <h3>Dives</h3>
-      <p style="margin:4px 0 0">A ball past a full lunge can still be had with a dive. It comes back scrambled, costs a sixth of your legs, and leaves you on the floor for a second. With Dives off you choose: double-tap the court, press <kbd>X</kbd>, or tap the Dive button, which shows when only a dive will get there. A dive with no swing scoops the ball back as a cross-court lob.</p>
-      <h3>Lets and strokes</h3>
-      <p style="margin:4px 0 0">Once you have hit the ball you must get out of the way: the other player is owed a straight line to the ball, room to swing, and the whole front wall to hit. If you are held up on your way to the ball, ask: <kbd>F</kbd>, or the Let button when it shows. The referee gives a <b>let</b> (play it again) if they were doing all they could to clear, a <b>stroke</b> (the rally is yours) if they were not, if you had no room to swing, or if your shot would have hit them on its way to the front wall, and <b>no let</b> (you lose the rally) if nothing was in your way or you could not have got the ball back. A swing there is no room for is stopped for you and asked about. It works both ways: stand on your own shot and the stroke goes against you. With "Run, clear and ask for me" your player clears and asks by itself.</p>
+      <p style="margin:4px 0 0">Hold for more power.</p>
+      <h3>Lets</h3>
+      <p style="margin:4px 0 0">Blocked? Tap Let. Let: replay. Stroke: your point. No let: their point. After your shot, get out of the way.</p>
       <h3>Rules</h3>
-      <p style="margin:4px 0 0">The ball must reach the front wall above the tin and below the out lines before it bounces, and you must hit it before it bounces twice. A serve goes from the box to the front wall above the service line and lands in the opposite back quarter. A point every rally to 11, two clear at 10 all; the winner of the rally serves.</p>
+      <p style="margin:4px 0 0">Hit the front wall above the tin before the ball bounces twice. A point every rally, first to 11, win by two.</p>
     </details>
     </div></div>
   </div>

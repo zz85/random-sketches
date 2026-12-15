@@ -29,7 +29,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
   const errors = () => b.events.filter((e) => (e.method === 'Runtime.consoleAPICalled' && (e.params.type === 'error' || e.params.type === 'warning')) || e.method === 'Runtime.exceptionThrown')
     .map((e) => e.params.exceptionDetails?.exception?.description || e.params.args?.map((a) => a.value ?? a.description).join(' ')).filter((s) => !/GPU stall|ReadPixels|WebGL-|speechSynthesis/.test(s || ''));
   // settings are kept between visits: each page starts from none
-  const open = async (q) => { try { await b.evaluate('localStorage.clear()'); } catch (e) { /* about:blank */ } await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/squash/?pause&seed=3&${/tutorial=/.test(q) ? '' : 'tutorial=0&'}${q}` }); await waitFor(() => b.evaluate('!!window.__squash'), 60000); await b.evaluate('localStorage.clear(); __squash.step(1)'); await sleep(250); };
+  const open = async (q) => { try { await b.evaluate('localStorage.clear()'); } catch (e) { /* about:blank */ } await b.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/squash/?pause&seed=3&${/tutorial=/.test(q) ? '' : 'tutorial=0&'}${/reasons=/.test(q) ? '' : 'reasons=1&'}${q}` }); await waitFor(() => b.evaluate('!!window.__squash'), 60000); await b.evaluate('localStorage.clear(); __squash.step(1)'); await sleep(250); };
   const ev = (s) => b.evaluate(s);
   const fits = () => ev(`(() => { const v = __squash.view, r = []; for (const [x, y, z] of [[0, 9.75, 0], [6.4, 9.75, 0], [0, 0, 0], [6.4, 0, 0], [0, 0, 4.62], [6.4, 0, 4.62], [0, 9.75, 2.13], [6.4, 9.75, 2.13]]) { const p = v.screen(x, y, z); r.push(p.x >= 0 && p.x <= innerWidth && p.y >= 0 && p.y <= innerHeight); } return r.every(Boolean); })()`);
   // step until the test says stop; `cond` is an expression over g (the game)
@@ -69,7 +69,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
       const mid = await ev(`__squash.trail && __squash.trail.label`); await sleep(60); for (const [x, y] of [[560, 455], [540, 418]]) await ptr('pointermove', x, y); await ptr('pointerup', 520, 380);
       const tr = await ev(`(() => { const t = __squash.trail; return t && { label: t.label, pts: t.pts.length, fade: t.fade }; })()`);
       await ev(`__squash.step(0)`); await sleep(80); await shot('trail');
-      check('the swipe leaves a trail labelled with the shot it was read as, while dragging and after', /^(Drive|Kill|Drop)/.test(mid || '') && tr && /^Drive to the left/.test(tr.label) && tr.pts >= 3 && tr.fade > 0.5, JSON.stringify({ mid, tr }));
+      check('the swipe leaves a trail labelled with the shot it was read as, while dragging and after', /^(Drive|Kill|Drop)/.test(mid || '') && tr && /^Drive ◀/.test(tr.label) && tr.pts >= 3 && tr.fade > 0.5, JSON.stringify({ mid, tr }));
       check('a swipe up and to the left is a drive to the left', await ev(`(() => { const q = __squash.game.players[0].queued; return !!q && q.kind === 'drive' && q.side === 'L'; })()`) || await ev(`__squash.game.last.player === 0`));
     } else check('a second ball came back to swipe at', true, '(the Club player missed; skipped)');
 
@@ -90,8 +90,8 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
 
     // ---- a scripted game to the end: rallies are scored and the result is shown ----
     await open('play&server=0&level=easy&bestOf=1');
-    check('your serve: the hint says so', await ev(`/Your serve/.test(document.getElementById('hint').textContent)`));
-    check('on a computer the default is swipes with the mouse, and the help teaches them', await ev(`__squash.opts.input === 'swipe' && /with the mouse/.test(document.getElementById('hint').textContent) && !document.getElementById('helpSwipe').hidden && document.getElementById('helpKeys').hidden`), await ev(`document.getElementById('hint').textContent`));
+    check('your serve: the hint says so', await ev(`/Serve/.test(document.getElementById('hint').textContent)`));
+    check('on a computer the default is swipes with the mouse, and the help teaches them', await ev(`__squash.opts.input === 'swipe' && /swipe up/.test(document.getElementById('hint').textContent) && !document.getElementById('helpSwipe').hidden && document.getElementById('helpKeys').hidden`), await ev(`document.getElementById('hint').textContent`));
     check('Options › Play with › Keyboard teaches the keys instead, remembered', await ev(`(() => { document.querySelector('[data-k="input"] [data-v="keys"]').click(); const r = document.getElementById('helpSwipe').hidden && !document.getElementById('helpKeys').hidden && document.getElementById('rowSwipe').hidden && JSON.parse(localStorage.getItem('squash')).input === 'keys'; document.querySelector('[data-k="input"] [data-v="swipe"]').click(); return r; })()`));
     await key('keydown', 'ArrowLeft'); await key('keyup', 'ArrowLeft');
     check('an arrow changes the service box', await ev(`__squash.game.match.box === 'L'`));
@@ -104,7 +104,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
       if (g.phase === 'rally' && g.rally.striker === 1 && p.plan && !p.queued && g.t > p.plan.t - 0.1) g.swing(0, p.plan.c.y < 4 ? { kind: 'drop', side: 'S', pace: 0.3 } : { kind: 'drive', side: g.players[1].x > 3.2 ? 'L' : 'R', pace: 0.7 });
       S.step(6, false); } S.step(0); const m = S.game.match; return { over: S.game.phase === 'over', pts: m.history[0], games: m.games, hud: document.getElementById('games').textContent, menu: document.getElementById('menu').classList.contains('show'), result: document.getElementById('result').textContent }; })()`);
     check('a game is played to the end and scored', done.over && Math.max(...done.pts) >= 11 && Math.abs(done.pts[0] - done.pts[1]) >= 2, JSON.stringify(done.pts));
-    check('the result card shows it', done.menu && /wins? \d–\d/.test(done.result) && /rallies/.test(done.result), done.result.slice(0, 140));
+    check('the result card shows it', done.menu && /wins? \d–\d/.test(done.result) && /longest rally/.test(done.result), done.result.slice(0, 140));
     await shot('result');
     // ---- the stats page, after the game ----
     await ev(`document.getElementById('bStats').click()`);
@@ -200,7 +200,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await size(390, 844, true);
     await open('play&server=1&opp=club');
     await ev(`document.getElementById('bMenu').click(); document.getElementById('more').open = true; document.querySelector('[data-k=swipe] [data-v=reverse]').click()`);
-    check('Options: the Reverse touch profile', await ev(`__squash.opts.swipe === 'reverse' && JSON.parse(localStorage.getItem('squash')).swipe === 'reverse' && /upside down/.test(document.getElementById('swipeNote').textContent) && document.querySelector('#touchHelp td').textContent === 'Swipe down' && /Lob/.test(document.querySelector('#touchHelp tr:nth-child(4)').textContent) && /Swipe up/.test(document.querySelector('#touchHelp tr:nth-child(4)').textContent)`));
+    check('Options: the Reverse touch profile', await ev(`__squash.opts.swipe === 'reverse' && JSON.parse(localStorage.getItem('squash')).swipe === 'reverse' && /Down: drive/.test(document.getElementById('swipeNote').textContent) && document.querySelector('#touchHelp td').textContent === 'Swipe down' && /Lob/.test(document.querySelector('#touchHelp tr:nth-child(4)').textContent) && /Swipe up/.test(document.querySelector('#touchHelp tr:nth-child(4)').textContent)`));
     await shot('phone_options');
     await open('play&server=1&opp=club&swipe=lob');
     const sw2 = await ev(`(() => { const r = __squash.readSwipe, f = (a) => a ? a.kind + ':' + a.side : 'tap'; return [f(r(0, -300, 0.25, 800, 'reverse')), f(r(0, 300, 0.25, 800, 'reverse')), f(r(0, 70, 0.2, 800, 'reverse')), f(r(0, 500, 0.1, 800, 'reverse')), f(r(320, 20, 0.2, 800, 'reverse')), f(r(-170, 300, 0.25, 800, 'reverse'))].join(' '); })()`);
@@ -216,13 +216,13 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     // ---- turn by turn: the game stops for a target ----
     await size(1280, 800, false);
     await open('play&server=1&opp=club&control=turn');
-    check('turn by turn: the game stops as the ball arrives and asks for a target', await until(`__squash.aim`, 240 * 20, 1) && await ev(`(() => { const S = __squash, t = S.game.t; S.step(60); return S.game.t === t && S.aim && !S.aim.timed && /front wall/.test(document.getElementById('hint').textContent) && document.body.classList.contains('aiming'); })()`), await ev(`document.getElementById('hint').textContent`));
+    check('turn by turn: the game stops as the ball arrives and asks for a target', await until(`__squash.aim`, 240 * 20, 1) && await ev(`(() => { const S = __squash, t = S.game.t; S.step(60); return S.game.t === t && S.aim && !S.aim.timed && /wall or the floor/.test(document.getElementById('hint').textContent) && document.body.classList.contains('aiming'); })()`), await ev(`document.getElementById('hint').textContent`));
     const kinds = await ev(`(() => { const S = __squash, v = S.view, k = (x, y, z) => { const p = v.screen(x, y, z), q = v.pick(p.x, p.y); return q ? q.s + ':' + S.targetIntent(q).kind : 'none'; }; return [k(1.6, 0, 2.0), k(3.2, 0, 3.6), k(5, 0, 0.7), k(5.8, 1.2, 0), k(5.8, 7.5, 0), k(0, 5, 1.2), k(6.4, 5, 1.2)].join(' '); })()`);
     check('targets: wall a drive, high a lob, low a kill; floor short a drop, deep a drive; side walls a boast', kinds === 'front:drive front:lob front:kill floor:drop floor:drive left:boast right:boast', kinds);
     const wp = await ev(`__squash.view.screen(1.6, 0, 2.0)`);
     await ptr('pointermove', wp.x, wp.y);
     const pv = await ev(`(() => { const S = __squash, v = S.view, a = S.aim.pv; S.step(0); return { on: v.pathOn, dots: v.pathDots.visible ? v.pathDots.count : 0, wall: v.pathWall.visible && Math.hypot(v.pathWall.position.x - 1.6, v.pathWall.position.y - 2.0), land: v.pathLand.visible, name: a.name, good: a.good, hint: document.getElementById('hint').textContent }; })()`);
-    check('pointing at the front wall draws the shot: a dotted path to that spot and on to where it lands', pv.on && pv.dots > 40 && pv.wall !== false && pv.wall < 0.45 && pv.land && pv.good && pv.hint.startsWith(pv.name) && /click to play it/.test(pv.hint), JSON.stringify(pv));
+    check('pointing at the front wall draws the shot: a dotted path to that spot and on to where it lands', pv.on && pv.dots > 40 && pv.wall !== false && pv.wall < 0.45 && pv.land && pv.good && pv.hint.startsWith(pv.name) && pv.hint.startsWith(pv.name), JSON.stringify(pv));
     await shot('turn');
     const fp = await ev(`__squash.view.screen(5.9, 1.3, 0)`);
     await ptr('pointermove', fp.x, fp.y);
@@ -234,14 +234,14 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await open('play&server=1&opp=club&control=turn&aimBy=sling');
     await until(`__squash.aim`, 240 * 20, 1);
     const sg = await ev(`(() => { const S = __squash, a = S.aim; return { def: !!a.def, path: S.view.pathOn, kind: a.pv && a.pv.kind, pull: a.pull, bar: document.getElementById('power').classList.contains('show'), hint: document.getElementById('hint').textContent }; })()`);
-    check('slingshot: the sights are up at once, on a straight drive at medium weight', sg.def && sg.path && sg.kind === 'drive' && sg.pull === 0.5 && sg.bar && /50 % weight/.test(sg.hint) && /pull back/.test(sg.hint), JSON.stringify(sg));
+    check('slingshot: the sights are up at once, on a straight drive at medium weight', sg.def && sg.path && sg.kind === 'drive' && sg.pull === 0.5 && sg.bar && /50 %/.test(sg.hint) && true, JSON.stringify(sg));
     const def = await ev(`__squash.aim.def.scr`), aimScr = await ev(`__squash.view.screen(3.2, 0, 2.0)`), c0 = { x: 640, y: 420 };
     const sw0 = { x: c0.x + (aimScr.x - def.x), y: c0.y + (aimScr.y - def.y) };
     // aim at the front wall: the pull is the other way, 1/2.5 as far
     const pull = (f) => ({ x: c0.x - (sw0.x - c0.x) / 2 * f, y: c0.y - (sw0.y - c0.y) / 2 * f });
     await ptr('pointerdown', c0.x, c0.y); const p1 = pull(1); await ptr('pointermove', p1.x, p1.y);
     const sl = await ev(`(() => { const S = __squash, a = S.aim; return { kind: a.pv && a.pv.kind, wall: a.pv && a.pv.wall, pull: a.pull, bar: document.getElementById('power').classList.contains('show'), hint: document.getElementById('hint').textContent, path: S.view.pathOn }; })()`);
-    check('slingshot: pulling back moves the sights the other way, with its weight on the bar', sl.path && sl.kind === 'drive' && sl.pull > 0.1 && sl.bar && /% weight/.test(sl.hint), JSON.stringify(sl));
+    check('slingshot: pulling back moves the sights the other way, with its weight on the bar', sl.path && sl.kind === 'drive' && sl.pull > 0.1 && sl.bar && / %/.test(sl.hint), JSON.stringify(sl));
     const h1 = sl.pull, p2 = pull(0.55); await ptr('pointermove', p2.x, p2.y); const h2 = await ev(`__squash.aim.pull`);
     check('a longer pull is a harder shot', h1 > h2 + 0.1, JSON.stringify({ h1, h2 }));
     await ptr('pointermove', p1.x, p1.y); await ptr('pointerup', p1.x, p1.y);
@@ -251,7 +251,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     const lv0 = await until(`__squash.live && __squash.live.pv`, 240 * 20, 1);
     await sleep(150);
     const lv = await ev(`(() => { const S = __squash, t = S.game.t; S.step(12); return { moved: S.game.t > t, live: !!S.live, aim: !!S.aim, path: S.view.pathOn, bar: document.getElementById('power').classList.contains('show'), hint: document.getElementById('hint').textContent }; })()`);
-    check('live slingshot: sights come up as the ball comes, and the game keeps going', lv0 && lv.moved && lv.live && !lv.aim && lv.path && lv.bar && /to swing/.test(lv.hint), JSON.stringify(lv));
+    check('live slingshot: sights come up as the ball comes, and the game keeps going', lv0 && lv.moved && lv.live && !lv.aim && lv.path && lv.bar && / %/.test(lv.hint), JSON.stringify(lv));
     await until(`g.players[0].plan && g.players[0].plan.t - g.t < 0.2`, 240 * 3, 1);      // the release is the swing: let go as the ball comes, not at once
     await ptr('pointerdown', 640, 420); await ptr('pointermove', 600, 520);
     const lp = await ev(`__squash.live && __squash.live.pull`);
@@ -329,6 +329,10 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     const hp = await ev(`__squash.aim && __squash.aim.pull`);
     await ptr('pointerup', 641, 300);
     check('pointing: holding builds the weight, and the bar shows it', hp > 0.5, String(hp));
+    // ---- fewer words: hints off, the referee's call alone ----
+    await open('play&server=0&opp=club&hints=0&reasons=0');
+    check('Hints off: no hint on the court', await ev(`!document.getElementById('hint').classList.contains('show')`));
+    check('Referee › Call only: no reason under a call', await ev(`(() => { __squash.game.emit({ type: 'call', call: 'Let', rule: '8.6.6', why: 'the way to the ball was not clear', winner: null, score: '1, 0' }); __squash.step(1); return { t: document.querySelector('#call').textContent, r: __squash.opts.reasons }; })()`).then((r) => { console.log(JSON.stringify(r)); return !/Rule/.test(r.t) && /Yes, let/.test(r.t); }));
     // ---- a manual dive on a touch screen ----
     await size(390, 844, true);
     await open('play&server=1&opp=club&dive=0');

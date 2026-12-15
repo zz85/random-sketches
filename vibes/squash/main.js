@@ -36,6 +36,9 @@ opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label
 if (q.has('guide')) opts.guide = q.get('guide');
 opts.guide = ['learn', 'on', 'off'].includes(opts.guide) ? opts.guide : 'learn'; opts.guideN = +opts.guideN || 0;
 // Tutorial is on for a new player (nothing saved yet), and stays as they leave it
+// Words on the court: Hints On or Off; the referee's call alone or with its reason; the spoken score
+for (const k of ['hints', 'reasons', 'voice']) if (q.has(k)) opts[k] = q.get(k) !== '0';
+opts.hints = opts.hints !== false; opts.reasons = opts.reasons === true; opts.voice = opts.voice !== false;
 if (q.has('tutorial')) opts.tutorial = q.get('tutorial') !== '0'; else if (!('tutorial' in store)) opts.tutorial = Object.keys(store).length === 0;
 opts.tutorial = opts.tutorial === true;
 if (q.has('aimBy')) opts.aimBy = q.get('aimBy');
@@ -44,9 +47,9 @@ opts.timing = TIMING[opts.timing] || opts.timing === 'easy' ? opts.timing : 'ass
 opts.aimBy = opts.aimBy === 'sling' ? 'sling' : 'point'; opts.pull = opts.pull === 'short' ? 'short' : 'long';
 // Touch profiles: what each swipe plays. Sideways is the boast in all of them.
 const TOUCH = {
-  classic: { label: 'Classic', drive: 'Swipe up', drop: 'Short swipe up', kill: 'Very fast swipe up', lob: 'Swipe down', note: 'Up drives (short drops, very fast kills), down lobs.' },
-  reverse: { label: 'Reverse', drive: 'Swipe down', drop: 'Short swipe down', kill: 'Very fast swipe down', lob: 'Swipe up', note: 'Classic upside down: down drives (short drops, very fast kills), up lobs.' },
-  highlow: { label: 'High-low', drive: 'Fast swipe up', drop: 'Short swipe up', kill: 'Swipe down', lob: 'Slow swipe up', note: 'Up for the front wall: fast drives, slow lobs, short drops. Down kills.' },
+  classic: { label: 'Classic', drive: 'Swipe up', drop: 'Short swipe up', kill: 'Very fast swipe up', lob: 'Swipe down', note: 'Up: drive · down: lob.' },
+  reverse: { label: 'Reverse', drive: 'Swipe down', drop: 'Short swipe down', kill: 'Very fast swipe down', lob: 'Swipe up', note: 'Down: drive · up: lob.' },
+  highlow: { label: 'High-low', drive: 'Fast swipe up', drop: 'Short swipe up', kill: 'Swipe down', lob: 'Slow swipe up', note: 'Up: fast drive, slow lob · down: kill.' },
 };
 opts.swipe = { lob: 'reverse', drive: 'classic' }[opts.swipe] || (TOUCH[opts.swipe] ? opts.swipe : 'classic');
 opts.racket = opts.racket === 'classic' ? 'classic' : 'modern';
@@ -56,7 +59,7 @@ const seed = q.has('seed') ? +q.get('seed') : undefined;
 const held = q.has('pause');          // the smoke test steps the game by hand
 
 const view = new View($('c'), { tin: opts.tin });
-const sound = new Sound(); sound.on = opts.sound;
+const sound = new Sound(); sound.on = opts.sound; sound.voice = opts.voice;
 let game, demo = true, paused = false, hintT = 0, callT = 0, shotT = 0, firstRally = true;
 const coarse = matchMedia('(pointer: coarse)').matches;
 // timing it yourself is for Live play: turn by turn stops for the shot, so there is nothing to time
@@ -78,7 +81,7 @@ function start(human) {
   for (const i of [0, 1]) document.documentElement.style.setProperty(i ? '--cpu' : '--you', tint(game.players[i].st.kit));
   $('menu').classList.toggle('show', !human);
   $('bResume').style.display = 'none'; $('bPlay').textContent = 'Play'; $('bStats').style.display = 'none'; $('stats').classList.remove('show');
-  if (human) $('result').textContent = 'A full-size court: 9.75 m by 6.4 m, a point every rally, first to 11.';
+  if (human) $('result').textContent = 'First to 11, a point every rally.';
   handle(); score();
 }
 // a colour for a player on the dark scoreboard: the shirt, or the headband if the shirt is black or white
@@ -96,7 +99,7 @@ function score() {
   $('pl0').classList.toggle('serving', m.server === 0); $('pl1').classList.toggle('serving', m.server === 1);
 }
 function call(big, small, secs = 1.8) { const c = $('call'); c.firstElementChild.textContent = big; c.lastElementChild.textContent = small || ''; c.classList.add('show'); callT = secs; }
-function hint(text, secs = 4) { const h = $('hint'); h.textContent = text; h.classList.toggle('show', !!text); hintT = secs; }
+function hint(text, secs = 4) { if (text && !opts.hints) text = ''; const h = $('hint'); h.textContent = text; h.classList.toggle('show', !!text); hintT = secs; }
 const QCOL = { Perfect: '#35e06a', Good: '#bfe86a', Loose: '#ffb347', Scrambled: '#ff6a52' };
 const msOf = (err) => { const ms = Math.round(err * 1000); return Math.abs(ms) < 5 ? 'on time' : `${Math.abs(ms)} ms ${ms < 0 ? 'early' : 'late'}`; };
 function shot(e) {
@@ -124,7 +127,7 @@ function handle() {
       if (e.rule) {
         // the referee: the decision, and why
         const big = e.call === 'Let' ? 'Yes, let' : e.call === 'Stroke' ? `Stroke to ${whom(e.winner)}` : e.call === 'No let' ? 'No let' : e.call === 'Down' ? 'Down' : `${who(e.hit)} hit by the ball`;
-        call(big, `${e.why[0].toUpperCase()}${e.why.slice(1)} (Rule ${e.rule})${pts ? ' · ' + pts : ''}`, 2.6);
+        call(big, opts.reasons ? `${e.why[0].toUpperCase()}${e.why.slice(1)} (Rule ${e.rule})${pts ? ' · ' + pts : ''}` : pts, opts.reasons ? 2.6 : 1.9);
         if (!demo) sound.say(`${e.call === 'Let' ? 'Yes, let' : e.call === 'Stroke' ? `Stroke to ${whom(e.winner)}` : e.call === 'No let' ? 'No let' : ''}. ${e.score || ''}`);
       } else {
         const text = e.text === 'Not up' ? (demo ? 'Winner' : mine ? 'Your point' : 'Not up') : e.text;
@@ -134,13 +137,13 @@ function handle() {
     } else if (e.type === 'game') { score(); call(`Game to ${who(e.winner)}`, `Games ${e.games[0]} – ${e.games[1]}`, 3); } else if (e.type === 'serve-ready') {
       score();
       const G = TOUCH[opts.swipe], lc = (t) => t[0].toLowerCase() + t.slice(1);
-      if (!demo && e.server === 0) hint(sw() ? `Your serve: ${lc(G.drive)}${mouse} for a hard one, ${lc(G.lob)} for a lob${e.choose ? ` · ${coarse ? 'tap' : 'click'} the other box to serve from it` : ''}${guideOn() ? ` · hold ${coarse ? 'a finger' : 'the mouse button'} down to see every swipe` : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
-      else if (!demo && firstRally && e.server === 1) hint(mineT() ? (sw() ? `${G.drive}${mouse} to drive, ${lc(G.lob)} to lob: you swing as you let go, so finish it as the ring closes on the ball` : 'Hold S and let go as the ring closes on the ball: you swing as you let go') : sw() ? `${G.drive}${mouse} to drive, ${lc(G.lob)} to lob, as the ring on the ball turns green` : 'Hold S, let go as the ring on the ball turns green', 12);
+      if (!demo && e.server === 0) hint(sw() ? `Serve: ${lc(G.drive)} hard, ${lc(G.lob)} lob${guideOn() ? ' · hold for help' : ''}` : `Serve: S hard, A lob${e.choose ? ' · ← → box' : ''}`, 60);
+      else if (!demo && firstRally && e.server === 1) hint(sw() ? `${G.drive} to drive, ${lc(G.lob)} to lob` : 'Hold S, let go on the ring', 8);
       firstRally = false;
     } else if (e.type === 'match') {
       if (demo) { start(false); return; }
       const m = game.match, st = game.stats, won = e.winner === 0;
-      $('result').innerHTML = `<b>${won ? 'You win' : `${who(1)} wins`} ${m.games[0]}–${m.games[1]}</b> (${m.history.map((h) => h.join('–')).join(', ')}). ${st.rallies} rallies, the longest ${st.longest} shots; ${st.lets} lets, ${st.strokes} strokes; fastest ball ${Math.round(st.top)} km/h; you ran ${Math.round(game.players[0].run)} m.`;
+      $('result').innerHTML = `<b>${won ? 'You win' : `${who(1)} wins`} ${m.games[0]}–${m.games[1]}</b> (${m.history.map((h) => h.join('–')).join(', ')}) · longest rally ${st.longest} · ${Math.round(st.top)} km/h`;
       sound.say(`Game and match to ${whom(e.winner)}`);
       $('bPlay').textContent = 'Play again'; $('bResume').style.display = 'none'; $('bStats').style.display = ''; $('menu').classList.add('show');
     }
@@ -167,7 +170,7 @@ function beginAim(timed) {
   aim = { timed, key: '' }; charge = null; down = null;
   if (opts.control === 'pause') { aim.until = performance.now() + opts.aimTime * 1000; aim.span = opts.aimTime; aim.slow = slowAim() ? Math.min(1, SLOW_LEAD / opts.aimTime) : 0; }
   if (opts.aimBy === 'sling') { aim.def = sight(); return showAim(-1, -1); }
-  hint(coarse ? 'Touch the front wall, the floor, a side wall for a boast (the far one, a reverse boast) or the floor behind you for a back-wall boast. Hold for more weight, let go to play' : `Point at the front wall, the floor, a side wall for a boast (the far one, a reverse boast) or the floor behind you for a back-wall boast, and click; hold for more weight${sw() ? '' : '. Or press S D A W E'}`, 600);
+  hint(`${coarse ? 'Touch' : 'Point at'} a wall or the floor · hold for power`, 600);
   if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y);
 }
 // Slingshot aiming (Angry Birds). The sights start on a straight drive at medium weight; a pull from anywhere moves
@@ -208,7 +211,7 @@ function showAim(x, y) {
   aim.last = { k, pace };
   const pv = aim.pv = game.preview(0, targetIntent(k, pace), aim.timed);
   view.setPath(pv);
-  hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`}${pace === undefined ? '' : ` · ${Math.round(pace * 100)} % weight`} · ${pace === undefined ? `${coarse ? 'let go' : 'click'} to play it` : down ? 'let go to play it' : `${coarse ? 'tap' : 'click'} to play it, or pull back to change it`}`, 600);
+  hint(`${pv.name}${pv.good ? '' : ` · ${pv.call.toLowerCase()}!`}${pace === undefined ? '' : ` · ${Math.round(pace * 100)} %`}`, 600);
 }
 // Live slingshot: the sights come up as the ball comes to you, without stopping the game, and follow where it will
 // be played; pull back to change them and let go to swing, so the release is the swing's timing.
@@ -226,7 +229,7 @@ function showLive(x, y) {
   live.key = key; live.intent = intent;
   const pv = live.pv = game.preview(0, intent, true);
   view.setPath(pv);
-  hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`} · ${Math.round(sl.pace * 100)} % weight · ${down ? 'let go to swing' : `${coarse ? 'tap' : 'click'} to swing, or pull back to change it`}`, 600);
+  hint(`${pv.name}${pv.good ? '' : ` · ${pv.call.toLowerCase()}!`} · ${Math.round(sl.pace * 100)} %`, 600);
 }
 // once a frame: start, follow and end the live sights
 function updateLive(dt) {
@@ -350,7 +353,7 @@ const cv = $('c');
 // with what it played (or why nothing: a tap, too soon, not your shot), then fades.
 const trailCv = $('trail'), tg = trailCv.getContext('2d'), blobCv = document.createElement('canvas'), bg = blobCv.getContext('2d');
 const KIND_COL = { drive: '#ffd84a', drop: '#7fe0a8', lob: '#8ab8ff', boast: '#ff9f6b', kill: '#ff5d6c', 'serve-hard': '#ffd84a', 'serve-lob': '#8ab8ff' };
-const SIDE_NAME = { L: ' to the left', R: ' to the right', S: '' };   // the side of the court, so from the left half a drive to the left is a straight one
+const SIDE_NAME = { L: ' ◀', R: ' ▶', S: '' };   // the side of the court, so from the left half a drive to the left is a straight one
 let trail = null;          // { pts: [[x, y, t]], label, col, fade }
 function trailRead(x, y) {
   if (!down) return null;
@@ -367,7 +370,7 @@ function trailLabel(sw, serve) {
 // beside the ball, what letting go now plays (Assisted, as the ring's colour says it)
 const PICK_TEXT = { soon: 'Too soon', volley: 'Volley', half: 'Half volley', ground: 'Off the bounce', stretch: 'Stretch', dive: 'Dive' };
 function drawPick() {
-  if (demo || !opts.markers || !playing()) return;
+  if (demo || !opts.markers || !opts.hints || !playing()) return;
   const k = game.pickNow(game.players[0]);
   if (!k) return;
   const b = game.ball, at = view.screen(b.x, b.y, b.z), txt = PICK_TEXT[k], col = `#${PICK_COL[k].toString(16).padStart(6, '0')}`;
@@ -378,7 +381,7 @@ function drawPick() {
 // the time left to aim, in Live, pause to aim
 function drawAimClock() {
   if (!aim || !aim.until) return;
-  const left = Math.max(0, (aim.until - performance.now()) / 1000), msg = down ? 'Aim · let go to play' : `Aim${aim.slow ? ' · slow motion' : ''} · ${left.toFixed(1)} s`;
+  const left = Math.max(0, (aim.until - performance.now()) / 1000), msg = `Aim · ${left.toFixed(1)} s`;
   tg.font = '700 14px system-ui, sans-serif'; tg.textAlign = 'center'; tg.textBaseline = 'alphabetic';
   const tw = tg.measureText(msg).width, x = innerWidth / 2, y = Math.min(innerHeight * 0.2, 150);
   tg.fillStyle = 'rgba(10,12,16,0.75)'; tg.beginPath(); tg.roundRect(x - tw / 2 - 12, y - 18, tw + 24, 28, 14); tg.fill();
@@ -489,8 +492,8 @@ function drawGuide() {
   for (const s of G.outer) sector(s, r0, r1, false);
   for (const s of G.inner) sector(s, 10, r0, true);
   tg.globalAlpha = a; tg.textAlign = 'center'; tg.textBaseline = 'alphabetic'; tg.font = '500 12px system-ui, sans-serif'; tg.fillStyle = 'rgba(255,255,255,0.8)';
-  tg.fillText(serve ? 'Swipe to serve · tap the floor to change box' : 'Short in the middle, long out to the ring · faster is harder', cx, Math.min(innerHeight - 8, cy + r1 + 22));
-  { tg.font = '700 13px system-ui, sans-serif'; const msg = down.moved ? 'Paused · let go to play it' : 'Paused · swipe, and let go to play', tw = tg.measureText(msg).width, ty = Math.max(20, cy - r1 - 14);
+  if (opts.hints) tg.fillText(serve ? 'Swipe to serve' : 'Short: middle · long: ring · fast: hard', cx, Math.min(innerHeight - 8, cy + r1 + 22));
+  { tg.font = '700 13px system-ui, sans-serif'; const msg = down.moved ? 'Let go to play' : 'Paused · swipe', tw = tg.measureText(msg).width, ty = Math.max(20, cy - r1 - 14);
     tg.fillStyle = 'rgba(10,12,16,0.75)'; tg.beginPath(); tg.roundRect(cx - tw / 2 - 10, ty - 16, tw + 20, 24, 12); tg.fill();
     tg.fillStyle = '#ffd84a'; tg.fillText(msg, cx, ty + 1); }
   tg.restore();
@@ -521,7 +524,7 @@ cv.addEventListener('pointerup', (e) => {
   if (trail) {                                       // what the swipe did, left on the trail for a moment
     trail.pts.push([e.clientX, e.clientY]);
     const serve = game.phase === 'serve', l = trailLabel(s, serve);
-    const why = !s ? '' : serve && game.match.server !== 0 ? ' · not your serve' : !serve && game.rally.striker === 0 ? ' · wait for their shot' : '';
+    const why = !s ? '' : serve && game.match.server !== 0 ? ' · not yet' : !serve && game.rally.striker === 0 ? ' · not yet' : '';
     trail.label = s ? l.text + why : ''; trail.col = why ? '#9aa0aa' : l.col; trail.fade = s ? 1.1 : 0.25;
   }
   if (s && trail && swipeDue() && opts.guide === 'learn' && opts.guideN < GUIDE_LEARN) { opts.guideN++; save(); }
@@ -569,8 +572,8 @@ function syncMenu() {
   $('rowSwipe').hidden = !sw(); $('rowGuide').hidden = !sw(); $('rowTutorial').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
-  $('touchHelp').innerHTML = [[G.drive, 'Drive. Faster is harder; lean it left or right to pick the side'], [G.drop, 'Drop'], [G.kill, 'Kill (needs a ball that sits up)'], [G.lob, 'Lob'],
-    ['Swipe sideways', 'Boast, off the side wall'], ['Tap or click the floor', 'Run there'], ['Double-tap', 'Dive for a ball out of reach (when Dives is off; it is automatic otherwise)'], ['Let button', 'Ask for a let, when it shows'], ['Options › Touch', `${G.label}. The others: ${Object.values(TOUCH).filter((t) => t !== G).map((t) => t.label).join(', ')}`]].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+  $('touchHelp').innerHTML = [[G.drive, 'Drive · lean for a side'], [G.drop, 'Drop'], [G.kill, 'Kill'], [G.lob, 'Lob'],
+    ['Sideways', 'Boast'], ['Tap the floor', 'Run there'], ['Double-tap', 'Dive']].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
 }
 for (const el of document.querySelectorAll('.pick')) {
   const k = el.dataset.k, ids = PICKS[k], sel = el.querySelector('select');
@@ -590,6 +593,8 @@ for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click
   if (k === 'guide' && v === 'learn') opts.guideN = 0;       // learning again: the guide comes back
   if (k === 'racket') view.racket = opts.racket;
   if (k === 'dive' && !demo) game.o.autoDive = opts.dive;
+  if (k === 'voice') { sound.voice = opts.voice; if (!opts.voice && window.speechSynthesis) speechSynthesis.cancel(); }
+  if (k === 'hints' && !opts.hints) hint('', 0);
   if ((k === 'timing' || k === 'control') && !demo) { game.o.timing = timingNow(); game.o.pick = picksNow(); }
   if ((k === 'control' || k === 'aimBy') && live) { live = null; view.setPath(null); }
   if ((k === 'control' || k === 'aimBy') && aim) { aim = null; hint('', 0); view.setPath(null); }
@@ -655,10 +660,10 @@ $('bAim').addEventListener('click', () => {
   const to = opts.control === 'pause' ? (opts.controlBack && opts.controlBack !== 'pause' ? opts.controlBack : 'live') : 'pause';
   if (to === 'pause') opts.controlBack = opts.control;
   document.querySelector(`.seg[data-k="control"] button[data-v="${to}"]`).click();
-  hint(to === 'pause' ? `Pause to aim on: leave the ball and the game ${opts.aimSlow ? 'slows' : 'stops'} for you to aim it` : `Pause to aim off: ${to === 'turn' ? 'turn by turn' : 'live'}`, 2.5);
+  hint(to === 'pause' ? 'Aim mode on' : 'Aim mode off', 1.5);
 });
 // the tutorial on and off from the corner, mid-rally too
-$('bTut').addEventListener('click', () => { opts.tutorial = !opts.tutorial; save(); syncMenu(); hint(opts.tutorial ? `Tutorial on: press and hold to see every swipe, with the game paused` : 'Tutorial off', 2.5); });
+$('bTut').addEventListener('click', () => { opts.tutorial = !opts.tutorial; save(); syncMenu(); hint(opts.tutorial ? 'Tutorial on · hold for help' : 'Tutorial off', 1.5); });
 $('bSnd').addEventListener('click', () => { opts.sound = !opts.sound; sound.on = opts.sound; if (!opts.sound && window.speechSynthesis) speechSynthesis.cancel(); sound.wake(); save(); syncMenu(); });
 addEventListener('resize', () => view.resize());
 document.addEventListener('visibilitychange', () => { if (document.hidden && !demo) pause(true); });
@@ -690,8 +695,8 @@ function hud(dt) {
   $('bLet').classList.toggle('show', offer);
   const dv = playing() && game.phase === 'rally' && !aim && !!game.players[0].diveOffer;
   $('bDive').classList.toggle('show', dv);
-  if (dv && !diveHinted) { diveHinted = true; hint(sw() ? `Out of reach? Double-${coarse ? 'tap' : 'click'} to dive` : 'Out of reach? Press X to dive', 4); }
-  if (offer && !letHinted) { letHinted = true; hint(sw() ? `Held up? ${coarse ? 'Tap' : 'Click'} Let, please` : 'Held up? Press F to ask for a let', 5); }
+  if (dv && !diveHinted) { diveHinted = true; hint(sw() ? `Double-${coarse ? 'tap' : 'click'} to dive` : 'X to dive', 3); }
+  if (offer && !letHinted) { letHinted = true; hint(sw() ? 'Blocked? Let' : 'Blocked? F for a let', 3); }
   document.body.classList.toggle('aiming', !!aim);
   if (!aim && !live && view.pathOn) view.setPath(null);
   const am = aim || live, pull = am && am.pull != null ? am.pull : null;

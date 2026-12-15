@@ -1,6 +1,7 @@
 # Logs
 
 15 Dec 2026
+- Squash: fewer words. Every hint, the aim preview, the swipe trail ("Drive ◀ · 70 %"), the guide's lines, the aim clock, the toggles, the result card and each option's note cut to a few words; How to play rewritten as tables, about 150 words from 1500. New options: Hints On / Off (`?hints=0`), Referee Call only (the default) / With reason (`?reasons=1`), Voice On / Off (`?voice=0`). `node smoke.js` 88 checks
 - Squash: every kind of ball from the sights. A boast off the far side wall is named a reverse boast, and both boasts meet the front wall higher the higher the side wall is picked (`boastZ`). A new back-wall boast (`via: 'back'` in `solveWall`, `stroke('backwall')`): aim at the floor behind where the ball will be played and it is struck up into the back wall, the length of the court to die short at the front. Pointing builds weight while held, soft to full over a second on the power bar; a quick tap is medium. `node smoke.js` 86 checks
 - Squash: Pause to aim in slow motion, now the default (Options › Aim with, `?aimSlow=0` for a stop): from 0.35 s before the ball arrives the game runs at 0.35 / aim time, the sights follow it, and the shot shown is played if the ball gets there first. A crosshair button in the corner (`Q`) turns Pause to aim on and off, back to the control it came from. The stats page counts volleys and half volleys. `node smoke.js` 84 checks
 - Squash: Options › Aim time for Pause to aim: 0.6, 1 (the default, was 2.5), 1.5 or 2.5 s, `?aimTime=`; shown only with Pause to aim. `node smoke.js` 80 checks
