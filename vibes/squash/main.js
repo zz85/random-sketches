@@ -26,6 +26,8 @@ if (q.has('trail')) opts.trail = q.get('trail');
 opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label';
 if (q.has('guide')) opts.guide = q.get('guide');
 opts.guide = ['learn', 'on', 'off'].includes(opts.guide) ? opts.guide : 'learn'; opts.guideN = +opts.guideN || 0;
+if (q.has('tutorial')) opts.tutorial = q.get('tutorial') !== '0';
+opts.tutorial = opts.tutorial === true;
 if (q.has('aimBy')) opts.aimBy = q.get('aimBy');
 if (q.has('timing')) opts.timing = q.get('timing');
 opts.timing = TIMING[opts.timing] ? opts.timing : 'assist'; opts.offset = clamp(Math.round(+opts.offset || 0), -150, 150);   // ms
@@ -237,7 +239,7 @@ function turnDue() {
 }
 // one step of the game, unless it is waiting for a target
 function tick() {
-  if (aim) return false;
+  if (aim || tutorialHeld()) return false;
   if (turnDue()) { beginAim(false); return false; }
   input(); game.step(); if (game.events.length) handle();
   updateLive(1 / 240);
@@ -301,7 +303,7 @@ const SIDE_NAME = { L: ' to the left', R: ' to the right', S: '' };   // the sid
 let trail = null;          // { pts: [[x, y, t]], label, col, fade }
 function trailRead(x, y) {
   if (!down) return null;
-  const s = readSwipe(x - down.x, y - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
+  const s = readSwipe(x - down.x, y - down.y, (performance.now() - swipeT0()) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
   return s;
 }
 function trailLabel(sw, serve) {
@@ -350,7 +352,9 @@ const swipeMode = () => !aim && !live && !demo;
 // ---- the swipe guide: a radial menu round the finger as it goes down, of what each way of swiping plays ----
 // It is read off readSwipe itself, so it is right for every profile: each direction sampled at a short length
 // (the inner disc) and a long one (the ring), at a middling speed, and again slow and fast where speed changes the shot.
-export const GUIDE_LEARN = 40;                       // While learning: shown until this many swipes have been played
+export const GUIDE_LEARN = 40;
+// Tutorial: the guide comes up at once on a press, and the game waits for this long while the finger is down
+export const TUTORIAL_HOLD = 3;                       // While learning: shown until this many swipes have been played
 const guideMap = new Map();
 function swipeGuide(profile, serve) {
   const key = `${profile}:${serve}`;
@@ -374,15 +378,19 @@ const GNAME = { drive: 'Drive', drop: 'Drop', lob: 'Lob', boast: 'Boast', kill: 
 const ARROW = { L: '◀ ', R: ' ▶', S: '' };
 const kindOf = (k) => k.replace(/[LRS]$/, ''), sideOf = (k) => (/[LRS]$/.test(k) ? k.slice(-1) : '');
 const gLabel = (k) => { const kd = kindOf(k), sd = sideOf(k); return sd === 'L' ? `${ARROW.L}${GNAME[kd]}` : sd === 'R' ? `${GNAME[kd]}${ARROW.R}` : GNAME[kd]; };
-const guideOn = () => opts.guide === 'on' || (opts.guide === 'learn' && opts.guideN < GUIDE_LEARN);
+const guideOn = () => opts.tutorial || opts.guide === 'on' || (opts.guide === 'learn' && opts.guideN < GUIDE_LEARN);
+// the game held for a tutorial press: the finger is down on a shot and the hold has not run out
+const tutorialHeld = () => !!(down && down.guide && down.hold && !down.moved && (performance.now() - down.t) / 1000 < TUTORIAL_HOLD);
+// a swipe's speed is timed from when the finger starts moving, so a pause to read the guide does not make it slow
+const swipeT0 = () => (down.mt ?? down.t);
 // is a swipe now one that plays a shot? Your serve, or the ball on its way to you, in Live
 const swipeDue = () => playing() && opts.control === 'live' && opts.input === 'swipe' && (game.phase === 'serve' ? game.match.server === 0 : game.phase === 'rally' && game.rally.striker === 1);
 function drawGuide() {
   if (!down || !down.guide || !swipeMode()) return;
-  const since = (performance.now() - down.t) / 1000, a = Math.min(1, Math.max(0, (since - 0.04) / 0.12));      // a quick flick is over before it shows
+  const since = (performance.now() - down.t) / 1000, a = down.hold ? 1 : Math.min(1, Math.max(0, (since - 0.04) / 0.12));      // a quick flick is over before it shows
   if (a <= 0) return;
   const serve = game.phase === 'serve', G = swipeGuide(opts.swipe, serve), size = Math.min(innerWidth, innerHeight);
-  const r0 = 0.15 * size, r1 = r0 + Math.max(78, 0.24 * size), cx = down.x, cy = down.y;
+  const k = coarse ? 0.85 : 1, r0 = 0.15 * size * k, r1 = r0 + Math.max(70, 0.24 * size * k), cx = down.x, cy = down.y;        // a little smaller on a phone
   const now = trailRead(down.lx ?? cx, down.ly ?? cy), cur = now && (serve ? (now.kind === 'drive' || now.kind === 'kill' ? 'serve-hard' : 'serve-lob') : now.kind + (now.kind === 'boast' ? '' : now.side));
   const lenNow = Math.hypot((down.lx ?? cx) - cx, (down.ly ?? cy) - cy) / size;
   const rad = (d) => (d - 90) * Math.PI / 180;               // 0 degrees is up the screen
@@ -406,21 +414,28 @@ function drawGuide() {
   for (const s of G.outer) sector(s, r0, r1, false);
   for (const s of G.inner) sector(s, 10, r0, true);
   tg.globalAlpha = a; tg.textAlign = 'center'; tg.textBaseline = 'alphabetic'; tg.font = '500 12px system-ui, sans-serif'; tg.fillStyle = 'rgba(255,255,255,0.8)';
+  const left = TUTORIAL_HOLD - since, held = down.hold && !down.moved && left > 0;
   tg.fillText(serve ? 'Swipe to serve · tap the floor to change box' : 'Short in the middle, long out to the ring · faster is harder', cx, Math.min(innerHeight - 8, cy + r1 + 22));
+  if (down.hold) { tg.font = '700 13px system-ui, sans-serif'; const msg = held ? `Paused · ${Math.ceil(left)} s · swipe to play` : 'Playing on · swipe now', tw = tg.measureText(msg).width, ty = Math.max(20, cy - r1 - 14);
+    tg.fillStyle = 'rgba(10,12,16,0.75)'; tg.beginPath(); tg.roundRect(cx - tw / 2 - 10, ty - 16, tw + 20, 24, 12); tg.fill();
+    tg.fillStyle = held ? '#ffd84a' : 'rgba(255,255,255,0.8)'; tg.fillText(msg, cx, ty + 1); }
   tg.restore();
 }
 cv.addEventListener('pointermove', (e) => {
-  if (down && e.pointerId === down.id) { down.lx = e.clientX; down.ly = e.clientY; }
+  if (down && e.pointerId === down.id) {
+    down.lx = e.clientX; down.ly = e.clientY;
+    if (down.hold && down.mt == null && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 0.02 * Math.min(innerWidth, innerHeight)) { down.mt = performance.now(); down.moved = true; }
+  }
   if (down && trail && e.pointerId === down.id) {
     trail.pts.push([e.clientX, e.clientY]);
     const l = trailLabel(trailRead(e.clientX, e.clientY), game.phase === 'serve'); trail.label = l.text === 'Tap' ? '' : l.text; trail.col = l.col;
   }
   showAim(e.clientX, e.clientY);
 });
-cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, guide: swipeMode() && guideOn() && swipeDue() }; trail = swipeMode() ? { pts: [[e.clientX, e.clientY]], label: '', col: '#ffffff', fade: 0 } : null; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
+cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, guide: swipeMode() && guideOn() && swipeDue() }; down.hold = down.guide && opts.tutorial; trail = swipeMode() ? { pts: [[e.clientX, e.clientY]], label: '', col: '#ffffff', fade: 0 } : null; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
 cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
-  const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
+  const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - swipeT0()) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
   const sl = (aim || live) && opts.aimBy === 'sling' ? slingAim(e.clientX, e.clientY) : null;
   down = null;
   if (live) { const t = sl || live.def; live = null; view.setPath(null); hint('', 0); if (t && playing()) game.swing(0, targetIntent(t.k, t.pace)); return; }
@@ -473,7 +488,7 @@ function syncMenu() {
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
   $('rowOffset').hidden = opts.timing === 'assist'; $('offV').textContent = `${opts.offset > 0 ? '+' : ''}${opts.offset} ms`;
   { const t = game && game.rec.summary(0).timing; $('offMine').disabled = !t || t.n < 8; $('offMine').title = t && t.n >= 8 ? `Your average over ${t.n} swings: ${Math.round(t.raw * 1000)} ms` : 'Needs 8 self-timed swings in this match'; }
-  $('rowSwipe').hidden = !sw(); $('rowGuide').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
+  $('rowSwipe').hidden = !sw(); $('rowGuide').hidden = !sw(); $('rowTutorial').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
   $('touchHelp').innerHTML = [[G.drive, 'Drive. Faster is harder; lean it left or right to pick the side'], [G.drop, 'Drop'], [G.kill, 'Kill (needs a ball that sits up)'], [G.lob, 'Lob'],
@@ -612,6 +627,6 @@ if ('serviceWorker' in navigator && !held && !q.has('nosw')) navigator.serviceWo
 
 // for the smoke test and the console
 window.__squash = {
-  get game() { return game; }, get aim() { return aim; }, get live() { return live; }, get trail() { return trail; }, get guide() { return !!(down && down.guide); }, swipeGuide, view, opts, sound, start, readSwipe, TOUCH, targetIntent,
+  get game() { return game; }, get aim() { return aim; }, get live() { return live; }, get trail() { return trail; }, get guide() { return !!(down && down.guide); }, get held() { return tutorialHeld(); }, swipeGuide, view, opts, sound, start, readSwipe, TOUCH, targetIntent,
   step(n = 1, draw = true) { for (let i = 0; i < n && game.phase !== 'over'; i++) { if (!tick()) break; } if (draw) { view.render(game, n * DT, { markers: opts.markers && !demo }); hud(n * DT); } return game.t; },
 };

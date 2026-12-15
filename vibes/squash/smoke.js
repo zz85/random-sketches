@@ -264,6 +264,14 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('holding a finger down shows the swipe guide, read off the swipes themselves', gd.on && gd.px > 0 && /driveS\/killS/.test(gd.outer) && /lobS/.test(gd.outer) && /boast/.test(gd.outer) && /drop/.test(gd.inner), JSON.stringify(gd));
     await ptr('pointerup', 690, 400);
     check('a High-low guide has slow swipes up as lobs and down as kills', await ev(`(() => { const o = __squash.swipeGuide('highlow', false).outer; return o.some((s) => s.k === 'driveS' && s.slow === 'lobS') && o.some((s) => s.k === 'killS'); })()`));
+    await open('play&server=1&opp=club&tutorial=1&guide=off');
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t > 0.4`, 240 * 20, 1);
+    await ptr('pointerdown', 640, 500);
+    const tu0 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(30); return { held: S.held, guide: S.guide, still: S.game.t === t }; })()`);
+    await ptr('pointermove', 640, 380);
+    const tu1 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(5); return { held: S.held, moved: S.game.t > t }; })()`);
+    await ptr('pointerup', 640, 300);
+    check('Tutorial: a press shows the guide and holds the game; a swipe plays on', tu0.held && tu0.guide && tu0.still && !tu1.held && tu1.moved, JSON.stringify({ tu0, tu1 }));
     await open('play&server=1&opp=club&guide=off');
     await until(`g.phase === 'rally' && g.rally.striker === 1`, 240 * 20, 1);
     await ptr('pointerdown', 640, 500); const off = await ev(`__squash.guide`); await ptr('pointerup', 640, 500);
