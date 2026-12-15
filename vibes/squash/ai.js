@@ -79,7 +79,7 @@ export function planIntercept(pred, p, st, after = 0, aggression = 0.5) {
     const volley = s.floor === 0;
     const cand = { t: s.t, c: { x: s.x, y: s.y, z: s.z }, stand, slack, late: slack < 0, volley, comfort, lunge };
     if (slack >= 0) {
-      const score = comfort + (volley ? (s.z > 0.45 ? 0.9 * aggression - 0.35 : -1) : 0) - 0.25 * s.t + 0.6 * Math.min(easy, 0.35);
+      const score = comfort + (volley ? (s.z > 0.45 ? 1.3 * aggression - 0.45 : -1) : 0) - 0.25 * s.t + 0.6 * Math.min(easy, 0.35);
       if (score > bestScore) { bestScore = score; best = cand; }
     } else if (!fb || slack > fb.slack) fb = cand;
   }
@@ -95,16 +95,33 @@ function recovering(from, st, secs) {
   return d > 0.01 ? { x: from.x + dx / d * go, y: from.y + dy / d * go } : { x: from.x, y: from.y };
 }
 
+// Where a player who has just played will be `wait` s from now, `since` s after their swing, and how they are moving:
+// the follow-through takes 0.35 s, then they come back towards `to` (where they are clearing to, else the T) at the
+// pace they do in the game: about 1.9 m/s for a professional, 37 % of their top speed, measured over 1400 recoveries.
+export const RECOVER = { pause: 0.35, pace: 0.37 };
+// the stop and turn of a wrong-footed player, as a multiple of the time it takes to stop; and what a metre
+// of running the opponent has to do is worth to a player who thinks about it (tired legs, a stretched reply)
+const TURN = 1.2, RUN = 0.06;
+// `naive` (0..1) is how far the reader takes it for granted that the opponent is already back: a club player does
+// not watch them, and judges every shot as though they were on the T.
+export function towardsT(o, wait, since = 9, to = null, naive = 0) {
+  const dx = (to ? to.x : T.x) - o.x, dy = (to ? to.y : T.y + 0.4) - o.y, d = Math.hypot(dx, dy), v = (RECOVER.pace + 1.2 * naive) * o.st.vmax;
+  const go = Math.min(d, v * Math.max(0, wait - Math.max(0, RECOVER.pause - since)));
+  const ux = d > 0.01 ? dx / d : 0, uy = d > 0.01 ? dy / d : 0, still = go < d - 0.05;
+  return { x: o.x + ux * go, y: o.y + uy * go, vx: still ? ux * v : 0, vy: still ? uy * v : 0, v: still ? v : 0, st: o.st };
+}
+
 // The computer's shot choice, one candidate a call so that it never costs a frame. Each candidate is solved
 // from the planned contact, flown, and scored by how little time it leaves the opponent against how likely
 // it is to go wrong, and against whether the striker can get out of its way afterwards.
 export class Thinker {
-  constructor(me, opp, contact, tin, rnd, volley, wait = 0, stand = null) {
+  constructor(me, opp, contact, tin, rnd, volley, wait = 0, stand = null, oppSince = 9) {
     this.me = me; this.c = contact; this.tin = tin; this.rnd = rnd; this.best = null; this.bestScore = -Infinity; this.i = 0;
     this.from = stand || { x: me.x, y: me.y };
-    // by the time the ball is struck the opponent will be most of the way back to the T: judge shots from there
-    const dx = T.x - opp.x, dy = T.y + 0.4 - opp.y, d = Math.hypot(dx, dy), k = d > 0.01 ? Math.min(1, 0.8 * opp.st.vmax * wait / d) : 0;
-    this.opp = { x: opp.x + dx * k, y: opp.y + dy * k, st: opp.st };
+    // where the opponent will be when the ball is struck: out of the follow-through, then on the way back to the T at
+    // a recovering pace, not a sprint, so a player pulled wide or deep is still some way out, and still moving.
+    // The better the player, the better they see it: a club player takes the opponent to be back on the T
+    this.opp = towardsT(opp, wait, oppSince, opp.clearTo, 1 - Math.min(1, me.st.smart));
     const near = contact.x < W / 2 ? 'L' : 'R', far = near === 'L' ? 'R' : 'L';
     const c = [
       { kind: 'drive', side: near, pace: 0.55 }, { kind: 'drive', side: far, pace: 0.65 },
@@ -130,6 +147,11 @@ export class Thinker {
     const pred = predict(launch(c, sol.a, sol.b, sol.speed, sol.cut), r);
     if (pred.over && pred.over.winner !== me.id) return;
     const plan = planIntercept(pred, opp, opp.st, opp.st.react);
+    // a ball played back the way they are moving costs them the stop and the turn first: wrong-footed
+    if (plan && opp.v > 0.2) {
+      const tx = plan.stand.x - opp.x, ty = plan.stand.y - opp.y, td = Math.hypot(tx, ty) || 1, back = -(tx * opp.vx + ty * opp.vy) / (td * opp.v);
+      if (back > 0) { plan.slack -= back * opp.v / opp.st.accel * TURN * st.smart; plan.late = plan.slack < 0; }
+    }
     // pressure: 1 when the opponent cannot get there, about 0 when they have half a second in hand
     const pressure = !plan ? 1.2 : plan.late ? 1 + Math.min(0.4, -plan.slack) : 0.55 * plan.lunge + 0.6 * sigmoid((0.2 - plan.slack) * 6) - 0.1 * plan.comfort;
     // risk: the margin over the tin (or under the out line) against this player's scatter at that range,
@@ -156,8 +178,11 @@ export class Thinker {
       if (swingSpace(at, plan.c, plan.stand) || inFan(at, plan.c)) clear = Math.max(clear, 0.8);
       else if (segDist(at.x, at.y, opp.x, opp.y, plan.stand.x, plan.stand.y) < CORRIDOR - 0.2) clear = Math.max(clear, 0.25);
     }
+    // make them run: the open court, away from where they will be
+    const run = plan ? Math.hypot(plan.stand.x - opp.x, plan.stand.y - opp.y) : 4;
     const noise = (0.14 + (1 - st.smart) * 1.0) * (this.rnd() + this.rnd() - 1);
-    const score = pressure * (1 - risk) - st.nerve * risk + habit - 1.3 * clear * st.smart + noise;
+    const score = pressure * (1 - risk) - st.nerve * risk + habit - 1.3 * clear * st.smart + RUN * st.smart * Math.min(run, 4.5) * (1 - risk) + noise;
+    if (this.log) this.log.push({ k: cand.kind + cand.side, pressure: +pressure.toFixed(2), run: +run.toFixed(2), risk: +risk.toFixed(2), habit: +habit.toFixed(2), clear, slack: plan && +plan.slack.toFixed(2), score: +score.toFixed(2) });
     if (score > this.bestScore) { this.bestScore = score; this.best = cand; }
   }
 }

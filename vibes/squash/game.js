@@ -209,7 +209,7 @@ export class Game {
         // leave a ball that is going out or down by itself
         const leave = this.pred.over && this.pred.over.winner === p.id && p.st.smart > 0.3;
         p.queued = leave ? null : { bot: true };
-        if ((!p.think || Math.hypot(p.think.c.x - p.plan.c.x, p.think.c.y - p.plan.c.y) > 1.2) && this.t >= p.reactUntil) p.think = new Thinker(p, other, p.plan.c, this.o.tin, this.rnd, p.plan.volley, p.plan.t - this.t, p.plan.stand);
+        if ((!p.think || Math.hypot(p.think.c.x - p.plan.c.x, p.think.c.y - p.plan.c.y) > 1.2) && this.t >= p.reactUntil) p.think = new Thinker(p, other, p.plan.c, this.o.tin, this.rnd, p.plan.volley, p.plan.t - this.t, p.plan.stand, this.t - other.swingT);
         if (p.think && (this.tick & 3) === 0) p.think.step(clamp(p.st.loose + (p.plan.late ? 0.6 : 0), 0, 1));
       }
       // Rule 8.1.2: is the way to the ball clear?
