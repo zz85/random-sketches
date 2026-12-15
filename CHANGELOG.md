@@ -1,6 +1,7 @@
 # Logs
 
 15 Dec 2026
+- Squash: the game now stays paused while the swipe guide is up until the finger is lifted, through the swipe too (it played on as the finger moved, or after 3 s); the swipe is read and played on the lift. A finger settling (up to 12 px, or 3 % of the screen) is not the start of a swipe. The service worker checks each file with the server (`cache: 'no-cache'`) instead of taking the browser's 10-minute copy, so a reload gets the latest version; `squash-v4`. `node smoke.js` 77 checks
 - Squash: Tutorial is on for a new player (nothing saved yet); a cap button in the corner, or `G`, turns it on and off at any time, mid-rally too. The game now waits whenever the swipe guide is up, in any mode, for up to 3 s while the finger stays still. `node smoke.js` 77 checks
 - Squash: Options › Tutorial (`?tutorial=1`): a press brings the swipe guide up at once and holds the game for up to 3 s while the finger stays put; it plays on as the finger moves, and the swipe's speed is timed from then. The guide is 15 % smaller on a phone. `node smoke.js` 75 checks
 - Squash: a swipe guide. A finger put down when a swipe would play a shot brings up a radial menu round it (after 0.04 s, so a flick never sees it): short swipes in the middle disc, long ones in the ring, a slice for each shot with what speed changes ("fast: Kill"), read off `readSwipe` so it is right for every profile and the serve; the slice the finger is in lights up. Options › Swipe guide: While learning (first 40 swipes), Always, Off. `node smoke.js` 74 checks

@@ -1,9 +1,9 @@
 /*
  * sw.js - Squash service worker: the app's own files are precached; three.js from unpkg is cached
- * the first time it is fetched. Stale-while-revalidate, so it opens instantly and offline.
+ * the first time it is fetched. Stale-while-revalidate, checked with the server each time, so it opens instantly and offline.
  * Bump VERSION when the file list changes.
  */
-const VERSION = 'squash-v3';
+const VERSION = 'squash-v4';
 const SHELL = ['./', './index.html', './main.js', './game.js', './court.js', './physics.js', './rules.js', './shots.js', './ai.js', './players.js', './interference.js', './stats.js', './statsview.js', './view.js', './figure.js', './audio.js', './manifest.webmanifest', '../pwa/install.js', './icon.svg', './icon-192.png', './icon-512.png'];
 const CDN = 'https://unpkg.com/three@0.160.1/build/three.module.js';
 
@@ -17,7 +17,8 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(caches.open(VERSION).then(async (c) => {
     const key = url.origin === self.location.origin ? url.pathname : url.href;
     const hit = await c.match(key, { ignoreSearch: true });
-    const refresh = fetch(e.request).then((res) => { if (res.ok) c.put(key, res.clone()); return res; }).catch(() => null);
+    // past the browser's own cache (GitHub Pages lets it keep a file 10 minutes), so the next load has every file of the latest version
+    const refresh = fetch(e.request, { cache: 'no-cache' }).then((res) => { if (res.ok) c.put(key, res.clone()); return res; }).catch(() => null);
     if (hit) { e.waitUntil(refresh); return hit; }
     return (await refresh) || (e.request.mode === 'navigate' && (await c.match('./index.html'))) || new Response('offline', { status: 503 });
   }));

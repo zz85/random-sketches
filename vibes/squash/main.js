@@ -356,7 +356,7 @@ const swipeMode = () => !aim && !live && !demo;
 // (the inner disc) and a long one (the ring), at a middling speed, and again slow and fast where speed changes the shot.
 export const GUIDE_LEARN = 40;
 // Tutorial: the guide comes up at once on a press, and the game waits for this long while the finger is down
-export const TUTORIAL_HOLD = 3;                       // While learning: shown until this many swipes have been played
+// (the guide and its pause last until the finger comes up)
 const guideMap = new Map();
 function swipeGuide(profile, serve) {
   const key = `${profile}:${serve}`;
@@ -382,8 +382,9 @@ const kindOf = (k) => k.replace(/[LRS]$/, ''), sideOf = (k) => (/[LRS]$/.test(k)
 const gLabel = (k) => { const kd = kindOf(k), sd = sideOf(k); return sd === 'L' ? `${ARROW.L}${GNAME[kd]}` : sd === 'R' ? `${GNAME[kd]}${ARROW.R}` : GNAME[kd]; };
 const guideOn = () => opts.tutorial || opts.guide === 'on' || (opts.guide === 'learn' && opts.guideN < GUIDE_LEARN);
 // The game waits while the guide is up and being read: the finger down on a shot and still, from the moment the
-// guide shows (at once in Tutorial, after 0.04 s otherwise, which a flick never reaches) for up to 3 s
-const tutorialHeld = () => { if (!down || !down.guide || down.moved) return false; const t = (performance.now() - down.t) / 1000; return (down.hold || t > 0.04) && t < TUTORIAL_HOLD; };
+// guide shows (at once in Tutorial, after 0.04 s otherwise, which a flick never reaches) until it comes up: the
+// swipe is read and the game plays on as the finger is lifted, however long it was down
+const tutorialHeld = () => !!(down && down.guide && (down.hold || (performance.now() - down.t) / 1000 > 0.04));
 // a swipe's speed is timed from when the finger starts moving, so a pause to read the guide does not make it slow
 const swipeT0 = () => (down.mt ?? down.t);
 // is a swipe now one that plays a shot? Your serve, or the ball on its way to you, in Live
@@ -417,17 +418,16 @@ function drawGuide() {
   for (const s of G.outer) sector(s, r0, r1, false);
   for (const s of G.inner) sector(s, 10, r0, true);
   tg.globalAlpha = a; tg.textAlign = 'center'; tg.textBaseline = 'alphabetic'; tg.font = '500 12px system-ui, sans-serif'; tg.fillStyle = 'rgba(255,255,255,0.8)';
-  const left = TUTORIAL_HOLD - since, held = !down.moved && left > 0;
   tg.fillText(serve ? 'Swipe to serve · tap the floor to change box' : 'Short in the middle, long out to the ring · faster is harder', cx, Math.min(innerHeight - 8, cy + r1 + 22));
-  { tg.font = '700 13px system-ui, sans-serif'; const msg = held ? `Paused · ${Math.ceil(left)} s · swipe to play` : 'Playing on · swipe now', tw = tg.measureText(msg).width, ty = Math.max(20, cy - r1 - 14);
+  { tg.font = '700 13px system-ui, sans-serif'; const msg = down.moved ? 'Paused · let go to play it' : 'Paused · swipe, and let go to play', tw = tg.measureText(msg).width, ty = Math.max(20, cy - r1 - 14);
     tg.fillStyle = 'rgba(10,12,16,0.75)'; tg.beginPath(); tg.roundRect(cx - tw / 2 - 10, ty - 16, tw + 20, 24, 12); tg.fill();
-    tg.fillStyle = held ? '#ffd84a' : 'rgba(255,255,255,0.8)'; tg.fillText(msg, cx, ty + 1); }
+    tg.fillStyle = '#ffd84a'; tg.fillText(msg, cx, ty + 1); }
   tg.restore();
 }
 cv.addEventListener('pointermove', (e) => {
   if (down && e.pointerId === down.id) {
     down.lx = e.clientX; down.ly = e.clientY;
-    if (down.guide && down.mt == null && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 0.02 * Math.min(innerWidth, innerHeight)) { down.mt = performance.now(); down.moved = true; }
+    if (down.guide && down.mt == null && Math.hypot(e.clientX - down.x, e.clientY - down.y) > Math.max(12, 0.03 * Math.min(innerWidth, innerHeight))) { down.mt = performance.now(); down.moved = true; }     // a finger settling is not a swipe
   }
   if (down && trail && e.pointerId === down.id) {
     trail.pts.push([e.clientX, e.clientY]);

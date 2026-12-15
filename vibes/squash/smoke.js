@@ -271,7 +271,8 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await ptr('pointermove', 640, 380);
     const tu1 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(5); return { held: S.held, moved: S.game.t > t }; })()`);
     await ptr('pointerup', 640, 300);
-    check('Tutorial: a press shows the guide and holds the game; a swipe plays on', tu0.held && tu0.guide && tu0.still && !tu1.held && tu1.moved, JSON.stringify({ tu0, tu1 }));
+    const tu2 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(5); return { held: S.held, moved: S.game.t > t }; })()`);
+    check('Tutorial: a press shows the guide and holds the game, through the swipe, until the finger comes up', tu0.held && tu0.guide && tu0.still && tu1.held && !tu1.moved && !tu2.held && tu2.moved, JSON.stringify({ tu0, tu1, tu2 }));
     check('the cap button turns the tutorial off and on, mid-rally', await ev(`(() => { const b = document.getElementById('bTut'), was = __squash.opts.tutorial; b.click(); const off = !__squash.opts.tutorial && b.classList.contains('off'); b.click(); return was && off && __squash.opts.tutorial && !b.classList.contains('off'); })()`));
     await open('play&server=1&opp=club&guide=on');
     await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t > 0.4`, 240 * 20, 1);
