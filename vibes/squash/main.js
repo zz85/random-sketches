@@ -10,15 +10,22 @@ import { drawWall, drawCoverage, drawEnds, SHOW, PRESETS } from './statsview.js'
 const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const store = (() => { try { return JSON.parse(localStorage.getItem('squash') || '{}'); } catch (e) { return {}; } })();
-const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.48, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', trail: 'label', aimBy: 'point', pull: 'long', input: 'swipe', dive: true, endShow: PRESETS.strike.show, ...store };
+const opts = { opp: 'county', self: 'you', bestOf: 3, tin: 0.43, assist: true, markers: true, sound: true, cam: 'behind', swipe: 'classic', racket: 'modern', control: 'live', trail: 'label', aimBy: 'point', pull: 'long', input: 'swipe', dive: true, endShow: PRESETS.strike.show, ...store };
 if (!Array.isArray(opts.endShow)) opts.endShow = PRESETS.strike.show;
 if (q.has('level')) opts.opp = q.get('level');
 for (const k of ['opp', 'self', 'cam']) if (q.has(k)) opts[k] = q.get(k);
 opts.opp = profile(opts.opp).id; opts.self = SELVES.includes(opts.self) ? opts.self : 'you';
 if (q.has('assist')) opts.assist = q.get('assist') !== '0';
-if (q.has('swipe')) opts.swipe = q.get('swipe'); else if (Object.keys(store).length === 0) opts.swipe = 'aim';     // a new player aims
+if (q.has('swipe')) opts.swipe = q.get('swipe');
 if (q.has('snap')) opts.snap = q.get('snap') !== '0';
 opts.snap = opts.snap !== false;
+if (q.has('stick')) opts.stick = q.get('stick') !== '0';
+opts.stick = opts.stick === true;
+// Stick: a joystick ring round the touch. The finger's movement is held inside it, and its edge is the furthest
+// a swipe reads (STICK_REACH of the screen's short side), so every action is the same short length to reach.
+const STICK_REACH = 0.46;
+const stickR = () => clamp(0.15 * Math.min(innerWidth, innerHeight), 64, 120);
+function stickHold(dx, dy) { const d = Math.hypot(dx, dy), R = stickR(), f = d > R ? R / d : 1; return [dx * f, dy * f]; }
 if (q.has('racket')) opts.racket = q.get('racket');
 if (q.has('control')) opts.control = q.get('control');
 if (q.has('input')) opts.input = q.get('input');
@@ -372,6 +379,9 @@ function aimFrom() { const p = game.players[0]; return p.plan ? p.plan.c.x : gam
 // a swipe as the profile reads it
 function readNow(dx, dy, secs) {
   const size = Math.min(innerWidth, innerHeight);
+  if (opts.stick) {        // the ring's edge reads as the full reach; time is stretched alike, so speed is the finger's own
+    [dx, dy] = stickHold(dx, dy); const k = STICK_REACH * size / stickR(); dx *= k; dy *= k; secs *= k;
+  }
   return opts.swipe === 'aim' ? readAim(dx, dy, secs, size, aimFrom(), opts.tin, opts.snap) : readSwipe(dx, dy, secs, size, opts.swipe);
 }
 // an Aim swipe's shot as a commentator would name it, from where it will be played
@@ -422,7 +432,9 @@ function drawTrail(dt) {
   if (!down && (trail.fade -= dt) <= 0) { trail = null; return; }
   // A soft blob along the finger's path, a narrow tail swelling to a round head where it is (or came up),
   // drawn solid on its own layer and laid over the court faint, so it guides without covering anything
-  const a = down ? 1 : Math.min(1, trail.fade / 0.4), pts = trail.pts, [x1, y1] = pts[pts.length - 1];
+  const o = trail.pts[0], pts = opts.stick ? trail.pts.map(([x, y]) => { const [hx, hy] = stickHold(x - o[0], y - o[1]); return [o[0] + hx, o[1] + hy]; }) : trail.pts;
+  const a = down ? 1 : Math.min(1, trail.fade / 0.4), [x1, y1] = pts[pts.length - 1];
+  if (opts.stick) { tg.save(); tg.globalAlpha = 0.5 * a; tg.strokeStyle = 'rgba(255,255,255,0.8)'; tg.lineWidth = 2; tg.beginPath(); tg.arc(o[0], o[1], stickR(), 0, 7); tg.stroke(); tg.fillStyle = 'rgba(10,12,16,0.25)'; tg.fill(); tg.restore(); }
   if (blobCv.width !== trailCv.width || blobCv.height !== trailCv.height) { blobCv.width = trailCv.width; blobCv.height = trailCv.height; }
   bg.setTransform(dpr, 0, 0, dpr, 0, 0); bg.clearRect(0, 0, innerWidth, innerHeight);
   // the path walked in steps of 3 px, so the discs overlap into one smooth shape
@@ -505,7 +517,7 @@ function drawAimGuide(a) {
     tg.fillStyle = on ? '#111' : '#fff'; tg.fillText(text, p.x, p.y + 1);
   }
   // round the finger: which way moves the marker where
-  const cx = down.x, cy = down.y, r = coarse ? 62 : 72;
+  const cx = down.x, cy = down.y, r = opts.stick ? stickR() : coarse ? 62 : 72;
   tg.font = '600 12px system-ui, sans-serif'; tg.fillStyle = 'rgba(255,255,255,0.9)';
   const ring = serve ? [[0, -r, '▲ up the wall']] : [[0, -r, '▲ up the wall'], [-r - 12, 0, '◀ across'], [r + 12, 0, 'across ▶'], [0, r, '▼ back wall']];
   tg.fillStyle = 'rgba(10,12,16,0.5)'; tg.beginPath(); tg.arc(cx, cy, r + 26, 0, 7); tg.fill();
@@ -561,9 +573,10 @@ function drawGuide() {
   if (a <= 0) return;
   if (opts.swipe === 'aim') return drawAimGuide(a);
   const serve = game.phase === 'serve', G = swipeGuide(opts.swipe, serve), size = Math.min(innerWidth, innerHeight);
-  const k = coarse ? 0.85 : 1, r0 = 0.15 * size * k, r1 = r0 + Math.max(70, 0.24 * size * k), cx = down.x, cy = down.y;        // a little smaller on a phone
+  const k = coarse ? 0.85 : 1, cx = down.x, cy = down.y;        // a little smaller on a phone
+  const r1 = opts.stick ? stickR() : 0.15 * size * k + Math.max(70, 0.24 * size * k), r0 = opts.stick ? r1 * 0.15 / STICK_REACH : 0.15 * size * k;      // with Stick, the ring and its short-swipe middle
   const now = trailRead(down.lx ?? cx, down.ly ?? cy), cur = now && (serve ? serveOf(now) : now.kind + (now.kind === 'boast' ? '' : now.side));
-  const lenNow = Math.hypot((down.lx ?? cx) - cx, (down.ly ?? cy) - cy) / size;
+  const lenNow = opts.stick ? Math.hypot(...stickHold((down.lx ?? cx) - cx, (down.ly ?? cy) - cy)) / stickR() * STICK_REACH : Math.hypot((down.lx ?? cx) - cx, (down.ly ?? cy) - cy) / size;
   const rad = (d) => (d - 90) * Math.PI / 180;               // 0 degrees is up the screen
   tg.save(); tg.globalAlpha = a;
   tg.fillStyle = 'rgba(10,12,16,0.5)'; tg.beginPath(); tg.arc(cx, cy, r1 + 4, 0, 7); tg.fill();
@@ -666,6 +679,7 @@ function syncMenu() {
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
   $('rowSnap').hidden = !sw() || opts.swipe !== 'aim';
+  $('rowStick').hidden = !sw();
   $('touchHelp').innerHTML = (opts.swipe === 'aim'
     ? [['Swipe up a little', 'Marker just over the tin: slow a drop, quick a kill'], ['Further up', 'Drive, then lob · lean to aim it'], ['Low into a front corner', 'Nick'], ['Sideways past the corner', 'Boast (the far wall: reverse boast)'], ['Swipe down', 'Back-wall boast'], ['Faster', 'Harder']]
     : [[G.drive, 'Drive · lean for a side'], [G.drop, 'Drop'], [G.kill, 'Kill'], [G.lob, 'Lob'], ['Sideways', 'Boast']]).concat([['Tap the floor', 'Run there'], ['Double-tap', 'Dive']]).map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');

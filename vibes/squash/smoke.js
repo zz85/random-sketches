@@ -286,7 +286,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('Swipe guide › Off: none', off === false);
     // ---- Aim swipes: a marker on the court, the shot what it is on ----
     await open('play&server=1&opp=club&noswipe=1');
-    check('a new player swipes with Aim', await ev(`__squash.opts.swipe === 'aim' && !document.getElementById('rowSnap').hidden && /marker/.test(document.getElementById('swipeNote').textContent)`), await ev(`__squash.opts.swipe`));
+    check('a new player swipes with Classic, on the 43 cm tin', await ev(`__squash.opts.swipe === 'classic' && document.getElementById('rowSnap').hidden && __squash.opts.tin === 0.43`), await ev(`[__squash.opts.swipe, __squash.opts.tin]`));
     await open('play&server=1&opp=club&swipe=aim&guide=on');
     await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t > 0.4`, 240 * 20, 1);
     await ptr('pointerdown', 640, 500); await sleep(250); await ptr('pointermove', 640, 470);
