@@ -175,9 +175,10 @@ function beginAim(timed) {
   if (aim) return;
   aim = { timed, key: '' }; charge = null; down = null;
   if (opts.control === 'pause') { aim.until = performance.now() + opts.aimTime * 1000; aim.span = opts.aimTime; aim.slow = slowAim() ? Math.min(1, SLOW_LEAD / opts.aimTime) : 0; }
-  if (opts.aimBy === 'sling') { aim.def = sight(); return showAim(-1, -1); }
+  aim.def = sight();
+  if (opts.aimBy === 'sling') return showAim(-1, -1);
   hint(`${coarse ? 'Touch' : 'Point at'} a wall or the floor · hold for power`, 600);
-  if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y);
+  if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y); else showAim(-1, -1);      // the sights show at once, on the default shot
 }
 // Slingshot aiming (Angry Birds). The sights start on a straight drive at medium weight; a pull from anywhere moves
 // them the other way from the pull, SLING times as far, and the pull's length is the weight, longer harder (or, with Pull › Short, shorter harder).
@@ -208,7 +209,7 @@ function showAim(x, y) {
   if (x >= 0) aimAt = { x, y };
   if (live) return showLive(x, y);
   if (!aim) return;
-  const sl = opts.aimBy === 'sling' ? slingAim(x, y) || aim.def : null, k = opts.aimBy === 'sling' ? sl && sl.k : view.pick(x, y), pace = sl ? sl.pace : holdPace() ?? undefined;
+  const sl = opts.aimBy === 'sling' ? slingAim(x, y) || aim.def : null, k = opts.aimBy === 'sling' ? sl && sl.k : x >= 0 ? view.pick(x, y) : aim.def && aim.def.k, pace = sl ? sl.pace : holdPace() ?? undefined;
   aim.pull = sl ? sl.pace : pace ?? null;
   const key = k ? `${k.s}:${Math.round(k.x * 25)}:${Math.round(k.y * 25)}:${Math.round(k.z * 25)}:${pace === undefined ? '' : Math.round(pace * 20)}` : '';
   if (key === aim.key) return;
@@ -217,6 +218,7 @@ function showAim(x, y) {
   aim.last = { k, pace };
   const pv = aim.pv = game.preview(0, targetIntent(k, pace), aim.timed);
   view.setPath(pv);
+  if (x < 0 && opts.aimBy === 'point') return;      // the default sights: the hint still says how to aim
   hint(`${pv.name}${pv.good ? '' : ` · ${pv.call.toLowerCase()}!`}${pace === undefined ? '' : ` · ${Math.round(pace * 100)} %`}`, 600);
 }
 // Live slingshot: the sights come up as the ball comes to you, without stopping the game, and follow where it will
@@ -284,7 +286,7 @@ function followSlow(dt) {
   if (aim && !aim.slow && down && opts.aimBy === 'point' && aimAt) showAim(aimAt.x, aimAt.y);
   if (!aim || !aim.slow || (slowT += dt) < 0.1) return;
   slowT = 0;
-  if (opts.aimBy === 'sling') { if (!down) aim.def = sight(); aim.key = ''; showAim(aimAt && down ? aimAt.x : -1, aimAt && down ? aimAt.y : -1); } else if (aimAt) { aim.key = ''; showAim(aimAt.x, aimAt.y); }
+  if (opts.aimBy === 'sling') { if (!down) aim.def = sight(); aim.key = ''; showAim(aimAt && down ? aimAt.x : -1, aimAt && down ? aimAt.y : -1); } else if (aimAt && (down || !coarse)) { aim.key = ''; showAim(aimAt.x, aimAt.y); } else { aim.def = sight(); aim.key = ''; showAim(-1, -1); }
 }
 // one step of the game, unless it is waiting for a target
 // Live, pause to aim: once the time is up (and no finger is pulling), the shot the sights show is played
@@ -446,6 +448,7 @@ function drawTrail(dt) {
   tg.globalAlpha = 1;
 }
 const swipeMode = () => !aim && !live && !demo;
+const swipeDrawn = () => swipeMode() && opts.control !== 'pause';      // with Pause to aim the sights are the guide: no swipe trail or menu
 
 // ---- Aim swipes: the marker on the court, the flight it would play drawn ahead, and the court labelled as a guide ----
 let aimPath = null;        // { key, t } while an Aim swipe draws its flight
@@ -458,7 +461,7 @@ function markAt(m) {
   return view.screen(m.x, y, m.z);
 }
 function drawAimMark(dt) {
-  if (!down || opts.swipe !== 'aim' || !swipeMode() || !swipeDue()) return clearAimPath();
+  if (!down || opts.swipe !== 'aim' || !swipeDrawn() || !swipeDue()) return clearAimPath();
   const s = trailRead(down.lx ?? down.x, down.ly ?? down.y);
   if (!s) return clearAimPath();
   const serve = game.phase === 'serve', col = KIND_COL[serve ? serveOf(s) : s.kind] || '#fff', at = markAt(s.mark), l = trailLabel(s, serve);
@@ -553,7 +556,7 @@ const swipeT0 = () => (down.mt ?? down.t);
 // is a swipe now one that plays a shot? Your serve, or the ball on its way to you, in Live
 const swipeDue = () => playing() && opts.control !== 'turn' && opts.input === 'swipe' && (game.phase === 'serve' ? game.match.server === 0 : game.phase === 'rally' && game.rally.striker === 1);
 function drawGuide() {
-  if (!down || !down.guide || !swipeMode()) return;
+  if (!down || !down.guide || !swipeDrawn()) return;
   const since = (performance.now() - down.t) / 1000, a = down.hold ? 1 : Math.min(1, Math.max(0, (since - 0.04) / 0.12));      // a quick flick is over before it shows
   if (a <= 0) return;
   if (opts.swipe === 'aim') return drawAimGuide(a);
@@ -599,7 +602,7 @@ cv.addEventListener('pointermove', (e) => {
   }
   showAim(e.clientX, e.clientY);
 });
-cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, guide: swipeMode() && guideOn() && swipeDue() }; down.hold = down.guide && opts.tutorial; trail = swipeMode() ? { pts: [[e.clientX, e.clientY]], label: '', col: '#ffffff', fade: 0 } : null; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
+cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, guide: swipeDrawn() && guideOn() && swipeDue() }; down.hold = down.guide && opts.tutorial; trail = swipeDrawn() ? { pts: [[e.clientX, e.clientY]], label: '', col: '#ffffff', fade: 0 } : null; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
 cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
   const s = readNow(e.clientX - down.x, e.clientY - down.y, (performance.now() - swipeT0()) / 1000);

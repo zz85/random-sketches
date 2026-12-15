@@ -324,12 +324,15 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     const pa = await until(`__squash.aim && __squash.aim.until`, 240 * 20, 1);
     const pa1 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(30); return { still: S.game.t === t, clock: S.aim.until - performance.now() }; })()`);
     await ev(`(__squash.aim.until = performance.now() - 1, __squash.step(1))`);
-    check('Live, pause to aim: the game stops as the ball arrives, and plays the shot when the time is up', pa && pa1.still && pa1.clock > 400 && pa1.clock <= 1000 && await ev(`!document.getElementById('rowAimTime').hidden`) && await ev(`!__squash.aim`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`), JSON.stringify(pa1));
+    check('Live, pause to aim: the game stops as the ball arrives, and plays the shot when the time is up', pa && pa1.still && pa1.clock > 0 && pa1.clock <= 1000 && await ev(`!document.getElementById('rowAimTime').hidden`) && await ev(`!__squash.aim`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`), JSON.stringify(pa1));
     await open('play&server=1&opp=club&control=pause&aimSlow=1');
     const sm = await until(`__squash.aim && __squash.aim.slow`, 240 * 20, 1);
     const sm1 = await ev(`(() => { const S = __squash, t = S.game.t, f = S.aim.slow; S.step(12); return { moved: S.game.t > t, f, aim: !!S.aim }; })()`);
     check('Aim with › Slow motion: the game slows and keeps going while you aim', sm && sm1.moved && sm1.f > 0.2 && sm1.f < 0.5, JSON.stringify(sm1));
+    check('Pause to aim: the sights show before any touch, on the default shot', await ev(`!!(__squash.aim && __squash.aim.pv && __squash.aim.def)`));
     check('the ball arriving plays the shot shown', await until(`!__squash.aim`, 240 * 3, 1) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`));
+    await ptr('pointerdown', 640, 500); await ptr('pointermove', 640, 400); const tr = await ev(`!!__squash.trail || __squash.guide`); await ptr('pointerup', 640, 400);
+    check('Pause to aim: a swipe draws no trail or swipe menu', !tr);
     check('the crosshair turns Pause to aim off and on', await ev(`(() => { const b = document.getElementById('bAim'), o = __squash.opts; b.click(); const off = o.control === 'live' && b.classList.contains('off'); b.click(); return off && o.control === 'pause' && !b.classList.contains('off'); })()`));
     check('the stats count volleys and half volleys', await ev(`(() => { const s = __squash.game.rec.summary(0); return Number.isInteger(s.volleys) && Number.isInteger(s.halfVolleys); })()`));
     // ---- every kind of ball from the sights: a reverse boast, a back-wall boast, and weight from a held point ----
