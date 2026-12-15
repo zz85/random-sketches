@@ -1,6 +1,7 @@
 # Logs
 
 15 Dec 2026
+- Squash: a swipe guide. A finger put down when a swipe would play a shot brings up a radial menu round it (after 0.04 s, so a flick never sees it): short swipes in the middle disc, long ones in the ring, a slice for each shot with what speed changes ("fast: Kill"), read off `readSwipe` so it is right for every profile and the serve; the slice the finger is in lights up. Options › Swipe guide: While learning (first 40 swipes), Always, Off. `node smoke.js` 74 checks
 - Squash: placement and volleys. The computer judges each shot from where the opponent will be when it is struck (`towardsT`: 0.35 s of follow-through, then back towards where they are clearing to at 37 % of top speed, as recoveries in the game measure), so a player pulled wide or deep is still out there; a metre of running counts too, and a ball played back the way they are moving costs them a stop and a turn, so the shot behind them sometimes wins. How well it is read goes with `smart`; a club player takes the opponent to be on the T. Volleys taken more readily by aggressive players. Against an opponent 0.8 m off centre a professional now sends 4 in 5 to the other half (was 1 in 5) and volleys a third of rally shots (14 %); pro rallies 9 shots, 14 s. `node tools/tactics.mjs` measures it
 
 14 Dec 2026

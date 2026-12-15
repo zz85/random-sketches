@@ -24,6 +24,8 @@ if (q.has('dive')) opts.dive = q.get('dive') !== '0';
 opts.control = opts.control === 'turn' ? 'turn' : 'live';
 if (q.has('trail')) opts.trail = q.get('trail');
 opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label';
+if (q.has('guide')) opts.guide = q.get('guide');
+opts.guide = ['learn', 'on', 'off'].includes(opts.guide) ? opts.guide : 'learn'; opts.guideN = +opts.guideN || 0;
 if (q.has('aimBy')) opts.aimBy = q.get('aimBy');
 if (q.has('timing')) opts.timing = q.get('timing');
 opts.timing = TIMING[opts.timing] ? opts.timing : 'assist'; opts.offset = clamp(Math.round(+opts.offset || 0), -150, 150);   // ms
@@ -118,7 +120,7 @@ function handle() {
     } else if (e.type === 'game') { score(); call(`Game to ${who(e.winner)}`, `Games ${e.games[0]} – ${e.games[1]}`, 3); } else if (e.type === 'serve-ready') {
       score();
       const G = TOUCH[opts.swipe], lc = (t) => t[0].toLowerCase() + t.slice(1);
-      if (!demo && e.server === 0) hint(sw() ? `Your serve: ${lc(G.drive)}${mouse} for a hard one, ${lc(G.lob)} for a lob${e.choose ? ` · ${coarse ? 'tap' : 'click'} the other box to serve from it` : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
+      if (!demo && e.server === 0) hint(sw() ? `Your serve: ${lc(G.drive)}${mouse} for a hard one, ${lc(G.lob)} for a lob${e.choose ? ` · ${coarse ? 'tap' : 'click'} the other box to serve from it` : ''}${guideOn() ? ` · hold ${coarse ? 'a finger' : 'the mouse button'} down to see every swipe` : ''}` : `Your serve: S hard, A lob${e.choose ? ' · ← → to change box' : ''}`, 60);
       else if (!demo && firstRally && e.server === 1) hint(mineT() ? (sw() ? `${G.drive}${mouse} to drive, ${lc(G.lob)} to lob: you swing as you let go, so finish it as the ring closes on the ball` : 'Hold S and let go as the ring closes on the ball: you swing as you let go') : sw() ? `${G.drive}${mouse} to drive, ${lc(G.lob)} to lob, as the ring on the ball turns green` : 'Hold S, let go as the ring on the ball turns green', 12);
       firstRally = false;
     } else if (e.type === 'match') {
@@ -313,6 +315,7 @@ function drawTrail(dt) {
   const dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
   if (trailCv.width !== w || trailCv.height !== h) { trailCv.width = w; trailCv.height = h; }
   tg.setTransform(dpr, 0, 0, dpr, 0, 0); tg.clearRect(0, 0, innerWidth, innerHeight);
+  drawGuide();
   if (!trail || opts.trail === 'off') return;
   if (!down && (trail.fade -= dt) <= 0) { trail = null; return; }
   // A soft blob along the finger's path, a narrow tail swelling to a round head where it is (or came up),
@@ -343,14 +346,78 @@ function drawTrail(dt) {
   tg.globalAlpha = 1;
 }
 const swipeMode = () => !aim && !live && !demo;
+
+// ---- the swipe guide: a radial menu round the finger as it goes down, of what each way of swiping plays ----
+// It is read off readSwipe itself, so it is right for every profile: each direction sampled at a short length
+// (the inner disc) and a long one (the ring), at a middling speed, and again slow and fast where speed changes the shot.
+export const GUIDE_LEARN = 40;                       // While learning: shown until this many swipes have been played
+const guideMap = new Map();
+function swipeGuide(profile, serve) {
+  const key = `${profile}:${serve}`;
+  if (guideMap.has(key)) return guideMap.get(key);
+  const size = 1, as = (sw, side = true) => sw && (serve ? (sw.kind === 'drive' || sw.kind === 'kill' ? 'serve-hard' : 'serve-lob') : sw.kind) + (serve || sw.kind === 'boast' || !side ? '' : sw.side);
+  const read = (deg, len, speed, side) => { const a = deg * Math.PI / 180; return as(readSwipe(Math.sin(a) * len, -Math.cos(a) * len, len / speed, size, profile), side); };
+  const ring = (len, alt, side = true) => {   // the inner disc is too small to split by side: it is named by stroke alone
+    const out = [];
+    for (let d = 0; d < 360; d += 2) {
+      const k = read(d, len, 2, side), slow = alt ? read(d, len, 0.8, side) : k, fast = alt ? read(d, len, 5, side) : k, id = `${k}|${slow}|${fast}`, last = out[out.length - 1];
+      if (last && last.id === id) last.a1 = d + 2; else out.push({ id, k, slow, fast, a0: d, a1: d + 2 });
+    }
+    if (out.length > 1 && out[0].id === out[out.length - 1].id) { const l = out.pop(); out[0].a0 = l.a0 - 360; }
+    return out;
+  };
+  const g = { inner: ring(0.09, false, false), outer: ring(0.3, true) };
+  guideMap.set(key, g);
+  return g;
+}
+const GNAME = { drive: 'Drive', drop: 'Drop', lob: 'Lob', boast: 'Boast', kill: 'Kill', 'serve-hard': 'Hard serve', 'serve-lob': 'Lob serve' };
+const ARROW = { L: '◀ ', R: ' ▶', S: '' };
+const kindOf = (k) => k.replace(/[LRS]$/, ''), sideOf = (k) => (/[LRS]$/.test(k) ? k.slice(-1) : '');
+const gLabel = (k) => { const kd = kindOf(k), sd = sideOf(k); return sd === 'L' ? `${ARROW.L}${GNAME[kd]}` : sd === 'R' ? `${GNAME[kd]}${ARROW.R}` : GNAME[kd]; };
+const guideOn = () => opts.guide === 'on' || (opts.guide === 'learn' && opts.guideN < GUIDE_LEARN);
+// is a swipe now one that plays a shot? Your serve, or the ball on its way to you, in Live
+const swipeDue = () => playing() && opts.control === 'live' && opts.input === 'swipe' && (game.phase === 'serve' ? game.match.server === 0 : game.phase === 'rally' && game.rally.striker === 1);
+function drawGuide() {
+  if (!down || !down.guide || !swipeMode()) return;
+  const since = (performance.now() - down.t) / 1000, a = Math.min(1, Math.max(0, (since - 0.04) / 0.12));      // a quick flick is over before it shows
+  if (a <= 0) return;
+  const serve = game.phase === 'serve', G = swipeGuide(opts.swipe, serve), size = Math.min(innerWidth, innerHeight);
+  const r0 = 0.15 * size, r1 = r0 + Math.max(78, 0.24 * size), cx = down.x, cy = down.y;
+  const now = trailRead(down.lx ?? cx, down.ly ?? cy), cur = now && (serve ? (now.kind === 'drive' || now.kind === 'kill' ? 'serve-hard' : 'serve-lob') : now.kind + (now.kind === 'boast' ? '' : now.side));
+  const lenNow = Math.hypot((down.lx ?? cx) - cx, (down.ly ?? cy) - cy) / size;
+  const rad = (d) => (d - 90) * Math.PI / 180;               // 0 degrees is up the screen
+  tg.save(); tg.globalAlpha = a;
+  tg.fillStyle = 'rgba(10,12,16,0.5)'; tg.beginPath(); tg.arc(cx, cy, r1 + 4, 0, 7); tg.fill();
+  const sector = (s, ri, ro, inner) => {
+    const kd = kindOf(s.k), col = KIND_COL[kd] || '#fff', c = cur && inner && !cur.startsWith('serve') ? cur.replace(/[LRS]$/, '') : cur, on = c && ((inner && lenNow < 0.15) || (!inner && lenNow >= 0.15)) && (c === s.k || c === s.fast || c === s.slow);
+    tg.beginPath();
+    if (s.a1 - s.a0 >= 360) { tg.arc(cx, cy, ro, 0, 7); tg.moveTo(cx + ri, cy); tg.arc(cx, cy, ri, 0, 7, true); } else { tg.arc(cx, cy, ro, rad(s.a0), rad(s.a1)); tg.arc(cx, cy, ri, rad(s.a1), rad(s.a0), true); tg.closePath(); }
+    tg.fillStyle = col; tg.globalAlpha = a * (on ? 0.55 : 0.18); tg.fill();
+    tg.globalAlpha = a * 0.9; tg.strokeStyle = 'rgba(10,12,16,0.8)'; tg.lineWidth = 2; tg.stroke();
+    const span = s.a1 - s.a0, m = rad((s.a0 + s.a1) / 2), rm = (ri + ro) / 2, x = cx + Math.cos(m) * rm, y = cy + Math.sin(m) * rm;
+    if (span * Math.PI / 180 * rm < 34) return;               // no room for a label
+    tg.globalAlpha = a; tg.textAlign = 'center'; tg.textBaseline = 'middle';
+    tg.font = `${on ? 700 : 600} ${inner ? 12 : 14}px system-ui, sans-serif`; tg.fillStyle = on ? '#fff' : col;
+    const extra = [s.slow !== s.k && `slow: ${gLabel(s.slow).replace(/[◀▶] ?| ?[◀▶]/g, '')}`, s.fast !== s.k && `fast: ${gLabel(s.fast).replace(/[◀▶] ?| ?[◀▶]/g, '')}`].filter(Boolean);
+    tg.fillText(gLabel(s.k), x, y - (extra.length ? 8 : 0));
+    tg.font = '500 11px system-ui, sans-serif'; tg.fillStyle = on ? '#fff' : 'rgba(255,255,255,0.75)';
+    extra.forEach((t, i) => tg.fillText(t, x, y + 8 + 13 * i));
+  };
+  for (const s of G.outer) sector(s, r0, r1, false);
+  for (const s of G.inner) sector(s, 10, r0, true);
+  tg.globalAlpha = a; tg.textAlign = 'center'; tg.textBaseline = 'alphabetic'; tg.font = '500 12px system-ui, sans-serif'; tg.fillStyle = 'rgba(255,255,255,0.8)';
+  tg.fillText(serve ? 'Swipe to serve · tap the floor to change box' : 'Short in the middle, long out to the ring · faster is harder', cx, Math.min(innerHeight - 8, cy + r1 + 22));
+  tg.restore();
+}
 cv.addEventListener('pointermove', (e) => {
+  if (down && e.pointerId === down.id) { down.lx = e.clientX; down.ly = e.clientY; }
   if (down && trail && e.pointerId === down.id) {
     trail.pts.push([e.clientX, e.clientY]);
     const l = trailLabel(trailRead(e.clientX, e.clientY), game.phase === 'serve'); trail.label = l.text === 'Tap' ? '' : l.text; trail.col = l.col;
   }
   showAim(e.clientX, e.clientY);
 });
-cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; trail = swipeMode() ? { pts: [[e.clientX, e.clientY]], label: '', col: '#ffffff', fade: 0 } : null; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
+cv.addEventListener('pointerdown', (e) => { sound.wake(); showAim(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, guide: swipeMode() && guideOn() && swipeDue() }; trail = swipeMode() ? { pts: [[e.clientX, e.clientY]], label: '', col: '#ffffff', fade: 0 } : null; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } });
 cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
   const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - down.t) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
@@ -366,6 +433,7 @@ cv.addEventListener('pointerup', (e) => {
     const why = !s ? '' : serve && game.match.server !== 0 ? ' · not your serve' : !serve && game.rally.striker === 0 ? ' · wait for their shot' : '';
     trail.label = s ? l.text + why : ''; trail.col = why ? '#9aa0aa' : l.col; trail.fade = s ? 1.1 : 0.25;
   }
+  if (s && trail && swipeDue() && opts.guide === 'learn' && opts.guideN < GUIDE_LEARN) { opts.guideN++; save(); }
   if (s) return fire(s.kind, s.side, s.pace);
   // two taps close together: dive
   const now = performance.now(), twice = !!lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 70;
@@ -405,7 +473,7 @@ function syncMenu() {
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
   $('rowOffset').hidden = opts.timing === 'assist'; $('offV').textContent = `${opts.offset > 0 ? '+' : ''}${opts.offset} ms`;
   { const t = game && game.rec.summary(0).timing; $('offMine').disabled = !t || t.n < 8; $('offMine').title = t && t.n >= 8 ? `Your average over ${t.n} swings: ${Math.round(t.raw * 1000)} ms` : 'Needs 8 self-timed swings in this match'; }
-  $('rowSwipe').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
+  $('rowSwipe').hidden = !sw(); $('rowGuide').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
   $('touchHelp').innerHTML = [[G.drive, 'Drive. Faster is harder; lean it left or right to pick the side'], [G.drop, 'Drop'], [G.kill, 'Kill (needs a ball that sits up)'], [G.lob, 'Lob'],
@@ -426,6 +494,7 @@ for (const seg of document.querySelectorAll('.seg')) seg.addEventListener('click
   if (!demo && (k === 'assist' || k === 'markers')) game.o.assist = opts.assist;   // these apply at once, as does the swipe; the rest at the next match
   if (k === 'swipe' || k === 'input') hint('', 0);
   if (k === 'trail') trail = null;
+  if (k === 'guide' && v === 'learn') opts.guideN = 0;       // learning again: the guide comes back
   if (k === 'racket') view.racket = opts.racket;
   if (k === 'dive' && !demo) game.o.autoDive = opts.dive;
   if ((k === 'timing' || k === 'control') && !demo) game.o.timing = timingNow();
@@ -543,6 +612,6 @@ if ('serviceWorker' in navigator && !held && !q.has('nosw')) navigator.serviceWo
 
 // for the smoke test and the console
 window.__squash = {
-  get game() { return game; }, get aim() { return aim; }, get live() { return live; }, get trail() { return trail; }, view, opts, sound, start, readSwipe, TOUCH, targetIntent,
+  get game() { return game; }, get aim() { return aim; }, get live() { return live; }, get trail() { return trail; }, get guide() { return !!(down && down.guide); }, swipeGuide, view, opts, sound, start, readSwipe, TOUCH, targetIntent,
   step(n = 1, draw = true) { for (let i = 0; i < n && game.phase !== 'over'; i++) { if (!tick()) break; } if (draw) { view.render(game, n * DT, { markers: opts.markers && !demo }); hud(n * DT); } return game.t; },
 };

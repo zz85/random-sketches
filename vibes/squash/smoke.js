@@ -256,6 +256,18 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     const lp = await ev(`__squash.live && __squash.live.pull`);
     await ptr('pointerup', 600, 520);
     check('pull back and let go: that is the swing', lp > 0.15 && await ev(`!__squash.live`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 3, 1) && await ev(`__squash.game.last && __squash.game.last.player === 0`), await ev(`JSON.stringify(__squash.game.last)`));
+    // ---- the swipe guide: a radial menu as the finger goes down ----
+    await open('play&server=1&opp=club&guide=on');
+    await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan && g.players[0].plan.t - g.t > 0.4`, 240 * 20, 1);
+    await ptr('pointerdown', 640, 500); await sleep(250); await ptr('pointermove', 690, 400);
+    const gd = await ev(`(() => { const S = __squash, G = S.swipeGuide('classic', false), lab = (r) => r.map((s) => s.k + (s.fast !== s.k ? '/' + s.fast : '')).join(' '); S.step(1); const c = document.getElementById('trail'), x = c.getContext('2d').getImageData(Math.round(640 * c.width / innerWidth), Math.round(560 * c.height / innerHeight), 1, 1).data; return { on: S.guide, outer: lab(G.outer), inner: lab(G.inner), px: x[3] }; })()`);
+    check('holding a finger down shows the swipe guide, read off the swipes themselves', gd.on && gd.px > 0 && /driveS\/killS/.test(gd.outer) && /lobS/.test(gd.outer) && /boast/.test(gd.outer) && /drop/.test(gd.inner), JSON.stringify(gd));
+    await ptr('pointerup', 690, 400);
+    check('a High-low guide has slow swipes up as lobs and down as kills', await ev(`(() => { const o = __squash.swipeGuide('highlow', false).outer; return o.some((s) => s.k === 'driveS' && s.slow === 'lobS') && o.some((s) => s.k === 'killS'); })()`));
+    await open('play&server=1&opp=club&guide=off');
+    await until(`g.phase === 'rally' && g.rally.striker === 1`, 240 * 20, 1);
+    await ptr('pointerdown', 640, 500); const off = await ev(`__squash.guide`); await ptr('pointerup', 640, 500);
+    check('Swipe guide › Off: none', off === false);
     // ---- timing it yourself: the release is the swing ----
     await open('play&server=1&opp=club&aimBy=sling&timing=mine');
     const ready = await until(`__squash.live && g.idealT(g.players[0]) != null && g.idealT(g.players[0]) - g.t > 0.55`, 240 * 20, 1);
