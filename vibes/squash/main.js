@@ -21,7 +21,9 @@ if (q.has('control')) opts.control = q.get('control');
 if (q.has('input')) opts.input = q.get('input');
 opts.input = opts.input === 'keys' ? 'keys' : 'swipe';      // what the hints and the help teach: swipes (touch or mouse) or the keyboard. Both work either way
 if (q.has('dive')) opts.dive = q.get('dive') !== '0';
-opts.control = opts.control === 'turn' ? 'turn' : 'live';
+opts.control = ['turn', 'pause'].includes(opts.control) ? opts.control : 'live';
+// Pause to aim: live play, but the game stops for this long as the ball arrives, for you to aim; then the shot shown is played
+const AIM_PAUSE = 2.5;
 if (q.has('trail')) opts.trail = q.get('trail');
 opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label';
 if (q.has('guide')) opts.guide = q.get('guide');
@@ -52,7 +54,7 @@ let game, demo = true, paused = false, hintT = 0, callT = 0, shotT = 0, firstRal
 const coarse = matchMedia('(pointer: coarse)').matches;
 // timing it yourself is for Live play: turn by turn stops for the shot, so there is nothing to time
 // Easy: a swing let go early waits for the ball, as Assisted did before the release picked the contact
-const timingNow = () => (opts.control === 'turn' ? 'assist' : opts.timing), mineT = () => !demo && !!TIMING[timingNow()];
+const timingNow = () => (opts.control !== 'live' ? 'assist' : opts.timing), mineT = () => !demo && !!TIMING[timingNow()];
 const picksNow = () => opts.control === 'live' && opts.timing === 'assist';
 const sw = () => opts.input === 'swipe', mouse = coarse ? '' : ' with the mouse';
 
@@ -156,6 +158,7 @@ let aim = null;
 function beginAim(timed) {
   if (aim) return;
   aim = { timed, key: '' }; charge = null; down = null;
+  if (opts.control === 'pause') aim.until = performance.now() + AIM_PAUSE * 1000;
   if (opts.aimBy === 'sling') { aim.def = sight(); return showAim(-1, -1); }
   hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
   if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y);
@@ -189,6 +192,7 @@ function showAim(x, y) {
   if (key === aim.key) return;
   aim.key = key;
   if (!k) return view.setPath(null);
+  aim.last = { k, pace };
   const pv = aim.pv = game.preview(0, targetIntent(k, pace), aim.timed);
   view.setPath(pv);
   hint(`${pv.name}${pv.good ? '' : ` · would be ${pv.call.toLowerCase()}`}${pace === undefined ? '' : ` · ${Math.round(pace * 100)} % weight`} · ${pace === undefined ? `${coarse ? 'let go' : 'click'} to play it` : down ? 'let go to play it' : `${coarse ? 'tap' : 'click'} to play it, or pull back to change it`}`, 600);
@@ -236,12 +240,20 @@ function targetIntent(k, pace) {
 }
 // is it time to stop for a target nobody swung for?
 function turnDue() {
-  if (demo || opts.control !== 'turn' || game.phase !== 'rally' || game.rally.striker !== 1) return false;
+  if (demo || opts.control === 'live' || game.phase !== 'rally' || game.rally.striker !== 1) return false;
   const p = game.players[0];
   return !p.queued && !!p.plan && (game.t >= p.plan.t - 0.03 || p.plan.late) && game.canHit(p);
 }
 // one step of the game, unless it is waiting for a target
+// Live, pause to aim: once the time is up (and no finger is pulling), the shot the sights show is played
+function aimTimeUp() {
+  if (!aim || !aim.until || down || paused || performance.now() < aim.until) return false;
+  const t = aim.last || aim.def || sight();
+  finishAim(targetIntent(t.k, t.pace));
+  return true;
+}
 function tick() {
+  aimTimeUp();
   if (aim || tutorialHeld()) return false;
   if (turnDue()) { beginAim(false); return false; }
   input(); game.step(); if (game.events.length) handle();
@@ -328,11 +340,22 @@ function drawPick() {
   tg.fillStyle = 'rgba(10,12,16,0.65)'; tg.beginPath(); tg.roundRect(x - 6, y - 13, tw + 12, 19, 9); tg.fill();
   tg.fillStyle = col; tg.textAlign = 'left'; tg.textBaseline = 'alphabetic'; tg.fillText(txt, x, y + 1);
 }
+// the time left to aim, in Live, pause to aim
+function drawAimClock() {
+  if (!aim || !aim.until) return;
+  const left = Math.max(0, (aim.until - performance.now()) / 1000), msg = down ? 'Aim · let go to play' : `Aim · ${left.toFixed(1)} s`;
+  tg.font = '700 14px system-ui, sans-serif'; tg.textAlign = 'center'; tg.textBaseline = 'alphabetic';
+  const tw = tg.measureText(msg).width, x = innerWidth / 2, y = Math.min(innerHeight * 0.2, 150);
+  tg.fillStyle = 'rgba(10,12,16,0.75)'; tg.beginPath(); tg.roundRect(x - tw / 2 - 12, y - 18, tw + 24, 28, 14); tg.fill();
+  tg.fillStyle = 'rgba(255,255,255,0.18)'; tg.fillRect(x - tw / 2 - 2, y + 4, tw + 4, 3);
+  tg.fillStyle = '#ffd84a'; tg.fillRect(x - tw / 2 - 2, y + 4, (tw + 4) * left / AIM_PAUSE, 3);
+  tg.fillText(msg, x, y + 1);
+}
 function drawTrail(dt) {
   const dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
   if (trailCv.width !== w || trailCv.height !== h) { trailCv.width = w; trailCv.height = h; }
   tg.setTransform(dpr, 0, 0, dpr, 0, 0); tg.clearRect(0, 0, innerWidth, innerHeight);
-  drawPick(); drawGuide();
+  drawPick(); drawGuide(); drawAimClock();
   if (!trail || opts.trail === 'off') return;
   if (!down && (trail.fade -= dt) <= 0) { trail = null; return; }
   // A soft blob along the finger's path, a narrow tail swelling to a round head where it is (or came up),
@@ -401,7 +424,7 @@ const tutorialHeld = () => !!(down && down.guide && (down.hold || (performance.n
 // a swipe's speed is timed from when the finger starts moving, so a pause to read the guide does not make it slow
 const swipeT0 = () => (down.mt ?? down.t);
 // is a swipe now one that plays a shot? Your serve, or the ball on its way to you, in Live
-const swipeDue = () => playing() && opts.control === 'live' && opts.input === 'swipe' && (game.phase === 'serve' ? game.match.server === 0 : game.phase === 'rally' && game.rally.striker === 1);
+const swipeDue = () => playing() && opts.control !== 'turn' && opts.input === 'swipe' && (game.phase === 'serve' ? game.match.server === 0 : game.phase === 'rally' && game.rally.striker === 1);
 function drawGuide() {
   if (!down || !down.guide || !swipeMode()) return;
   const since = (performance.now() - down.t) / 1000, a = down.hold ? 1 : Math.min(1, Math.max(0, (since - 0.04) / 0.12));      // a quick flick is over before it shows
@@ -543,6 +566,7 @@ $('offMine').addEventListener('click', () => { const t = game.rec.summary(0).tim
 function pause(on) {
   if (demo || game.phase === 'over') return;
   paused = on; charge = null; keys.clear();
+  if (aim && aim.until) { if (on) aim.left = aim.until - performance.now(); else if (aim.left != null) { aim.until = performance.now() + aim.left; aim.left = null; } }   // the aiming clock stops with the menu
   $('menu').classList.toggle('show', on);
   $('bResume').style.display = on ? '' : 'none'; $('bStats').style.display = on ? '' : 'none'; $('bPlay').textContent = 'New match';
 }

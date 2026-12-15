@@ -305,6 +305,12 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await open('play&server=1&opp=club&timing=easy');
     await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan`, 240 * 20, 1);
     check('Timing › Easy: an early swing waits for the ball', await ev(`(() => { const g = __squash.game; g.swing(0, { kind: 'drive', side: 'S', pace: 0.6 }); return !g.o.pick && !!g.players[0].queued && !g.stats.whiffs && g.pickNow(g.players[0]) === null; })()`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 3, 1));
+    // ---- Live, pause to aim: stops at the ball for a while, then plays the sights ----
+    await open('play&server=1&opp=club&control=pause');
+    const pa = await until(`__squash.aim && __squash.aim.until`, 240 * 20, 1);
+    const pa1 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(30); return { still: S.game.t === t, clock: S.aim.until - performance.now() }; })()`);
+    await ev(`(__squash.aim.until = performance.now() - 1, __squash.step(1))`);
+    check('Live, pause to aim: the game stops as the ball arrives, and plays the shot when the time is up', pa && pa1.still && pa1.clock > 1000 && pa1.clock <= 2500 && await ev(`!__squash.aim`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`), JSON.stringify(pa1));
     // ---- a manual dive on a touch screen ----
     await size(390, 844, true);
     await open('play&server=1&opp=club&dive=0');
