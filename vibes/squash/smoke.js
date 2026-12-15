@@ -318,6 +318,17 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('the ball arriving plays the shot shown', await until(`!__squash.aim`, 240 * 3, 1) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`));
     check('the crosshair turns Pause to aim off and on', await ev(`(() => { const b = document.getElementById('bAim'), o = __squash.opts; b.click(); const off = o.control === 'live' && b.classList.contains('off'); b.click(); return off && o.control === 'pause' && !b.classList.contains('off'); })()`));
     check('the stats count volleys and half volleys', await ev(`(() => { const s = __squash.game.rec.summary(0); return Number.isInteger(s.volleys) && Number.isInteger(s.halfVolleys); })()`));
+    // ---- every kind of ball from the sights: a reverse boast, a back-wall boast, and weight from a held point ----
+    await open('play&server=1&opp=club&control=turn');
+    await until(`__squash.aim`, 240 * 20, 1);
+    const kb = await ev(`(() => { const S = __squash, g = S.game, b = g.ball, near = b.x < 3.2 ? 'left' : 'right', far = near === 'left' ? 'right' : 'left';
+      const nm = (k) => { const pv = g.preview(0, S.targetIntent(k), false); return pv.name + (pv.good ? '' : ' (bad)'); };
+      return { near: nm({ s: near, x: 0, y: 6, z: 1 }), far: nm({ s: far, x: 0, y: 6, z: 1 }), back: nm({ s: 'floor', x: 2, y: 9.3, z: 0 }), hi: S.targetIntent({ s: near, x: 0, y: 6, z: 2 }).boastZ > S.targetIntent({ s: near, x: 0, y: 6, z: 0.4 }).boastZ }; })()`);
+    check('the sights play a boast, a reverse boast off the far wall, and a back-wall boast off the floor behind', /^(Volley )?boast/i.test(kb.near) && /reverse boast/i.test(kb.far) && /Back-wall boast/.test(kb.back) && kb.hi, JSON.stringify(kb));
+    await ptr('pointerdown', 640, 300); await sleep(900); await ptr('pointermove', 641, 300);
+    const hp = await ev(`__squash.aim && __squash.aim.pull`);
+    await ptr('pointerup', 641, 300);
+    check('pointing: holding builds the weight, and the bar shows it', hp > 0.5, String(hp));
     // ---- a manual dive on a touch screen ----
     await size(390, 844, true);
     await open('play&server=1&opp=club&dive=0');

@@ -24,7 +24,7 @@ const _b = makeBall(), _ev = [];
 // { ok, wall: {x, z}, land: {x, y}, first: first surface met, side: side wall met before the front, bad: reason }.
 export function trace(p0, a, b, speed, cut, tin, toLand = true) {
   launch(p0, a, b, speed, cut, _b);
-  const r = { ok: false, wall: null, land: null, first: null, side: null, bad: null, t: 0, tWall: 0 };
+  const r = { ok: false, wall: null, land: null, first: null, side: null, back: false, bad: null, t: 0, tWall: 0 };
   for (let i = 0; i < 1400; i++) {
     _ev.length = 0;
     stepBall(_b, DT, _ev);
@@ -42,7 +42,7 @@ export function trace(p0, a, b, speed, cut, tin, toLand = true) {
           if (e.z > FRONT_OUT - 0.02) { r.bad = 'out'; return r; }
           if (!toLand) { r.ok = true; return r; }
         }
-      } else if (e.s === 'back') { if (e.z > BACK_OUT - 0.02) { r.bad = 'out'; return r; } } else {
+      } else if (e.s === 'back') { if (e.z > BACK_OUT - 0.02) { r.bad = 'out'; return r; } if (!r.wall) r.back = true; } else {
         if (e.z > sideOut(e.y) - 0.02) { r.bad = 'out'; return r; }
         if (!r.wall && !r.side) r.side = e.s;
       }
@@ -130,6 +130,22 @@ function solveWall(p0, spec, tin) {
   const { speed, cut = 0, via } = spec;
   const tx = spec.wall.x, tz = spec.wall.z;
   let a0, d;
+  if (via === 'back') {
+    // a back-wall boast: struck backwards and up into the back wall, which sends it the length of the court to the
+    // front. Scanned over both angles for the nearest arrival, then Newton
+    const ok = (tr) => tr.wall && tr.back && tr.bad !== 'floor' && tr.bad !== 'out';
+    let best = null;
+    for (let da = -40; da <= 40; da += 5) for (let deg = 0; deg <= 60; deg += 4) {
+      const a = Math.PI + da * D2R, b = deg * D2R, tr = trace(p0, a, b, speed, cut, tin, false);
+      if (!ok(tr)) continue;
+      const e = Math.hypot(tr.wall.x - tx, tr.wall.z - tz);
+      if (!best || e < best.e) best = { a, b, e };
+    }
+    if (!best) return { a: Math.PI, b: 0.5, speed, cut, wall: null, land: null, ok: false, err: Infinity };
+    const res = newton(p0, best.a, best.b, speed, cut, tin, false, (tr) => (ok(tr) ? [tr.wall.x - tx, tr.wall.z - tz] : null), 10);
+    const full = trace(p0, res.a, res.b, speed, cut, tin, true);
+    return { a: res.a, b: res.b, speed, cut, wall: full.wall, land: full.land, ok: full.ok && full.back, err: res.err };
+  }
   if (via) {
     // a boast: scan the angle into the side wall for where the ball arrives on the front wall
     const sx = via === 'left' ? 0 : W, sgn = via === 'left' ? -1 : 1;
@@ -172,6 +188,8 @@ export function stroke(kind, side, pace, p0) {
       const far = side === 'L' ? W - 1.3 : 1.3;
       return { kind, speed: 19 + 9 * p, cut: 0.05, wall: { x: far, z: 0.78 + 0.25 * (1 - p) }, via: side === 'L' ? 'left' : 'right', margin: 0.2 };
     }
+    // up into the back wall, which sends it the length of the court to the front wall, to die short on `side`
+    case 'backwall': return { kind, speed: 28 + 12 * p, cut: 0, wall: { x: side === 'L' ? 2.0 : W - 2.0, z: 2.0 + 0.4 * (1 - p) }, via: 'back', margin: 0.3 };
     case 'serve-lob': return { kind, speed: 15 + 2.5 * p, cut: 0, arc: 'high', land: { x: sx(0.4), y: 8.0 + 0.5 * p }, margin: 0.5 };
     case 'serve-hard': return { kind, speed: 26 + 10 * p, cut: 0, arc: 'low', land: { x: sx(0.55), y: 7.0 + 0.8 * p }, margin: 0.5 };
     default: return { kind: 'drive', speed: 27 + 17 * p, cut: 0.03, arc: 'low', land: { x: sx(0.28), y: 6.5 + 1.1 * p }, margin: 0.3 };
@@ -188,11 +206,13 @@ export function tighten(spec, err) {
 }
 
 // Name a shot the way a commentator would.
-export function shotName(kind, contact, land, volley, half = false) {
+export function shotName(kind, contact, land, volley, half = false, via = null) {
   const cross = land && (land.x - W / 2) * (contact.x - W / 2) < 0;
   const v = volley ? 'Volley ' : half ? 'Half volley ' : '';
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
-  if (kind === 'boast') return volley ? 'Volley boast' : 'Boast';
+  if (kind === 'backwall') return 'Back-wall boast';
+  // a boast off the far side wall, which crosses the court first, is a reverse boast
+  if (kind === 'boast') { const rev = (via === 'left') === (contact.x > W / 2) && !!via; return `${volley ? 'Volley ' : ''}${rev ? 'reverse boast' : 'boast'}`.replace(/^./, (c) => c.toUpperCase()); }
   if (kind === 'serve-lob') return 'Lob serve';
   if (kind === 'serve-hard') return 'Hard serve';
   if (kind === 'drive') return cap(`${v}${cross ? 'cross-court' : volley || half ? 'drive' : 'straight drive'}`.toLowerCase());

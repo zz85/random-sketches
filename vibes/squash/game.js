@@ -441,6 +441,8 @@ export class Game {
     if (kind === 'kill' && c.z < 0.25) kind = 'drive';
     const spec = tighten(stroke(kind, side, intent.pace ?? 0.5, c), p.st.err);
     if (intent.wall && !spec.via) { spec.wall = { x: clamp(intent.wall.x, 0.15, W - 0.15), z: clamp(intent.wall.z, this.o.tin + 0.06, FRONT_OUT - 0.15) }; spec.via = null; spec.fixed = true; delete spec.land; }
+    // a boast aimed by the height on the side wall: the higher it is struck there, the higher it meets the front
+    if ((spec.via === 'left' || spec.via === 'right') && intent.boastZ != null) spec.wall.z = clamp(intent.boastZ, this.o.tin + 0.15, 2.6);
     if (spec.land) {
       if (intent.x != null) spec.land.x = clamp(intent.x, 0.2, W - 0.2);
       if (intent.depth != null) spec.land.y = clamp(intent.depth, 0.6, L - 0.6);
@@ -468,7 +470,7 @@ export class Game {
       }
       if (Math.hypot(ball.x - last[0], ball.y - last[1], ball.z - last[2]) >= 0.12) pts.push(last = [ball.x, ball.y, ball.z]);
     }
-    return { pts, wall, land, good: !(r.over && r.over.winner !== id), call: r.over ? r.over.call : null, kind: spec.kind, name: shotName(spec.kind, c, sol.land, ahead ? p.plan.volley : this.rally.floor === 0), from: c };
+    return { pts, wall, land, good: !(r.over && r.over.winner !== id), call: r.over ? r.over.call : null, kind: spec.kind, name: shotName(spec.kind, c, sol.land, ahead ? p.plan.volley : this.rally.floor === 0, false, spec.via), from: c };
   }
 
   // solve the launch for a stroke, spoiled by as much as the player was in trouble
@@ -511,7 +513,7 @@ export class Game {
     const Q = ['Perfect', 'Good', 'Loose', 'Scrambled'];
     let quality = serve ? '' : lam < 0.12 ? 'Perfect' : lam < 0.4 ? 'Good' : lam < 0.8 ? 'Loose' : 'Scrambled';
     if (quality && timing) quality = Q[Math.max(Q.indexOf(quality), Q.indexOf(timing.grade))];      // the worse of the position and the timing
-    this.last = { player: p.id, name: shotName(spec.kind, p0, sol.land, volley, half), kmh, half, quality, loose: lam, timed, stretch, target: sol.land, kind: spec.kind, timing: serve ? null : timing };
+    this.last = { player: p.id, name: shotName(spec.kind, p0, sol.land, volley, half, spec.via), kmh, half, quality, loose: lam, timed, stretch, target: sol.land, kind: spec.kind, timing: serve ? null : timing };
     this.emit({ type: 'hit', serve: !!serve, speed: v, x: p0.x, y: p0.y, z: p0.z, ...this.last });
   }
 

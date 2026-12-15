@@ -167,7 +167,7 @@ function beginAim(timed) {
   aim = { timed, key: '' }; charge = null; down = null;
   if (opts.control === 'pause') { aim.until = performance.now() + opts.aimTime * 1000; aim.span = opts.aimTime; aim.slow = slowAim() ? Math.min(1, SLOW_LEAD / opts.aimTime) : 0; }
   if (opts.aimBy === 'sling') { aim.def = sight(); return showAim(-1, -1); }
-  hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
+  hint(coarse ? 'Touch the front wall, the floor, a side wall for a boast (the far one, a reverse boast) or the floor behind you for a back-wall boast. Hold for more weight, let go to play' : `Point at the front wall, the floor, a side wall for a boast (the far one, a reverse boast) or the floor behind you for a back-wall boast, and click; hold for more weight${sw() ? '' : '. Or press S D A W E'}`, 600);
   if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y);
 }
 // Slingshot aiming (Angry Birds). The sights start on a straight drive at medium weight; a pull from anywhere moves
@@ -189,12 +189,18 @@ function sling(x, y) {
 function slingAim(x, y) { const t = sling(x, y); if (!t) return null; const k = view.pick(t.x, t.y); return k ? { k, pace: t.pace } : null; }
 // while aiming, the shot under the pointer is flown ahead and drawn
 let aimAt = null;
+// Pointing: a quick tap or click plays at medium weight; held, the weight builds from soft to full over a second
+function holdPace() {
+  if (!down || !aim || opts.aimBy !== 'point') return null;
+  const t = (performance.now() - (down.at ?? down.t)) / 1000;
+  return t < 0.2 ? null : 0.15 + 0.85 * Math.min(1, (t - 0.2) / 1);
+}
 function showAim(x, y) {
   if (x >= 0) aimAt = { x, y };
   if (live) return showLive(x, y);
   if (!aim) return;
-  const sl = opts.aimBy === 'sling' ? slingAim(x, y) || aim.def : null, k = opts.aimBy === 'sling' ? sl && sl.k : view.pick(x, y), pace = sl ? sl.pace : undefined;
-  aim.pull = sl ? sl.pace : null;
+  const sl = opts.aimBy === 'sling' ? slingAim(x, y) || aim.def : null, k = opts.aimBy === 'sling' ? sl && sl.k : view.pick(x, y), pace = sl ? sl.pace : holdPace() ?? undefined;
+  aim.pull = sl ? sl.pace : pace ?? null;
   const key = k ? `${k.s}:${Math.round(k.x * 25)}:${Math.round(k.y * 25)}:${Math.round(k.z * 25)}:${pace === undefined ? '' : Math.round(pace * 20)}` : '';
   if (key === aim.key) return;
   aim.key = key;
@@ -241,7 +247,11 @@ function finishAim(intent) {
 // should first bounce (near the front a drop), or a side wall for a boast
 function targetIntent(k, pace) {
   const pw = (d) => pace ?? d;
-  if (k.s === 'left' || k.s === 'right') return { kind: 'boast', side: k.s === 'left' ? 'L' : 'R', pace: pw(0.5) };
+  // a side wall: a boast off it (off the far one, a reverse boast), meeting the front wall higher the higher it is picked
+  if (k.s === 'left' || k.s === 'right') return { kind: 'boast', side: k.s === 'left' ? 'L' : 'R', pace: pw(0.5), boastZ: 0.55 + 0.45 * k.z };
+  // the floor behind where the ball will be played: a back-wall boast, to die short on that side
+  const pl = game.players[0].plan, cy = pl ? pl.c.y : game.ball.y;
+  if (k.s === 'floor' && k.y > Math.max(6.4, cy + 0.4)) return { kind: 'backwall', side: k.x < W / 2 ? 'L' : 'R', pace: pw(0.5) };
   if (k.s === 'front') return { kind: k.z > 2.7 ? 'lob' : k.z < opts.tin + 0.5 ? 'kill' : 'drive', side: k.x < W / 2 ? 'L' : 'R', pace: pw(0.6), wall: { x: k.x, z: k.z } };
   return { kind: k.y < 3.2 ? 'drop' : 'drive', side: k.x < W / 2 ? 'L' : 'R', pace: pw(0.6), x: k.x, depth: k.y };
 }
@@ -259,9 +269,10 @@ function slowArrived() {
   if (down) return true;
   const t = aim.last || aim.def || sight(); finishAim(targetIntent(t.k, t.pace)); return false;
 }
-// the slow sights follow the ball, the player and the camera
+// the slow sights follow the ball, the player and the camera; a held point builds its weight
 let slowT = 0;
 function followSlow(dt) {
+  if (aim && !aim.slow && down && opts.aimBy === 'point' && aimAt) showAim(aimAt.x, aimAt.y);
   if (!aim || !aim.slow || (slowT += dt) < 0.1) return;
   slowT = 0;
   if (opts.aimBy === 'sling') { if (!down) aim.def = sight(); aim.key = ''; showAim(aimAt && down ? aimAt.x : -1, aimAt && down ? aimAt.y : -1); } else if (aimAt) { aim.key = ''; showAim(aimAt.x, aimAt.y); }
@@ -500,12 +511,13 @@ cv.addEventListener('pointerup', (e) => {
   if (!down || e.pointerId !== down.id) return;
   const s = readSwipe(e.clientX - down.x, e.clientY - down.y, (performance.now() - swipeT0()) / 1000, Math.min(innerWidth, innerHeight), opts.swipe);
   const sl = (aim || live) && opts.aimBy === 'sling' ? slingAim(e.clientX, e.clientY) : null;
+  const holdPace0 = holdPace();
   const helped = tutorialHeld();        // swiped with the game held for the guide: the contact is chosen for you
   down = null;
   if (live) { const t = sl || live.def; live = null; view.setPath(null); hint('', 0); if (t && playing()) game.swing(0, targetIntent(t.k, t.pace)); return; }
   if (aim && opts.aimBy === 'sling') { if (aim) aim.pull = null; const t = sl || aim.def; if (t && playing()) finishAim(targetIntent(t.k, t.pace)); return; }
   if (!playing()) return;
-  if (aim) { const k = view.pick(e.clientX, e.clientY); if (k) finishAim(targetIntent(k)); return; }
+  if (aim) { const k = view.pick(e.clientX, e.clientY); if (k) finishAim(targetIntent(k, holdPace0 ?? undefined)); return; }
   if (trail) {                                       // what the swipe did, left on the trail for a moment
     trail.pts.push([e.clientX, e.clientY]);
     const serve = game.phase === 'serve', l = trailLabel(s, serve);
