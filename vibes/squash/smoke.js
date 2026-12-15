@@ -110,7 +110,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await ev(`document.getElementById('bStats').click()`);
     const inked = (id) => `(() => { const c = document.getElementById('${id}'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, seen = new Set(); for (let i = 0; i < d.length; i += 4 * 97) seen.add((d[i] >> 4) + ',' + (d[i + 1] >> 4) + ',' + (d[i + 2] >> 4)); return c.width > 100 && c.height > 100 ? seen.size : 0; })()`;
     const st = await ev(`(() => { const S = __squash, r = S.game.rec, t = document.getElementById('stNums'); return { open: document.getElementById('stats').classList.contains('show'), wall: r.wall.length, ends: r.ends.length, rallies: S.game.stats.rallies, rows: t.rows.length, won: t.rows[1].cells[1].textContent, pts: S.game.match.history[0][0], head: t.rows[0].textContent, t: t.rows[9].textContent, ink: [${['stWall', 'stCov0', 'stCov1', 'stEnd0', 'stEnd1'].map(inked).join(', ')}] }; })()`);
-    check('Stats shows the match: front-wall contacts, coverage, where rallies ended, and the numbers', st.open && st.wall > 20 && st.ends === st.rallies && st.rows === 12 && +st.won === st.pts && /rallies/.test(st.head) && /\d+ %/.test(st.t) && st.ink[0] > 4 && st.ink[1] > 4 && st.ink[2] > 4 && st.ink[4] > 3, JSON.stringify(st));
+    check('Stats shows the match: front-wall contacts, coverage, where rallies ended, and the numbers', st.open && st.wall > 20 && st.ends === st.rallies && st.rows === 13 && +st.won === st.pts && /rallies/.test(st.head) && /\d+ %/.test(st.t) && st.ink[0] > 4 && st.ink[1] > 4 && st.ink[2] > 4 && st.ink[4] > 3, JSON.stringify(st));
     const stp = await ev(`(() => { const c = document.getElementById('stEnd1'), cap = () => document.getElementById('stE1').textContent, n = __squash.game.rec.ends.filter((e) => e.winner === 0).length, all = cap(); c.click(); const one = cap(); for (let i = 0; i < n; i++) c.click(); return { all, one, back: cap(), n, first: __squash.game.rec.ends.filter((e) => e.call === 'Not up' && e.first && e.first.pos && e.last.pos).length }; })()`);
     check('a rally lost shows three moments, and a tap on the floor steps through the rallies', stp.all === `· all ${stp.n}` && new RegExp(`^· 1 of ${stp.n}: `).test(stp.one) && stp.back === stp.all && stp.first > 3, JSON.stringify(stp));
     await shot('stats');
@@ -306,11 +306,18 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     await until(`g.phase === 'rally' && g.rally.striker === 1 && g.players[0].plan`, 240 * 20, 1);
     check('Timing › Easy: an early swing waits for the ball', await ev(`(() => { const g = __squash.game; g.swing(0, { kind: 'drive', side: 'S', pace: 0.6 }); return !g.o.pick && !!g.players[0].queued && !g.stats.whiffs && g.pickNow(g.players[0]) === null; })()`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 3, 1));
     // ---- Live, pause to aim: stops at the ball for a while, then plays the sights ----
-    await open('play&server=1&opp=club&control=pause');
+    await open('play&server=1&opp=club&control=pause&aimSlow=0');
     const pa = await until(`__squash.aim && __squash.aim.until`, 240 * 20, 1);
     const pa1 = await ev(`(() => { const S = __squash, t = S.game.t; S.step(30); return { still: S.game.t === t, clock: S.aim.until - performance.now() }; })()`);
     await ev(`(__squash.aim.until = performance.now() - 1, __squash.step(1))`);
     check('Live, pause to aim: the game stops as the ball arrives, and plays the shot when the time is up', pa && pa1.still && pa1.clock > 400 && pa1.clock <= 1000 && await ev(`!document.getElementById('rowAimTime').hidden`) && await ev(`!__squash.aim`) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`), JSON.stringify(pa1));
+    await open('play&server=1&opp=club&control=pause&aimSlow=1');
+    const sm = await until(`__squash.aim && __squash.aim.slow`, 240 * 20, 1);
+    const sm1 = await ev(`(() => { const S = __squash, t = S.game.t, f = S.aim.slow; S.step(12); return { moved: S.game.t > t, f, aim: !!S.aim }; })()`);
+    check('Aim with › Slow motion: the game slows and keeps going while you aim', sm && sm1.moved && sm1.f > 0.2 && sm1.f < 0.5, JSON.stringify(sm1));
+    check('the ball arriving plays the shot shown', await until(`!__squash.aim`, 240 * 3, 1) && await until(`g.rally.striker === 0 || g.phase !== 'rally'`, 240 * 2, 1) && await ev(`__squash.game.last.player === 0`));
+    check('the crosshair turns Pause to aim off and on', await ev(`(() => { const b = document.getElementById('bAim'), o = __squash.opts; b.click(); const off = o.control === 'live' && b.classList.contains('off'); b.click(); return off && o.control === 'pause' && !b.classList.contains('off'); })()`));
+    check('the stats count volleys and half volleys', await ev(`(() => { const s = __squash.game.rec.summary(0); return Number.isInteger(s.volleys) && Number.isInteger(s.halfVolleys); })()`));
     // ---- a manual dive on a touch screen ----
     await size(390, 844, true);
     await open('play&server=1&opp=club&dive=0');

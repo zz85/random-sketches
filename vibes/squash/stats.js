@@ -11,6 +11,7 @@ export class Recorder {
     this.ends = [];            // one a rally, see event()
     this.heat = [new Float32Array(NX * NY), new Float32Array(NX * NY)];      // seconds in each 40 cm cell, in rallies
     this.timing = [[], []];     // { err, raw, grade | 'Miss' }: each self-timed swing, error in seconds, - early
+    this.volleys = [0, 0]; this.halves = [0, 0];
     this.secs = 0; this.nearT = [0, 0]; this.dist = [0, 0]; this.shots = [{}, {}];
     this.last = null; this.waiting = false; this.first = null; this.prev = null;
   }
@@ -30,6 +31,7 @@ export class Recorder {
     if (e.type === 'hit') {
       this.last = { player: e.player, kind: e.kind, name: e.name, x: e.x, y: e.y, z: e.z, serve: e.serve, pos: g.players.map((p) => [p.x, p.y]) };
       this.shots[e.player][e.kind] = (this.shots[e.player][e.kind] || 0) + 1;
+      if (!e.serve) { if (/^Volley/.test(e.name)) this.volleys[e.player]++; else if (e.half) this.halves[e.player]++; }
       this.waiting = true; this.first = null;
       if (e.serve) this.prev = null;
     } else if (e.type === 'bounce' && !e.dead && this.last) {
@@ -57,6 +59,7 @@ export class Recorder {
       onT: this.secs ? this.nearT[id] / this.secs : 0, ran: this.dist[id], secs: this.secs,
       wallN: wall.length, wallHeight: wall.length ? wall.reduce((a, q) => a + q.z, 0) / wall.length : 0, wallLow: wall.length ? n(wall, (q) => q.z < SERVICE) / wall.length : 0,
       // when beaten by a ball that bounced twice: how far away the player was from where it died
+      volleys: this.volleys[id], halfVolleys: this.halves[id],
       timing: timingOf(this.timing[id]),
       beatenBy: lostUp.length ? lostUp.reduce((a, e) => a + Math.hypot(e.pos[id][0] - e.at.x, e.pos[id][1] - e.at.y), 0) / lostUp.length : 0,
     };

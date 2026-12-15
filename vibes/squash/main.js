@@ -26,6 +26,11 @@ opts.control = ['turn', 'pause'].includes(opts.control) ? opts.control : 'live';
 export const AIM_TIMES = [0.6, 1, 1.5, 2.5];
 if (q.has('aimTime')) opts.aimTime = +q.get('aimTime');
 opts.aimTime = AIM_TIMES.includes(+opts.aimTime) ? +opts.aimTime : 1;       // Options › Aim time, 1 s unless chosen
+// Aim with › Slow motion: the game runs on slowly while you aim, from this long (game time) before the ball arrives,
+// slowed so that this takes the aim time; the shot shown is played if the ball gets there first
+if (q.has('aimSlow')) opts.aimSlow = q.get('aimSlow') !== '0';
+opts.aimSlow = opts.aimSlow !== false; const SLOW_LEAD = 0.35;      // slow motion unless a stop was chosen
+const slowAim = () => opts.control === 'pause' && opts.aimSlow;
 if (q.has('trail')) opts.trail = q.get('trail');
 opts.trail = ['label', 'line', 'off'].includes(opts.trail) ? opts.trail : 'label';
 if (q.has('guide')) opts.guide = q.get('guide');
@@ -160,7 +165,7 @@ let aim = null;
 function beginAim(timed) {
   if (aim) return;
   aim = { timed, key: '' }; charge = null; down = null;
-  if (opts.control === 'pause') aim.until = performance.now() + opts.aimTime * 1000; aim.span = opts.aimTime;
+  if (opts.control === 'pause') { aim.until = performance.now() + opts.aimTime * 1000; aim.span = opts.aimTime; aim.slow = slowAim() ? Math.min(1, SLOW_LEAD / opts.aimTime) : 0; }
   if (opts.aimBy === 'sling') { aim.def = sight(); return showAim(-1, -1); }
   hint(coarse ? 'Touch the front wall, the floor, or a side wall for a boast. Slide to aim, let go to play' : `Point at the front wall, the floor, or a side wall for a boast, and click${sw() ? '' : '. Or press S D A W E'}`, 600);
   if (!coarse && aimAt && opts.aimBy === 'point') showAim(aimAt.x, aimAt.y);
@@ -244,7 +249,22 @@ function targetIntent(k, pace) {
 function turnDue() {
   if (demo || opts.control === 'live' || game.phase !== 'rally' || game.rally.striker !== 1) return false;
   const p = game.players[0];
+  if (slowAim()) return !p.queued && !!p.plan && !p.plan.late && game.t >= p.plan.t - SLOW_LEAD && game.t < p.plan.t - 0.03;
   return !p.queued && !!p.plan && (game.t >= p.plan.t - 0.03 || p.plan.late) && game.canHit(p);
+}
+// in slow motion the ball reaches you while you aim: play the sights, or wait for a finger still pulling
+function slowArrived() {
+  const p = game.players[0];
+  if (!aim || !aim.slow || !(game.canHit(p) && (!p.plan || game.t >= p.plan.t - 0.03))) return false;
+  if (down) return true;
+  const t = aim.last || aim.def || sight(); finishAim(targetIntent(t.k, t.pace)); return false;
+}
+// the slow sights follow the ball, the player and the camera
+let slowT = 0;
+function followSlow(dt) {
+  if (!aim || !aim.slow || (slowT += dt) < 0.1) return;
+  slowT = 0;
+  if (opts.aimBy === 'sling') { if (!down) aim.def = sight(); aim.key = ''; showAim(aimAt && down ? aimAt.x : -1, aimAt && down ? aimAt.y : -1); } else if (aimAt) { aim.key = ''; showAim(aimAt.x, aimAt.y); }
 }
 // one step of the game, unless it is waiting for a target
 // Live, pause to aim: once the time is up (and no finger is pulling), the shot the sights show is played
@@ -256,8 +276,9 @@ function aimTimeUp() {
 }
 function tick() {
   aimTimeUp();
-  if (aim || tutorialHeld()) return false;
-  if (turnDue()) { beginAim(false); return false; }
+  if (slowArrived()) return false;
+  if ((aim && !aim.slow) || tutorialHeld()) return false;
+  if (!aim && turnDue()) { beginAim(false); return false; }
   input(); game.step(); if (game.events.length) handle();
   updateLive(1 / 240);
   return true;
@@ -273,6 +294,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyC') return $('bCam').click();
   if (e.code === 'KeyM') return $('bSnd').click();
   if (e.code === 'KeyG') return $('bTut').click();
+  if (e.code === 'KeyQ') return $('bAim').click();
   if (e.code === 'KeyT') { opts.markers = !opts.markers; save(); syncMenu(); return; }
   if (menu) return;
   if (e.code === 'KeyF') { if (playing()) game.askLet(0); return; }
@@ -345,7 +367,7 @@ function drawPick() {
 // the time left to aim, in Live, pause to aim
 function drawAimClock() {
   if (!aim || !aim.until) return;
-  const left = Math.max(0, (aim.until - performance.now()) / 1000), msg = down ? 'Aim · let go to play' : `Aim · ${left.toFixed(1)} s`;
+  const left = Math.max(0, (aim.until - performance.now()) / 1000), msg = down ? 'Aim · let go to play' : `Aim${aim.slow ? ' · slow motion' : ''} · ${left.toFixed(1)} s`;
   tg.font = '700 14px system-ui, sans-serif'; tg.textAlign = 'center'; tg.textBaseline = 'alphabetic';
   const tw = tg.measureText(msg).width, x = innerWidth / 2, y = Math.min(innerHeight * 0.2, 150);
   tg.fillStyle = 'rgba(10,12,16,0.75)'; tg.beginPath(); tg.roundRect(x - tw / 2 - 12, y - 18, tw + 24, 28, 14); tg.fill();
@@ -530,7 +552,8 @@ function syncMenu() {
   card.querySelector('.bars').innerHTML = Object.entries(bars(p)).map(([k, v]) => `<div>${k}<span><u style="width:${Math.round(v * 100)}%"></u></span></div>`).join('');
   $('rowOffset').hidden = !TIMING[opts.timing]; $('offV').textContent = `${opts.offset > 0 ? '+' : ''}${opts.offset} ms`;
   { const t = game && game.rec.summary(0).timing; $('offMine').disabled = !t || t.n < 8; $('offMine').title = t && t.n >= 8 ? `Your average over ${t.n} swings: ${Math.round(t.raw * 1000)} ms` : 'Needs 8 self-timed swings in this match'; }
-  $('rowAimTime').hidden = opts.control !== 'pause';
+  $('rowAimTime').hidden = opts.control !== 'pause'; $('rowAimSlow').hidden = opts.control !== 'pause';
+  $('bAim').classList.toggle('off', opts.control !== 'pause'); $('bAim').setAttribute('aria-pressed', opts.control === 'pause');
   $('rowSwipe').hidden = !sw(); $('rowGuide').hidden = !sw(); $('rowTutorial').hidden = !sw(); $('rowPull').hidden = opts.aimBy !== 'sling'; $('helpSwipe').hidden = !sw(); $('helpKeys').hidden = sw();
   const G = TOUCH[opts.swipe];
   $('swipeNote').textContent = G.note;
@@ -581,7 +604,7 @@ function drawStats() {
   const pc = (v) => `${Math.round(v * 100)} %`, row = (label, f) => `<tr><td>${label}</td><td>${f(S[0], 0)}</td><td>${f(S[1], 1)}</td></tr>`;
   $('stNums').innerHTML = `<tr><td>${S[0].rallies} rallies${S[0].lets ? `, ${S[0].lets} lets` : ''}</td><th style="color:${cols[0]}">${names[0]}</th><th style="color:${cols[1]}">${names[1]}</th></tr>`
     + row('Rallies won', (s) => s.won) + row('Winners', (s) => s.winners) + row('Errors: down, out, fault', (s) => s.errors) + row('Strokes and decisions won', (s) => s.strokesWon)
-    + row('Shots played', (s) => s.shots) + row('Drive · drop · lob · boast · kill', (s) => ['drive', 'drop', 'lob', 'boast', 'kill'].map((k) => s.kinds[k] || 0).join(' · '))
+    + row('Shots played', (s) => s.shots) + row('Volleys · half volleys', (s) => `${s.volleys} · ${s.halfVolleys}`) + row('Drive · drop · lob · boast · kill', (s) => ['drive', 'drop', 'lob', 'boast', 'kill'].map((k) => s.kinds[k] || 0).join(' · '))
     + (S[0].timing.n ? row('Timing: average · spread', (s) => (s.timing.n ? `${msOf(s.timing.mean)} · ±${Math.round(s.timing.sd * 1000)} ms` : '-'))
       + row('Timing: perfect · early · air shots', (s) => (s.timing.n ? `${s.timing.perfect} · ${pc(s.timing.early)} · ${s.timing.miss}` : '-')) : '')
     + row('Front wall: average height', (s) => (s.wallN ? `${s.wallHeight.toFixed(2)} m` : '-')) + row('Front wall: below the service line', (s) => (s.wallN ? pc(s.wallLow) : '-'))
@@ -615,6 +638,13 @@ addEventListener('resize', () => { if ($('stats').classList.contains('show')) dr
 $('bResume').addEventListener('click', () => pause(false));
 $('bMenu').addEventListener('click', () => { if (demo) $('menu').classList.toggle('show'); else pause(!paused); });
 $('bCam').addEventListener('click', () => { opts.cam = opts.cam === 'behind' ? 'high' : 'behind'; view.setCamera(opts.cam); save(); });
+// Pause to aim on and off from the corner, back to the control it came from
+$('bAim').addEventListener('click', () => {
+  const to = opts.control === 'pause' ? (opts.controlBack && opts.controlBack !== 'pause' ? opts.controlBack : 'live') : 'pause';
+  if (to === 'pause') opts.controlBack = opts.control;
+  document.querySelector(`.seg[data-k="control"] button[data-v="${to}"]`).click();
+  hint(to === 'pause' ? `Pause to aim on: leave the ball and the game ${opts.aimSlow ? 'slows' : 'stops'} for you to aim it` : `Pause to aim off: ${to === 'turn' ? 'turn by turn' : 'live'}`, 2.5);
+});
 // the tutorial on and off from the corner, mid-rally too
 $('bTut').addEventListener('click', () => { opts.tutorial = !opts.tutorial; save(); syncMenu(); hint(opts.tutorial ? `Tutorial on: press and hold to see every swipe, with the game paused` : 'Tutorial off', 2.5); });
 $('bSnd').addEventListener('click', () => { opts.sound = !opts.sound; sound.on = opts.sound; if (!opts.sound && window.speechSynthesis) speechSynthesis.cancel(); sound.wake(); save(); syncMenu(); });
@@ -660,7 +690,8 @@ let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (!paused && !held && game.phase !== 'over') advance(dt);
+  if (!paused && !held && game.phase !== 'over') advance(aim && aim.slow ? dt * aim.slow : dt);
+  followSlow(dt);
   view.render(game, dt, { markers: opts.markers && !demo });
   hud(dt);
 }
