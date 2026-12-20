@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["slatefs", "slatefs-web"]
+
+[workspace.dependencies]
+slatedb = { version = "0.18.1", default-features = false }
+object_store = { version = "0.14.2", default-features = false }
+bytes = "1"
+tokio = { version = "1.47", default-features = false, features = ["sync", "macros", "rt", "time"] }
+async-trait = "0.1"
+futures = "0.3"
+
+# Patched for wasm32; vendor.sh recreates them from crates.io and patches/.
+[patch.crates-io]
+slatedb = { path = "vendor/slatedb" }
+slatedb-common = { path = "vendor/slatedb-common" }
+# fail-parallel turns on tokio's test-util, whose clock reads std::time::Instant
+fail-parallel = { path = "vendor/fail-parallel" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

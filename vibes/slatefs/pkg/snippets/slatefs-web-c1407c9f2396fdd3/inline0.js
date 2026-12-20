@@ -1,0 +1,1 @@
+export function settle(p, cb) { p.then((v) => cb(true, v), (e) => cb(false, e)); }

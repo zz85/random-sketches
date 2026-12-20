@@ -1,0 +1,18 @@
+[package]
+name = "slatefs"
+version = "0.1.0"
+edition = "2021"
+description = "A POSIX-like file system on SlateDB"
+
+[dependencies]
+slatedb.workspace = true
+slatedb-common = "0.18.1"
+bytes.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+lru = "0.18"
+
+[dev-dependencies]
+object_store.workspace = true
+tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "time"] }
+rand = "0.10"

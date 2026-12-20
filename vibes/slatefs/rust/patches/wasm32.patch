@@ -1,0 +1,183 @@
+diff -ruN -x Cargo.lock -x '.cargo*' slatedb/Cargo.toml slatedb/Cargo.toml
+--- slatedb/Cargo.toml	2026-12-20 18:04:26.319845756 +0000
++++ slatedb/Cargo.toml	2026-12-20 18:12:08.030294650 +0000
+@@ -299,7 +299,6 @@
+     "sync",
+     "rt",
+     "rt-multi-thread",
+-    "signal",
+ ]
+ 
+ [dependencies.tokio-util]
+@@ -422,3 +421,7 @@
+     "cfg(slow)",
+     "cfg(tokio_unstable)",
+ ]
++
++# wasm32: a monotonic clock that exists in the browser (performance.now()).
++[target.'cfg(target_arch = "wasm32")'.dependencies.web-time]
++version = "1.1"
+diff -ruN -x Cargo.lock -x '.cargo*' slatedb/src/admin.rs slatedb/src/admin.rs
+--- slatedb/src/admin.rs	2026-12-20 18:04:26.319845756 +0000
++++ slatedb/src/admin.rs	2026-12-20 18:07:50.294462432 +0000
+@@ -933,6 +933,18 @@
+ /// | Env Variable | Doc | Required |
+ /// |--------------|-----|----------|
+ /// | LOCAL_PATH | The path to the local directory where all data will be stored | Yes |
++#[cfg(target_arch = "wasm32")]
++pub fn load_local() -> Result<Arc<dyn ObjectStore>, crate::Error> {
++    // object_store has no local file system on wasm32.
++    Err(SlateDBError::InvalidEnvironmentVariable {
++        key: "CLOUD_PROVIDER".to_string(),
++        value: Some("local".to_string()),
++    }
++    .into())
++}
++
++/// Loads a local object store instance.
++#[cfg(not(target_arch = "wasm32"))]
+ pub fn load_local() -> Result<Arc<dyn ObjectStore>, crate::Error> {
+     let local_path = get_env_variable("LOCAL_PATH")?;
+     let lfs =
+diff -ruN -x Cargo.lock -x '.cargo*' slatedb/src/clock.rs slatedb/src/clock.rs
+--- slatedb/src/clock.rs	2026-12-20 18:04:26.319845756 +0000
++++ slatedb/src/clock.rs	2026-12-20 18:12:08.030294650 +0000
+@@ -63,7 +63,7 @@
+                     Sleeping {}ms to potentially resolve skew before returning InvalidClockTick.",
+                     tick, last_tick, sync_millis
+                 );
+-                tokio::time::sleep(Duration::from_millis(sync_millis)).await;
++                self.delegate.sleep(Duration::from_millis(sync_millis)).await;
+                 self.enforce_monotonic(self.delegate.now().timestamp_millis())
+             }
+             result => result,
+diff -ruN -x Cargo.lock -x '.cargo*' slatedb/src/instrumented_object_store.rs slatedb/src/instrumented_object_store.rs
+--- slatedb/src/instrumented_object_store.rs	2026-12-20 18:04:26.329845983 +0000
++++ slatedb/src/instrumented_object_store.rs	2026-12-20 18:12:08.030294650 +0000
+@@ -28,7 +28,10 @@
+ 
+ use std::ops::Range;
+ use std::sync::Arc;
++#[cfg(not(target_arch = "wasm32"))]
+ use std::time::Instant;
++#[cfg(target_arch = "wasm32")]
++use web_time::Instant;
+ 
+ use async_trait::async_trait;
+ use bytes::Bytes;
+diff -ruN -x Cargo.lock -x '.cargo*' slatedb-common/src/clock.rs slatedb-common/src/clock.rs
+--- slatedb-common/src/clock.rs	2026-12-20 18:04:26.369846889 +0000
++++ slatedb-common/src/clock.rs	2026-12-20 18:12:08.030294650 +0000
+@@ -130,12 +130,14 @@
+ /// Note that, because we're using tokio::time::Instant, manipulating tokio's clock with
+ /// tokio::time::pause(), tokio::time::advance(), and so on will affect the
+ /// DefaultSystemClock's time as well.
++#[cfg(not(target_arch = "wasm32"))]
+ #[derive(Debug)]
+ pub struct DefaultSystemClock {
+     initial_ts: DateTime<Utc>,
+     initial_instant: tokio::time::Instant,
+ }
+ 
++#[cfg(not(target_arch = "wasm32"))]
+ impl DefaultSystemClock {
+     pub fn new() -> Self {
+         Self {
+@@ -145,12 +147,14 @@
+     }
+ }
+ 
++#[cfg(not(target_arch = "wasm32"))]
+ impl Default for DefaultSystemClock {
+     fn default() -> Self {
+         Self::new()
+     }
+ }
+ 
++#[cfg(not(target_arch = "wasm32"))]
+ impl SystemClock for DefaultSystemClock {
+     fn now(&self) -> DateTime<Utc> {
+         let elapsed = tokio::time::Instant::now().duration_since(self.initial_instant);
+@@ -167,6 +171,57 @@
+     }
+ 
+     fn ticker<'a>(&'a self, duration: Duration) -> SystemClockTicker<'a> {
++        SystemClockTicker::new(self, duration)
++    }
++}
++
++/// wasm32: tokio's timer needs `std::time::Instant`, which the browser target
++/// lacks, so the default clock reads the JS wall clock and sleeps through a hook
++/// that the embedder installs with [`set_wasm_sleep`] (a `setTimeout` timer).
++#[cfg(target_arch = "wasm32")]
++pub type WasmSleepFn =
++    fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
++
++#[cfg(target_arch = "wasm32")]
++static WASM_SLEEP: std::sync::OnceLock<WasmSleepFn> = std::sync::OnceLock::new();
++
++/// Installs the function [`DefaultSystemClock::sleep`] uses on wasm32. The first
++/// call wins.
++#[cfg(target_arch = "wasm32")]
++pub fn set_wasm_sleep(sleep: WasmSleepFn) {
++    let _ = WASM_SLEEP.set(sleep);
++}
++
++#[cfg(target_arch = "wasm32")]
++#[derive(Debug, Default)]
++pub struct DefaultSystemClock;
++
++#[cfg(target_arch = "wasm32")]
++impl DefaultSystemClock {
++    pub fn new() -> Self {
++        Self
++    }
++}
++
++#[cfg(target_arch = "wasm32")]
++impl SystemClock for DefaultSystemClock {
++    fn now(&self) -> DateTime<Utc> {
++        Utc::now()
++    }
++
++    #[cfg(feature = "test-util")]
++    fn advance<'a>(&'a self, _duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
++        unimplemented!("the wasm32 system clock cannot be advanced")
++    }
++
++    fn sleep<'a>(&'a self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
++        let sleep = WASM_SLEEP
++            .get()
++            .expect("slatedb_common::clock::set_wasm_sleep was not called");
++        sleep(duration)
++    }
++
++    fn ticker<'a>(&'a self, duration: Duration) -> SystemClockTicker<'a> {
+         SystemClockTicker::new(self, duration)
+     }
+ }
+diff -ruN -x Cargo.lock -x '.cargo*' slatedb-common/src/file_handle_cache.rs slatedb-common/src/file_handle_cache.rs
+--- slatedb-common/src/file_handle_cache.rs	2026-12-20 18:04:26.369846889 +0000
++++ slatedb-common/src/file_handle_cache.rs	2026-12-20 18:07:21.633813925 +0000
+@@ -147,6 +147,12 @@
+         }
+         Ok(())
+     }
++    // No local files on other targets (wasm32 in the browser).
++    #[cfg(not(any(unix, windows)))]
++    {
++        let _ = (file, buf, offset);
++        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
++    }
+ }
+ 
+ #[cfg(test)]
+diff -ruN -x Cargo.lock -x '.cargo*' fail-parallel/Cargo.toml fail-parallel/Cargo.toml
+--- fail-parallel/Cargo.toml	2026-12-20 18:40:33.528861729 +0000
++++ fail-parallel/Cargo.toml	2026-12-20 18:40:33.558862406 +0000
+@@ -72,5 +72,4 @@
+     "time",
+     "rt",
+     "macros",
+-    "test-util",
+ ]

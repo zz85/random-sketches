@@ -1,0 +1,4 @@
+# tokio_unstable lifts tokio's "only sync/macros/io-util/rt/time on wasm" guard, so
+# slatedb's fs-backed modules (never used in the browser) still compile.
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", "tokio_unstable", "--cfg", "getrandom_backend=\"wasm_js\""]

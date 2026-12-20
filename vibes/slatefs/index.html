@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SlateFS - a file system on SlateDB, in the browser</title>
+<meta name="description" content="SlateDB, an LSM tree on object storage, compiled to WebAssembly and running on the browser's Origin Private File System, with a POSIX-like file system built on top: explorer, shell, key browser and benchmarks.">
+<meta name="theme-color" content="#0f1115">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <div class="brand"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>SlateFS</div>
+  <nav id="tabs">
+    <button data-tab="files" class="on">Files</button>
+    <button data-tab="shell">Shell</button>
+    <button data-tab="db">Database</button>
+    <button data-tab="bench">Benchmarks</button>
+  </nav>
+  <label class="pick">Volume <select id="volume" title="Where the object store lives">
+    <option value="opfs">this browser (OPFS)</option>
+    <option value="memory">memory (gone on reload)</option>
+  </select></label>
+  <button id="syncBtn" title="Store buffered writes and wait until the object store has them">Sync</button>
+  <button id="resetBtn" title="Delete this volume and start with an empty one">Reset</button>
+  <span id="status" class="status">Starting...</span>
+</header>
+
+<main>
+  <section id="tab-files" class="tab">
+    <div class="toolbar">
+      <div id="crumbs" class="crumbs"></div>
+      <span class="grow"></span>
+      <button id="newDir">New folder</button>
+      <button id="newFile">New file</button>
+      <label class="btn">Upload files<input id="upFiles" type="file" multiple hidden></label>
+      <label class="btn">Upload folder<input id="upDir" type="file" webkitdirectory hidden></label>
+      <button id="sample" title="Write a small tree of example files">Sample data</button>
+    </div>
+    <div class="split">
+      <div class="panel list" id="drop">
+        <table id="entries">
+          <thead><tr><th>Name</th><th class="num">Size</th><th>Modified</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="empty" class="small pad" hidden>This folder is empty. Drop files or folders here, or press Sample data.</p>
+      </div>
+      <div class="panel view" id="view">
+        <p class="small pad">Pick a file to see it here.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-shell" class="tab" hidden>
+    <div class="panel term">
+      <pre id="termOut"></pre>
+      <form id="termForm"><span id="prompt">/ $</span><input id="termIn" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></form>
+    </div>
+  </section>
+
+  <section id="tab-db" class="tab" hidden>
+    <div class="cols">
+      <div class="panel">
+        <h3>LSM tree <span class="small" id="lsmNote"></span></h3>
+        <div id="lsm"></div>
+      </div>
+      <div class="panel">
+        <h3>Object store <span class="small" id="objNote"></span></h3>
+        <div id="objects"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Keys <span class="small">everything the file system stores is a key in SlateDB</span></h3>
+      <div class="toolbar">
+        <span id="prefixes" class="chips"></span>
+        <span class="grow"></span>
+        <label class="pick">Rows <select id="scanLimit"><option>50</option><option selected>200</option><option>1000</option></select></label>
+      </div>
+      <div class="scroll"><table id="keys"><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody></tbody></table></div>
+      <form id="kvForm" class="toolbar">
+        <span class="small">Scratch keys (prefix <code>x:</code>)</span>
+        <input id="kvKey" placeholder="key" size="16">
+        <input id="kvValue" placeholder="value" size="24">
+        <button name="put">Put</button><button name="get">Get</button><button name="del">Delete</button>
+        <span id="kvOut" class="small"></span>
+      </form>
+    </div>
+    <details class="panel"><summary>Metrics <span class="small">SlateDB's counters, the block cache, object store I/O</span></summary>
+      <div class="scroll"><table id="metrics"><tbody></tbody></table></div>
+    </details>
+  </section>
+
+  <section id="tab-bench" class="tab" hidden>
+    <div class="panel">
+      <div class="toolbar">
+        <button data-bench="small">Small files</button>
+        <button data-bench="large">Large file</button>
+        <button data-bench="kv">Key-value</button>
+        <span class="grow"></span>
+        <label class="pick">Files <select id="benchFiles"><option>1000</option><option selected>5000</option><option>20000</option></select></label>
+        <label class="pick">File size <select id="benchSize"><option value="1024" selected>1 KiB</option><option value="16384">16 KiB</option><option value="262144">256 KiB</option></select></label>
+        <label class="pick">Large file <select id="benchMb"><option>16</option><option selected>64</option><option>256</option></select> MiB</label>
+        <label class="pick"><input id="benchRaw" type="checkbox" checked> compare with plain OPFS files</label>
+      </div>
+      <p class="small">Both run in the worker that holds the database. Plain OPFS is one file per file through sync access handles, the fastest file API a browser has; it is the baseline, and for the large file the upper bound.</p>
+      <div class="scroll"><table id="benchOut"><thead><tr><th>Operation</th><th class="num">SlateFS</th><th class="num">rate</th><th class="num">plain OPFS</th><th class="num">rate</th><th class="num">SlateFS is</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<footer id="foot" class="small"></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,674 @@
+use bytes::Bytes;
+use object_store::memory::InMemory;
+use object_store::ObjectStore;
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
+use slatedb::Db;
+use slatedb_common::clock::DefaultSystemClock;
+use slatefs::*;
+use std::sync::Arc;
+
+async fn mount_on(store: Arc<dyn ObjectStore>, opts: Options) -> (Fs, Db) {
+    let db = Db::builder("db", store)
+        .with_merge_operator(Arc::new(ChunkMerge))
+        .build()
+        .await
+        .unwrap();
+    let fs = Fs::mount(db.clone(), Arc::new(DefaultSystemClock::new()), opts)
+        .await
+        .unwrap();
+    (fs, db)
+}
+
+async fn mount() -> (Fs, Db) {
+    mount_on(Arc::new(InMemory::new()), Options::default()).await
+}
+
+fn small_chunks() -> Options {
+    Options {
+        chunk_size: 1024,
+        inline_max: 100,
+        write_buffer: 8 * 1024,
+        ..Options::default()
+    }
+}
+
+fn pattern(len: usize, seed: u8) -> Bytes {
+    Bytes::from(
+        (0..len)
+            .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed))
+            .collect::<Vec<u8>>(),
+    )
+}
+
+async fn count_keys(db: &Db, prefix: u8) -> usize {
+    let mut it = db.scan(&[prefix][..]..&[prefix + 1][..]).await.unwrap();
+    let mut n = 0;
+    while it.next().await.unwrap().is_some() {
+        n += 1;
+    }
+    n
+}
+
+/// Compares bytes without printing them all when they differ.
+#[track_caller]
+fn same(got: &[u8], want: &[u8], what: &str) {
+    if got == want {
+        return;
+    }
+    let at = got
+        .iter()
+        .zip(want)
+        .position(|(a, b)| a != b)
+        .unwrap_or(got.len().min(want.len()));
+    panic!(
+        "{what}: lengths {} and {}, first difference at byte {at}",
+        got.len(),
+        want.len()
+    );
+}
+
+fn names(entries: &[(DirEntry, Stat)]) -> Vec<String> {
+    entries
+        .iter()
+        .map(|(e, _)| String::from_utf8(e.name.clone()).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn files_and_directories() {
+    let (fs, _db) = mount().await;
+    fs.mkdir_path("/docs", 0o755).await.unwrap();
+    fs.mkdir_all("/a/b/c", 0o755).await.unwrap();
+    fs.write_file("/docs/hello.txt", Bytes::from_static(b"hello"), 0o644)
+        .await
+        .unwrap();
+    assert_eq!(
+        &fs.read_file("/docs/hello.txt").await.unwrap()[..],
+        b"hello"
+    );
+    let st = fs.stat("/docs/hello.txt").await.unwrap();
+    assert_eq!(
+        (st.kind, st.size, st.nlink, st.mode),
+        (FileType::File, 5, 1, 0o644)
+    );
+    assert_eq!(fs.stat("/a/b").await.unwrap().nlink, 3);
+    assert_eq!(fs.stat("/").await.unwrap().nlink, 4);
+    assert_eq!(names(&fs.readdir_path("/").await.unwrap()), ["a", "docs"]);
+    assert_eq!(
+        names(&fs.readdir_path("/docs").await.unwrap()),
+        ["hello.txt"]
+    );
+
+    assert_eq!(fs.stat("/nope").await, Err(FsError::NotFound));
+    assert_eq!(fs.stat("/docs/hello.txt/x").await, Err(FsError::NotDir));
+    assert_eq!(
+        fs.mkdir_path("/docs", 0o755).await.map(|_| ()),
+        Err(FsError::Exists)
+    );
+    assert_eq!(fs.rmdir_path("/a").await, Err(FsError::NotEmpty));
+    assert_eq!(fs.unlink_path("/a").await, Err(FsError::IsDir));
+    assert_eq!(fs.rmdir_path("/docs/hello.txt").await, Err(FsError::NotDir));
+    assert_eq!(fs.read_file("/docs").await.map(|_| ()), Err(FsError::IsDir));
+    assert!(matches!(
+        fs.mkdir_path("/", 0o755).await,
+        Err(FsError::Invalid(_))
+    ));
+
+    // overwrite, then remove
+    fs.write_file("/docs/hello.txt", Bytes::from_static(b"bye"), 0o644)
+        .await
+        .unwrap();
+    assert_eq!(&fs.read_file("/docs/hello.txt").await.unwrap()[..], b"bye");
+    fs.unlink_path("/docs/hello.txt").await.unwrap();
+    assert_eq!(fs.stat("/docs/hello.txt").await, Err(FsError::NotFound));
+    fs.rmdir_path("/docs").await.unwrap();
+    fs.remove_all("/a").await.unwrap();
+    assert!(fs.readdir_path("/").await.unwrap().is_empty());
+    assert_eq!(fs.stat("/").await.unwrap().nlink, 2);
+    assert_eq!(fs.statfs().inodes, 1);
+}
+
+#[tokio::test]
+async fn inline_and_chunked_sizes() {
+    let (fs, db) = mount_on(Arc::new(InMemory::new()), small_chunks()).await;
+    for (i, len) in [
+        0usize, 1, 99, 100, 101, 1023, 1024, 1025, 2048, 5000, 20_000,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = format!("/f{len}");
+        let data = pattern(len, i as u8);
+        fs.write_file(&path, data.clone(), 0o644).await.unwrap();
+        same(
+            &fs.read_file(&path).await.unwrap(),
+            &data,
+            &format!("len {len}"),
+        );
+        assert_eq!(fs.stat(&path).await.unwrap().size, len as u64);
+    }
+    // files of at most inline_max bytes take no chunk
+    let chunks = count_keys(&db, b'c').await;
+    assert_eq!(chunks, 1 + 1 + 1 + 2 + 2 + 5 + 20);
+    fs.remove_all("/f20000").await.unwrap();
+    fs.sync().await.unwrap();
+    assert_eq!(count_keys(&db, b'c').await, chunks - 20);
+    assert_eq!(count_keys(&db, b'g').await, 0);
+}
+
+#[tokio::test]
+async fn handles_read_write_append() {
+    let (fs, _db) = mount_on(Arc::new(InMemory::new()), small_chunks()).await;
+    let fd = fs
+        .open_path("/log", O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        .await
+        .unwrap();
+    for i in 0..500 {
+        fs.write(fd, 0, Bytes::from(format!("line {i:04}\n")))
+            .await
+            .unwrap();
+    }
+    // visible before close, through stat and through another handle
+    assert_eq!(fs.stat("/log").await.unwrap().size, 500 * 10);
+    let rd = fs.open_path("/log", O_RDONLY, 0).await.unwrap();
+    assert_eq!(&fs.read(rd, 4990, 100).await.unwrap()[..], b"line 0499\n");
+    assert_eq!(fs.read(rd, 5000, 10).await.unwrap().len(), 0);
+    assert_eq!(
+        fs.write(rd, 0, Bytes::from_static(b"x")).await,
+        Err(FsError::BadFd)
+    );
+    assert_eq!(fs.read(fd, 0, 1).await.map(|_| ()), Err(FsError::BadFd));
+    fs.close(fd).await.unwrap();
+    fs.close(rd).await.unwrap();
+    assert_eq!(fs.close(rd).await, Err(FsError::BadFd));
+    let all = fs.read_file("/log").await.unwrap();
+    assert_eq!(all.len(), 5000);
+    assert_eq!(&all[1230..1240], b"line 0123\n");
+
+    assert_eq!(
+        fs.open_path("/log", O_WRONLY | O_CREAT | O_EXCL, 0o644)
+            .await,
+        Err(FsError::Exists)
+    );
+    let fd = fs.open_path("/log", O_RDWR | O_TRUNC, 0).await.unwrap();
+    assert_eq!(fs.fstat(fd).await.unwrap().size, 0);
+    fs.write(fd, 3, Bytes::from_static(b"abc")).await.unwrap();
+    assert_eq!(&fs.read(fd, 0, 10).await.unwrap()[..], b"\0\0\0abc");
+    fs.fsync(fd).await.unwrap();
+    fs.close(fd).await.unwrap();
+    assert_eq!(fs.statfs().open_files, 0);
+}
+
+#[tokio::test]
+async fn sparse_and_truncate() {
+    let (fs, db) = mount_on(Arc::new(InMemory::new()), small_chunks()).await;
+    let fd = fs
+        .open_path("/sparse", O_RDWR | O_CREAT, 0o644)
+        .await
+        .unwrap();
+    fs.write(fd, 100_000, Bytes::from_static(b"end"))
+        .await
+        .unwrap();
+    fs.fsync(fd).await.unwrap();
+    assert_eq!(fs.fstat(fd).await.unwrap().size, 100_003);
+    assert_eq!(count_keys(&db, b'c').await, 1); // holes take no space
+    let got = fs.read(fd, 99_990, 100).await.unwrap();
+    assert_eq!(&got[..], b"\0\0\0\0\0\0\0\0\0\0end");
+    assert!(fs.read(fd, 0, 5000).await.unwrap().iter().all(|&b| b == 0));
+
+    // shrink into the middle of a chunk, then grow: the cut part reads as zeros
+    fs.write(fd, 0, pattern(5000, 7)).await.unwrap();
+    fs.ftruncate(fd, 1500).await.unwrap();
+    assert_eq!(count_keys(&db, b'c').await, 2);
+    fs.ftruncate(fd, 4000).await.unwrap();
+    let got = fs.read(fd, 0, 4000).await.unwrap();
+    assert_eq!(&got[..1500], &pattern(5000, 7)[..1500]);
+    assert!(got[1500..].iter().all(|&b| b == 0));
+    fs.close(fd).await.unwrap();
+
+    // a file stored in its inode keeps its content when it grows far past it
+    fs.write_file("/grow", Bytes::from_static(b"start"), 0o644)
+        .await
+        .unwrap();
+    let fd = fs.open_path("/grow", O_RDWR, 0).await.unwrap();
+    fs.write(fd, 5000, Bytes::from_static(b"far"))
+        .await
+        .unwrap();
+    fs.close(fd).await.unwrap();
+    let grown = fs.read_file("/grow").await.unwrap();
+    assert_eq!((&grown[..5], &grown[5000..]), (&b"start"[..], &b"far"[..]));
+    fs.unlink_path("/grow").await.unwrap();
+    fs.sync().await.unwrap();
+
+    // by path, down to an inline file and to nothing
+    fs.truncate_path("/sparse", 50).await.unwrap();
+    same(
+        &fs.read_file("/sparse").await.unwrap(),
+        &pattern(5000, 7)[..50],
+        "truncated to inline",
+    );
+    assert_eq!(count_keys(&db, b'c').await, 0);
+    fs.truncate_path("/sparse", 0).await.unwrap();
+    assert_eq!(fs.read_file("/sparse").await.unwrap().len(), 0);
+    fs.truncate_path("/sparse", 3000).await.unwrap();
+    assert!(fs
+        .read_file("/sparse")
+        .await
+        .unwrap()
+        .iter()
+        .all(|&b| b == 0));
+    assert_eq!(fs.stat("/sparse").await.unwrap().size, 3000);
+}
+
+#[tokio::test]
+async fn rename_link_symlink() {
+    let (fs, _db) = mount().await;
+    fs.mkdir_all("/a/sub", 0o755).await.unwrap();
+    fs.mkdir_path("/b", 0o755).await.unwrap();
+    fs.write_file("/a/one", Bytes::from_static(b"1"), 0o644)
+        .await
+        .unwrap();
+    fs.write_file("/b/two", Bytes::from_static(b"22"), 0o644)
+        .await
+        .unwrap();
+
+    fs.rename_path("/a/one", "/b/uno").await.unwrap();
+    assert_eq!(fs.stat("/a/one").await, Err(FsError::NotFound));
+    assert_eq!(&fs.read_file("/b/uno").await.unwrap()[..], b"1");
+    // replaces an existing file
+    fs.rename_path("/b/uno", "/b/two").await.unwrap();
+    assert_eq!(&fs.read_file("/b/two").await.unwrap()[..], b"1");
+    assert_eq!(names(&fs.readdir_path("/b").await.unwrap()), ["two"]);
+    // directories: move, and the rules
+    fs.rename_path("/a/sub", "/b/sub").await.unwrap();
+    assert_eq!(fs.stat("/a").await.unwrap().nlink, 2);
+    assert_eq!(fs.stat("/b").await.unwrap().nlink, 3);
+    assert_eq!(
+        fs.stat("/b/sub/..").await.unwrap().ino,
+        fs.stat("/b").await.unwrap().ino
+    );
+    assert!(matches!(
+        fs.rename_path("/b", "/b/sub/inside").await,
+        Err(FsError::Invalid(_))
+    ));
+    assert_eq!(fs.rename_path("/b/two", "/a").await, Err(FsError::IsDir));
+    assert_eq!(fs.rename_path("/a", "/b/two").await, Err(FsError::NotDir));
+    assert_eq!(fs.rename_path("/a", "/b").await, Err(FsError::NotEmpty));
+    fs.rename_path("/b/sub", "/a").await.unwrap(); // onto an empty directory
+    assert_eq!(fs.stat("/b/sub").await, Err(FsError::NotFound));
+    assert_eq!(fs.stat("/").await.unwrap().nlink, 4);
+
+    // hard links share the inode
+    fs.link_path("/b/two", "/a/dos").await.unwrap();
+    assert_eq!(fs.stat("/a/dos").await.unwrap().nlink, 2);
+    fs.write_file("/a/dos", Bytes::from_static(b"changed"), 0o644)
+        .await
+        .unwrap();
+    assert_eq!(&fs.read_file("/b/two").await.unwrap()[..], b"changed");
+    fs.unlink_path("/b/two").await.unwrap();
+    assert_eq!(fs.stat("/a/dos").await.unwrap().nlink, 1);
+    assert_eq!(&fs.read_file("/a/dos").await.unwrap()[..], b"changed");
+
+    // symlinks: relative, absolute, in the middle of a path, dangling, loops
+    fs.symlink_path("dos", "/a/rel").await.unwrap();
+    fs.symlink_path("/a", "/abs").await.unwrap();
+    assert_eq!(&fs.read_file("/a/rel").await.unwrap()[..], b"changed");
+    assert_eq!(&fs.read_file("/abs/rel").await.unwrap()[..], b"changed");
+    assert_eq!(fs.lstat("/a/rel").await.unwrap().kind, FileType::Symlink);
+    assert_eq!(fs.stat("/a/rel").await.unwrap().kind, FileType::File);
+    assert_eq!(&fs.readlink_path("/abs").await.unwrap()[..], b"/a");
+    fs.symlink_path("missing", "/dangling").await.unwrap();
+    assert_eq!(fs.stat("/dangling").await, Err(FsError::NotFound));
+    fs.symlink_path("/loop2", "/loop1").await.unwrap();
+    fs.symlink_path("/loop1", "/loop2").await.unwrap();
+    assert_eq!(fs.stat("/loop1").await, Err(FsError::Loop));
+    // writing through a symlink reaches its target
+    fs.write_file("/a/rel", Bytes::from_static(b"via link"), 0o644)
+        .await
+        .unwrap();
+    assert_eq!(&fs.read_file("/a/dos").await.unwrap()[..], b"via link");
+
+    let st = fs
+        .setattr_path(
+            "/a/dos",
+            SetAttr {
+                mode: Some(0o600),
+                mtime: Some(42),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((st.mode, st.mtime), (0o600, 42));
+}
+
+#[tokio::test]
+async fn unlink_while_open() {
+    let (fs, db) = mount_on(Arc::new(InMemory::new()), small_chunks()).await;
+    fs.write_file("/tmp", pattern(10_000, 1), 0o644)
+        .await
+        .unwrap();
+    let fd = fs.open_path("/tmp", O_RDWR, 0).await.unwrap();
+    fs.unlink_path("/tmp").await.unwrap();
+    assert_eq!(fs.stat("/tmp").await, Err(FsError::NotFound));
+    // the handle still works
+    same(
+        &fs.read(fd, 0, 10_000).await.unwrap(),
+        &pattern(10_000, 1),
+        "unlinked",
+    );
+    fs.write(fd, 10_000, pattern(30_000, 2)).await.unwrap();
+    same(
+        &fs.read(fd, 10_000, 30_000).await.unwrap(),
+        &pattern(30_000, 2),
+        "unlinked, written",
+    );
+    assert_eq!(fs.fstat(fd).await.unwrap().nlink, 0);
+    assert_eq!(count_keys(&db, b'o').await, 1);
+    fs.close(fd).await.unwrap();
+    fs.sync().await.unwrap();
+    assert_eq!(count_keys(&db, b'c').await, 0);
+    assert_eq!(count_keys(&db, b'o').await, 0);
+    assert_eq!(count_keys(&db, b'i').await, 1);
+    assert_eq!(fs.statfs().inodes, 1);
+    assert_eq!(fs.statfs().bytes, 0);
+}
+
+/// Random writes, reads and truncates against a `Vec<u8>` that does the same.
+#[tokio::test]
+async fn random_io_matches_model() {
+    for seed in 0..12u64 {
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let (mut fs, mut db) = mount_on(store.clone(), small_chunks()).await;
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut model: Vec<u8> = Vec::new();
+        let mut fd = fs.open_path("/f", O_RDWR | O_CREAT, 0o644).await.unwrap();
+        for step in 0..800 {
+            match rng.random_range(0..100) {
+                0..=54 => {
+                    let offset = rng.random_range(0..12_000usize);
+                    let len = match rng.random_range(0..4) {
+                        0 => rng.random_range(1..40),
+                        1 => rng.random_range(1..1500),
+                        2 => 1024 * rng.random_range(1..4),
+                        _ => rng.random_range(1..6000),
+                    };
+                    let data: Vec<u8> = (0..len).map(|_| rng.random()).collect();
+                    if model.len() < offset + len {
+                        model.resize(offset + len, 0);
+                    }
+                    model[offset..offset + len].copy_from_slice(&data);
+                    assert_eq!(
+                        fs.write(fd, offset as u64, Bytes::from(data))
+                            .await
+                            .unwrap(),
+                        len
+                    );
+                }
+                55..=79 => {
+                    let offset = rng.random_range(0..14_000usize);
+                    let len = rng.random_range(0..5000usize);
+                    let got = fs.read(fd, offset as u64, len).await.unwrap();
+                    let end = model.len().min(offset + len);
+                    let want = if offset < end {
+                        &model[offset..end]
+                    } else {
+                        &[][..]
+                    };
+                    same(
+                        &got,
+                        want,
+                        &format!("seed {seed} step {step}: read {offset}+{len}"),
+                    );
+                }
+                80..=87 => {
+                    let size = rng.random_range(0..14_000usize);
+                    model.resize(size, 0);
+                    fs.ftruncate(fd, size as u64).await.unwrap();
+                }
+                88..=92 => fs.fsync(fd).await.unwrap(),
+                93..=96 => {
+                    fs.close(fd).await.unwrap();
+                    same(
+                        &fs.read_file("/f").await.unwrap(),
+                        &model,
+                        &format!("seed {seed} step {step}"),
+                    );
+                    fd = fs.open_path("/f", O_RDWR, 0).await.unwrap();
+                }
+                _ => {
+                    // unmount and mount again from the object store
+                    fs.close(fd).await.unwrap();
+                    fs.sync().await.unwrap();
+                    db.close().await.unwrap();
+                    (fs, db) = mount_on(store.clone(), small_chunks()).await;
+                    fd = fs.open_path("/f", O_RDWR, 0).await.unwrap();
+                }
+            }
+            assert_eq!(
+                fs.fstat(fd).await.unwrap().size,
+                model.len() as u64,
+                "seed {seed} step {step}"
+            );
+        }
+        fs.close(fd).await.unwrap();
+        same(&fs.read_file("/f").await.unwrap(), &model, "at the end");
+        // no chunk is stored past the end of the file
+        fs.sync().await.unwrap();
+        let chunks = count_keys(&db, b'c').await;
+        assert!(
+            chunks <= model.len().div_ceil(1024),
+            "seed {seed}: {chunks} chunks for {} bytes",
+            model.len()
+        );
+        db.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn sequential_read_of_large_file() {
+    let (fs, _db) = mount().await;
+    let data = pattern(3 * 1024 * 1024 + 12345, 9);
+    fs.write_file("/big", data.clone(), 0o644).await.unwrap();
+    let fd = fs.open_path("/big", O_RDONLY, 0).await.unwrap();
+    let mut got = Vec::new();
+    loop {
+        let piece = fs.read(fd, got.len() as u64, 100_000).await.unwrap();
+        if piece.is_empty() {
+            break;
+        }
+        got.extend_from_slice(&piece);
+    }
+    assert_eq!(got.len(), data.len());
+    assert!(got == data[..]);
+    // a random read after the sequential ones
+    same(
+        &fs.read(fd, 1_000_000, 70_000).await.unwrap(),
+        &data[1_000_000..1_070_000],
+        "random read",
+    );
+    fs.close(fd).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_creates_and_remount() {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let (fs, db) = mount_on(store.clone(), Options::default()).await;
+    let mut tasks = Vec::new();
+    for t in 0..8 {
+        let fs = fs.clone();
+        tasks.push(tokio::spawn(async move {
+            fs.mkdir_path(&format!("/d{t}"), 0o755).await.unwrap();
+            for i in 0..200 {
+                let data = pattern(if i % 10 == 0 { 100_000 } else { 200 }, (t * 31 + i) as u8);
+                fs.write_file(&format!("/d{t}/f{i}"), data, 0o644)
+                    .await
+                    .unwrap();
+            }
+            for i in (0..200).step_by(3) {
+                fs.unlink_path(&format!("/d{t}/f{i}")).await.unwrap();
+            }
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    let (inodes, bytes) = (fs.statfs().inodes, fs.statfs().bytes);
+    assert_eq!(inodes, 1 + 8 + 8 * (200 - 67));
+    fs.unmount().await.unwrap();
+    db.close().await.unwrap();
+
+    let (fs, _db) = mount_on(store, Options::default()).await;
+    assert_eq!((fs.statfs().inodes, fs.statfs().bytes), (inodes, bytes));
+    for t in 0..8 {
+        let entries = fs.readdir_path(&format!("/d{t}")).await.unwrap();
+        assert_eq!(entries.len(), 200 - 67);
+        for i in [1usize, 10, 100, 199] {
+            let want = pattern(if i % 10 == 0 { 100_000 } else { 200 }, (t * 31 + i) as u8);
+            same(
+                &fs.read_file(&format!("/d{t}/f{i}")).await.unwrap(),
+                &want,
+                "after remount",
+            );
+        }
+        assert_eq!(fs.stat(&format!("/d{t}/f0")).await, Err(FsError::NotFound));
+    }
+    // new inode numbers do not collide with old ones
+    fs.write_file("/new", Bytes::from_static(b"x"), 0o644)
+        .await
+        .unwrap();
+    assert!(fs.stat("/new").await.unwrap().ino > inodes);
+}
+
+/// Small random writes to a large file while SlateDB flushes memtables and
+/// compacts all the time: patches meet their chunks in every order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn patches_survive_flushes_and_compactions() {
+    use slatedb::config::{CompactorOptions, Settings};
+    use std::time::Duration;
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let open = |store: Arc<dyn ObjectStore>| async move {
+        let settings = Settings {
+            flush_interval: Some(Duration::from_millis(5)),
+            l0_sst_size_bytes: 128 * 1024,
+            compactor_options: Some(CompactorOptions {
+                poll_interval: Duration::from_millis(20),
+                ..CompactorOptions::default()
+            }),
+            ..Settings::default()
+        };
+        let db = Db::builder("db", store)
+            .with_settings(settings)
+            .with_merge_operator(Arc::new(ChunkMerge))
+            .build()
+            .await
+            .unwrap();
+        let opts = Options {
+            chunk_size: 4096,
+            inline_max: 256,
+            write_buffer: 32 * 1024,
+            ..Options::default()
+        };
+        let fs = Fs::mount(db.clone(), Arc::new(DefaultSystemClock::new()), opts)
+            .await
+            .unwrap();
+        (fs, db)
+    };
+    let (mut fs, mut db) = open(store.clone()).await;
+    let mut rng = StdRng::seed_from_u64(99);
+    let size = 600_000usize;
+    let mut model = vec![0u8; size];
+    for (i, b) in model.iter_mut().enumerate() {
+        *b = (i / 7) as u8;
+    }
+    fs.write_file("/db.bin", Bytes::from(model.clone()), 0o644)
+        .await
+        .unwrap();
+    let mut fd = fs.open_path("/db.bin", O_RDWR, 0).await.unwrap();
+    for step in 0..6000 {
+        let offset = rng.random_range(0..size - 700);
+        let len = rng.random_range(1..700);
+        let data: Vec<u8> = (0..len).map(|_| rng.random()).collect();
+        model[offset..offset + len].copy_from_slice(&data);
+        fs.write(fd, offset as u64, Bytes::from(data))
+            .await
+            .unwrap();
+        if step % 97 == 0 {
+            let at = rng.random_range(0..size - 20_000);
+            same(
+                &fs.read(fd, at as u64, 20_000).await.unwrap(),
+                &model[at..at + 20_000],
+                &format!("step {step}"),
+            );
+        }
+        if step % 1500 == 1499 {
+            fs.close(fd).await.unwrap();
+            fs.sync().await.unwrap();
+            db.close().await.unwrap();
+            (fs, db) = open(store.clone()).await;
+            fd = fs.open_path("/db.bin", O_RDWR, 0).await.unwrap();
+        }
+    }
+    fs.close(fd).await.unwrap();
+    same(
+        &fs.read_file("/db.bin").await.unwrap(),
+        &model,
+        "at the end",
+    );
+    // the tree did get compacted while this ran
+    let manifest = db.manifest();
+    assert!(
+        !manifest.compacted().is_empty(),
+        "no sorted run: nothing was compacted"
+    );
+    // give the compactor time to fold what is left, then read again
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    same(
+        &fs.read_file("/db.bin").await.unwrap(),
+        &model,
+        "after more compaction",
+    );
+}
+
+/// What `mount` repairs: a truncate cut short by a crash, and a file that was
+/// unlinked while open and never closed.
+#[tokio::test]
+async fn mount_finishes_interrupted_work() {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let (fs, db) = mount_on(store.clone(), small_chunks()).await;
+    fs.write_file("/cut", pattern(10_000, 1), 0o644)
+        .await
+        .unwrap();
+    fs.write_file("/gone", pattern(8_000, 2), 0o644)
+        .await
+        .unwrap();
+    let ino = fs.stat("/cut").await.unwrap().ino;
+    // As a crash would leave it: the inode says 3000 bytes, the record of the
+    // chunks to delete is stored, the chunks are still there.
+    fs.truncate_path("/cut", 3000).await.unwrap();
+    let mut batch = slatedb::WriteBatch::new();
+    for index in 3..10u64 {
+        batch.put(keys::chunk(ino, index), chunk::encode_full(&[0xAA; 1024]));
+    }
+    batch.put(keys::gc(ino, 3), 10u64.to_le_bytes());
+    db.write(batch).await.unwrap();
+    let _fd = fs.open_path("/gone", O_RDONLY, 0).await.unwrap();
+    fs.unlink_path("/gone").await.unwrap();
+    assert_eq!(count_keys(&db, b'o').await, 1);
+    db.flush().await.unwrap();
+    drop(fs); // no close, no sync
+    db.close().await.unwrap();
+
+    let (fs, db) = mount_on(store, small_chunks()).await;
+    assert_eq!(count_keys(&db, b'g').await, 0);
+    assert_eq!(count_keys(&db, b'o').await, 0);
+    assert_eq!(count_keys(&db, b'c').await, 3);
+    assert_eq!(count_keys(&db, b'i').await, 2);
+    // growing the truncated file shows zeros, not the stale chunks
+    fs.truncate_path("/cut", 9000).await.unwrap();
+    let data = fs.read_file("/cut").await.unwrap();
+    same(&data[..3000], &pattern(10_000, 1)[..3000], "kept part");
+    assert!(data[3000..].iter().all(|&b| b == 0));
+    assert_eq!((fs.statfs().inodes, fs.statfs().bytes), (2, 9000));
+}
