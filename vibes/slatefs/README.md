@@ -8,16 +8,17 @@ does two things with it:
    so a database survives reloads; an in-memory store is the other choice.
 2. **A file system on top of it.** `slatefs` is a POSIX-like file system whose every inode, directory
    entry and data chunk is a key in that database: directories, hard links, symlinks, sparse files,
-   rename that replaces, unlink of open files, `fsync`.
+   rename that replaces, unlink of open files, `fsync`. Files of 1 MiB or more keep their data in a
+   plain OPFS file beside the database (a blob), and only their inode in SlateDB.
 
 The page has a file explorer, a shell, a view of the database (LSM shape, object store, every key
 decoded, metrics) and benchmarks against plain OPFS files.
 
 ```
 python3 -m http.server              # any static server, from vibes/slatefs/, then open /
-node smoke.js                       # headless Chromium on a real OPFS: 9 tests of the client, 13 of the page
+node smoke.js                       # headless Chromium on a real OPFS: 10 tests of the client, 13 of the page
 node smoke.js --bench               # the same, then the benchmarks below
-cd rust && cargo test -p slatefs    # the file system natively: 14 tests, two of them model-based
+cd rust && cargo test -p slatefs    # the file system natively: 17 tests, three of them model-based
 
 cd rust && ./build.sh               # rebuild pkg/ (needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130)
 ```
@@ -81,7 +82,7 @@ test waits for a sorted run and for the replaced SSTs to be deleted).
 | key | value |
 |---|---|
 | `s` | superblock: chunk size, inode numbers reserved, counters |
-| `i` ino | inode: type, mode, links, size, times; a file of at most 4 KiB is stored here whole |
+| `i` ino | inode: type, mode, links, size, times; a file of at most 4 KiB is stored here whole; a flag says the data is in a blob |
 | `d` parent-ino name | child ino and type |
 | `c` ino chunk-index | file data, 64 KiB per chunk; a missing chunk is a hole |
 | `g` ino first-chunk | a chunk range being deleted (finished at the next mount after a crash) |
@@ -104,6 +105,28 @@ What makes it fast:
 - **Range scans and read-ahead.** A read across chunks is one scan; a sequential reader's window
   doubles up to 32 chunks.
 
+### Large files: blobs
+
+SlateDB earns its keep on small values, which it packs into a few objects. A large file gains
+nothing from that and pays for it: every byte goes through the WAL, an L0 SST and compaction. So a
+file that reaches `blobMin` (1 MiB) moves out of the database into one mutable file, `blobs/<ino>`
+in the same OPFS directory, read and written in place (`blob.rs`, `OpfsBlobs`). The three tiers:
+
+| file size | where the data is | why |
+|---|---|---|
+| up to 4 KiB | in the inode | one key, one read |
+| up to 1 MiB | 64 KiB chunks in SlateDB | creating an OPFS file costs about a millisecond; a batch of keys does not |
+| 1 MiB and more | a blob file | OPFS speed, no write amplification, nothing in wasm memory |
+
+- A file moves to a blob when it grows past the threshold (its chunks and buffered writes are copied
+  over, then one batch switches the inode and queues the chunks for deletion), and back into its
+  inode when it is truncated to nothing. In between it stays a blob, whatever its size.
+- Order keeps it consistent: the blob is flushed before an inode that covers the new bytes is
+  stored. After an unclean shutdown, mount deletes blobs no inode owns and cuts blobs that are
+  longer than their inode says (appended data whose size never reached the database).
+- It is not atomic with the metadata the way chunks are: an overwrite of old data that a crash
+  interrupts can be half done, as on any ordinary file system.
+
 Durability is that of a file system without `fsync`: a write is safe once SlateDB's WAL flush has
 run (every 100 ms); `fsync` and `sync` wait for it. The `killedWorker` test terminates the worker
 without closing and finds everything written a moment earlier.
@@ -121,16 +144,46 @@ Headless Chromium 131 on an aarch64 Linux server, object store in OPFS, measured
 | list directories (entries) | 137,000 /s | 16,400 /s |
 | delete | 64,900 /s | 3,780 /s |
 | create 16 KiB files | 7,050 /s (110 MiB/s) | 1,200 /s (19 MiB/s) |
-| write 64 MiB sequentially | 234 MiB/s | 2,430 MiB/s |
-| read 64 MiB sequentially | 1,280 MiB/s | 3,900 MiB/s |
-| read 4 KiB at random offsets | 19,100 /s | 196,000 /s |
-| write 4 KiB at random offsets | 48,900 /s | 49,100 /s |
 | SlateDB alone: put / get / scan | 58,500 / 48,100 / 145,000 per second | |
 
+One 64 MiB file, as a blob (the default), in the database (`blobMin: 0`), and on plain OPFS:
+
+| | blob | in the database | plain OPFS |
+|---|---|---|---|
+| write sequentially, 1 MiB at a time | 1,590 MiB/s | 246 MiB/s | 2,580 MiB/s |
+| read sequentially, 1 MiB at a time | 1,340 MiB/s | 1,540 MiB/s | 4,710 MiB/s |
+| read 4 KiB at random offsets | 33,700 /s | 21,500 /s | 213,000 /s |
+| write 4 KiB at random offsets | 22,400 /s | 50,500 /s | 48,100 /s |
+| wasm memory afterwards | 4 MiB | 214 MiB | |
+
+Where the threshold belongs (`benchThreshold`: the same files forced into blobs and into chunks):
+
+| file size | create and sync, blob / chunks | read, blob / chunks |
+|---|---|---|
+| 64 KiB | 28 / 175 MiB/s | 99 / 706 MiB/s |
+| 256 KiB | 109 / 181 MiB/s | 327 / 935 MiB/s |
+| 1 MiB | 405 / 189 MiB/s | 1,450 / 805 MiB/s |
+| 4 MiB | 761 / 231 MiB/s | 1,930 / 892 MiB/s |
+
 Many small files is where an LSM tree wins: a file is a few keys in a batch, where OPFS creates a
-file and an access handle. One large file is where it loses: every byte passes through the WAL, an
-L0 SST and compaction, with a checksum each time, on one thread. Chunk sizes of 16, 32 and 256 KiB
-were tried (`benchLargeFile16k` and friends); 64 KiB was the best all-round.
+file and an access handle. One large file is where it loses, which is what the blob tier is for:
+the crossover sits between 256 KiB and 1 MiB.
+
+What blobs did not fix, and why:
+
+- Sequential reads cost about 0.55 ms per MiB in both forms, whatever the read size (64 KiB to
+  4 MiB pieces were tried). That points at what both paths share, copying each read out of wasm
+  memory into a new buffer, and not at SlateDB; it was not profiled further.
+- Random 4 KiB writes are slower in a blob (22,400 /s against 50,500). A blob write goes to OPFS at
+  once, about 20 µs; a chunk write is buffered and stored later as one batch of patches. The cost
+  of the database path comes afterwards, as compaction.
+- Every call costs 20 to 25 µs in the worker (a promise, a task, a turn of the runtime), which is
+  what separates 33,700 random reads a second from plain OPFS's 213,000.
+- Overwriting a blob that already has its size is faster than the first write: 3,560 MiB/s in
+  1 MiB pieces. The 1,590 MiB/s above includes growing the file and moving it out of the database.
+
+For chunks, sizes of 16, 32 and 256 KiB were tried (`benchLargeFile16k` and friends); 64 KiB was
+the best all-round.
 
 ## Limits
 
@@ -139,7 +192,9 @@ were tried (`benchLargeFile16k` and friends); 64 KiB was the best all-round.
 - One thread. Compaction shares it with reads and writes, in 12 ms slices. wasm memory grows to a
   few hundred MiB under load and is never returned (32-bit wasm: 4 GiB at most).
 - No permission checks, access times, extended attributes, file locks or mmap.
-- Deleting a file writes a tombstone per chunk it could have, so a huge sparse file is slow to remove.
+- Blobs need a store that overwrites in place: OPFS here. They do not fit S3. A memory volume has
+  no blob tier. SlateDB checkpoints and clones do not cover blob data.
+- Deleting a chunked file writes a tombstone per chunk it could have.
 - Garbage collection runs every minute and leaves SSTs younger than 5 minutes (WAL files: 1 minute)
   alone, so storage use trails deletions by several minutes.
 - No service worker yet; the page needs its server.
@@ -153,4 +208,6 @@ It builds and passes its tests natively. Next steps toward a unikernel or WASI g
 - an object store over HTTP (S3 and friends from `fetch`), so the same volume opens anywhere;
 - a synchronous front end (SharedArrayBuffer and `Atomics.wait` from a second worker) for callers
   that cannot await;
+- blobs as immutable extents (each flush a new object, the inode mapping ranges to objects), which
+  is the form of the blob tier that works on S3 and keeps data and metadata atomic;
 - a compaction filter that drops a deleted file's chunks, in place of tombstones.

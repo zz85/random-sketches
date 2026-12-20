@@ -131,6 +131,52 @@ window.tests = {
     await again.close();
   },
 
+  // Files of 1 MiB or more keep their data in plain OPFS files, not in SlateDB.
+  async blobs() {
+    const MiB = 1 << 20;
+    const fs = await fresh('test/blobs');
+    const blobFiles = async () => (await fs.listObjects()).filter(([p]) => p.startsWith('blobs/')).map((o) => o[1]).sort((a, b) => a - b);
+    const big = pattern(3 * MiB + 5, 1);
+    await fs.writeFile('/whole.bin', big);
+    await fs.writeFile('/small.bin', pattern(MiB - 1, 2));
+    eq([(await fs.stat('/whole.bin')).blob, (await fs.stat('/small.bin')).blob], [true, false], 'which files are blobs');
+    // growing through a handle moves the file into a blob on the way
+    const f = await fs.open('/grown.bin', 'w+');
+    for (let at = 0; at < big.length; at += 200000) await f.write(at, big.subarray(at, Math.min(big.length, at + 200000)));
+    eq((await f.stat()).blob, true, 'a grown file is a blob');
+    same(await f.read(0, big.length + 10), big, 'grown file');
+    // a write past the end leaves a hole of zeros; overwrite in the middle
+    await f.write(big.length + 500000, 'tail');
+    await f.write(MiB, pattern(4096, 9));
+    const expect = new Uint8Array(big.length + 500004);
+    expect.set(big); expect.set(new TextEncoder().encode('tail'), big.length + 500000); expect.set(pattern(4096, 9), MiB);
+    same(await f.read(0, expect.length), expect, 'blob with a hole');
+    await f.truncate(2 * MiB);
+    await f.truncate(2 * MiB + 1000);
+    const cut = expect.slice(0, 2 * MiB + 1000);
+    cut.fill(0, 2 * MiB);
+    same(await f.read(0, 4 * MiB), cut, 'blob after truncates');
+    await f.sync();
+    await f.close();
+    eq(await blobFiles(), [2 * MiB + 1000, 3 * MiB + 5], 'blob files in OPFS');
+    const stats = await fs.stats();
+    eq(stats.fs.bytes, 2 * MiB + 1000 + 3 * MiB + 5 + MiB - 1, 'bytes accounted');
+    await fs.close();
+
+    const again = await SlateFS.open({ backend: 'opfs', name: 'test/blobs' });
+    same(await again.readFile('/whole.bin'), big, 'blob file after reopen');
+    same(await again.readFile('/grown.bin'), cut, 'grown blob after reopen');
+    // replaced by something small, it goes back into the database
+    await again.writeFile('/whole.bin', 'now small');
+    eq((await again.stat('/whole.bin')).blob, false, 'emptied blob file');
+    eq(await again.readFile('/whole.bin', 'utf8'), 'now small', 'content after shrinking');
+    await again.rm('/grown.bin');
+    const left = (await again.listObjects()).filter(([p]) => p.startsWith('blobs/'));
+    eq(left, [], 'no blob file is left');
+    await again.close();
+    return `     1 MiB threshold; blob files held ${((5 * MiB + 1005) / MiB).toFixed(1)} MiB outside the database`;
+  },
+
   async persistWrite() {
     const fs = await fresh('test/persist');
     await fs.mkdir('/keep/deep', { recursive: true });
@@ -155,10 +201,13 @@ window.tests = {
     await Promise.all(Array.from({ length: 200 }, (_, i) => fs.writeFile(`/d/f${i}`, pattern(2000, i))));
     const f = await fs.open('/d/open.bin', 'w');
     await f.write(0, pattern(700000, 9));
+    const g = await fs.open('/d/open-blob.bin', 'w');
+    for (let at = 0; at < 3000000; at += 500000) await g.write(at, pattern(3000000, 8).subarray(at, at + 500000));
     await new Promise((r) => setTimeout(r, 900)); // WAL flush interval and a housekeeping tick
     fs.ch.worker.terminate();
     const again = await SlateFS.open({ backend: 'opfs', name: 'test/killed' });
-    eq((await again.readdir('/d')).length, 201, 'entries after a kill');
+    eq((await again.readdir('/d')).length, 202, 'entries after a kill');
+    same(await again.readFile('/d/open-blob.bin'), pattern(3000000, 8), 'blob file that was open at the kill');
     same(await again.readFile('/d/f150'), pattern(2000, 150), 'small file after a kill');
     same(await again.readFile('/d/open.bin'), pattern(700000, 9), 'file that was open at the kill');
     await again.close();
@@ -232,14 +281,31 @@ window.tests = {
   async benchLargeFile() {
     return bench('opfs', (fs) => fs.bench('large', { mb: 64, io: 2000 }));
   },
+  async benchLargeFileInDatabase() {
+    return bench('opfs', (fs) => fs.bench('large', { mb: 64, io: 2000 }), { blobMin: 0 });
+  },
+  // Where should the threshold be? The same files as blobs and as chunks.
+  async benchThreshold() {
+    const out = [];
+    for (const [size, files] of [[65536, 400], [262144, 200], [1 << 20, 100], [4 << 20, 40]]) {
+      for (const [label, blobMin] of [['blobs ', 1], ['chunks', 0]]) {
+        const fs = await fresh('test/bench', { blobMin });
+        const rows = await fs.bench('small', { files, size, dirs: 4 });
+        await fs.close();
+        const rate = (i) => `${(rows[i].bytes / 1048576 / (rows[i].ms / 1000)).toFixed(0)} MiB/s (${Math.round(rows[i].count / (rows[i].ms / 1000))} /s)`;
+        out.push(`     ${String(size / 1024).padStart(5)} KiB files as ${label}: create+sync ${((rows[0].bytes / 1048576) / ((rows[0].ms + rows[1].ms) / 1000)).toFixed(0).padStart(5)} MiB/s   read ${rate(3).padStart(22)}   delete ${Math.round(rows[5].count / (rows[5].ms / 1000)).toString().padStart(6)} /s`);
+      }
+    }
+    return out.join('\n');
+  },
   async benchLargeFile16k() {
-    return bench('opfs', (fs) => fs.bench('large', { mb: 64, io: 2000 }), { chunkSize: 16384 });
+    return bench('opfs', (fs) => fs.bench('large', { mb: 64, io: 2000 }), { chunkSize: 16384, blobMin: 0 });
   },
   async benchLargeFile32k() {
-    return bench('opfs', (fs) => fs.bench('large', { mb: 64, io: 2000 }), { chunkSize: 32768 });
+    return bench('opfs', (fs) => fs.bench('large', { mb: 64, io: 2000 }), { chunkSize: 32768, blobMin: 0 });
   },
   async benchLargeFile256k() {
-    return bench('opfs', (fs) => fs.bench('large', { mb: 64, io: 2000 }), { chunkSize: 262144 });
+    return bench('opfs', (fs) => fs.bench('large', { mb: 64, io: 2000 }), { chunkSize: 262144, blobMin: 0 });
   },
   async benchLargeFileOpfs() {
     return bench('memory', (fs) => fs.bench('opfs-large', { mb: 64, io: 2000 }));

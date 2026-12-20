@@ -6,6 +6,7 @@
 //! create, read, write, rename, ... in the shape a VFS or FUSE layer wants) and a
 //! path-level one on top of it.
 
+pub mod blob;
 pub mod cache;
 pub mod chunk;
 mod error;
@@ -13,6 +14,7 @@ mod fs;
 mod inode;
 pub mod keys;
 
+pub use blob::{BlobStore, MemBlobs};
 pub use chunk::ChunkMerge;
 pub use error::{FsError, Result};
 pub use fs::{

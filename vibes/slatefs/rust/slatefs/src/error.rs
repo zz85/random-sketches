@@ -15,6 +15,8 @@ pub enum FsError {
     TooLarge,
     /// The database underneath failed.
     Db(String),
+    /// The blob store failed.
+    Io(String),
     /// A stored record could not be decoded.
     Corrupt(String),
 }
@@ -33,7 +35,7 @@ impl FsError {
             FsError::NameTooLong => "ENAMETOOLONG",
             FsError::Loop => "ELOOP",
             FsError::TooLarge => "EFBIG",
-            FsError::Db(_) | FsError::Corrupt(_) => "EIO",
+            FsError::Db(_) | FsError::Io(_) | FsError::Corrupt(_) => "EIO",
         }
     }
 }
@@ -52,6 +54,7 @@ impl fmt::Display for FsError {
             FsError::Loop => write!(f, "ELOOP: too many levels of symbolic links"),
             FsError::TooLarge => write!(f, "EFBIG: file too large"),
             FsError::Db(e) => write!(f, "EIO: database: {e}"),
+            FsError::Io(e) => write!(f, "EIO: blob store: {e}"),
             FsError::Corrupt(e) => write!(f, "EIO: corrupt record: {e}"),
         }
     }

@@ -168,7 +168,7 @@ async function showFile(path) {
   const st = await guard('stat', () => state.fs.stat(path));
   if (!st) return;
   const head = el('h4', { textContent: path });
-  const describe = (st) => `${size(st.size)} (${st.size.toLocaleString()} bytes) · inode ${st.ino} · mode ${st.mode.toString(8)} · ${st.size <= 4096 ? 'stored in its inode' : Math.ceil(st.size / 65536) + ' chunks'}`;
+  const describe = (st) => `${size(st.size)} (${st.size.toLocaleString()} bytes) · inode ${st.ino} · mode ${st.mode.toString(8)} · ${st.blob ? 'one blob file, outside the database' : st.size <= 4096 ? 'stored in its inode' : Math.ceil(st.size / 65536) + ' chunks in the database'}`;
   const meta = el('div', { className: 'small', textContent: describe(st) });
   view.replaceChildren(head, meta);
   if (IMAGE.test(path) && st.size <= 32 << 20) {
@@ -281,7 +281,7 @@ $('sample').onclick = () => guard('sample data', async () => {
   await fs.mkdir(base + '/notes', { recursive: true });
   await fs.mkdir(base + '/data', { recursive: true });
   await fs.mkdir(base + '/images', { recursive: true });
-  await fs.writeFile(base + '/README.md', `# SlateFS sample\n\nThese files live in SlateDB, an LSM tree, whose SST files live in this\nbrowser's Origin Private File System.\n\n- Files of at most 4 KiB are stored inside their inode: one key each.\n- Larger files are cut into 64 KiB chunks, one key per chunk.\n- Open the Database tab to see the keys, and the Shell to poke around.\n`);
+  await fs.writeFile(base + '/README.md', `# SlateFS sample\n\nThese files live in SlateDB, an LSM tree, whose SST files live in this\nbrowser's Origin Private File System.\n\n- Files of at most 4 KiB are stored inside their inode: one key each.\n- Larger files are cut into 64 KiB chunks, one key per chunk.\n- Files of 1 MiB or more keep their data in a blob file next to the database.\n- Open the Database tab to see the keys, and the Shell to poke around.\n`);
   const notes = [];
   for (let i = 1; i <= 40; i++) notes.push(fs.writeFile(`${base}/notes/note-${String(i).padStart(2, '0')}.txt`, `Note ${i}\n${'All work and no play makes an LSM tree compact. '.repeat(i)}\n`));
   await Promise.all(notes);
@@ -354,7 +354,7 @@ function describe(key, value, length) {
     const inline = value[66] === 1 ? value.subarray(67) : null;
     const kind = KINDS[value[1]];
     return [`inode ${u64be(key, 1)}`, `${kind}, mode ${u32le(value, 2).toString(8)}, links ${u32le(value, 6)}, ${u64le(value, 18)} bytes` +
-      (kind === 'dir' ? `, parent ${u64le(value, 58)}` : '') + (inline ? (kind === 'symlink' ? ` -> ${dec.decode(inline)}` : `, inline: ${JSON.stringify(dec.decode(inline.subarray(0, 60)))}${inline.length > 60 ? '...' : ''}`) : '')];
+      (kind === 'dir' ? `, parent ${u64le(value, 58)}` : '') + (value[66] === 2 ? ', data in a blob file' : '') + (inline ? (kind === 'symlink' ? ` -> ${dec.decode(inline)}` : `, inline: ${JSON.stringify(dec.decode(inline.subarray(0, 60)))}${inline.length > 60 ? '...' : ''}`) : '')];
   }
   if (tag === 'd' && key.length > 9) return [`dir ${u64be(key, 1)} / ${dec.decode(key.subarray(9))}`, `inode ${u64le(value, 0)} (${KINDS[value[8]]})`];
   if (tag === 'c' && key.length === 17) {
@@ -403,7 +403,7 @@ async function refreshDb() {
   if (objects) {
     const groups = new Map();
     for (const [path, bytes] of objects) {
-      const kind = path.split('/')[1] || path;
+      const kind = path.startsWith('db/') ? path.split('/')[1] : path.split('/')[0];
       const g = groups.get(kind) || { n: 0, bytes: 0 };
       g.n++; g.bytes += bytes;
       groups.set(kind, g);
@@ -413,7 +413,7 @@ async function refreshDb() {
     for (const [kind, g] of [...groups].sort()) grid.append(el('span', { textContent: kind + '/' }), el('span', { textContent: `${g.n} object${g.n === 1 ? '' : 's'}, ${size(g.bytes)}` }));
     const est = await navigator.storage?.estimate?.().catch(() => null);
     if (est && state.fs.backend === 'opfs') grid.append(el('span', { textContent: 'origin quota' }), el('span', { textContent: `${size(est.usage || 0)} used of ${size(est.quota || 0)}` }));
-    $('objects').replaceChildren(grid, el('p', { className: 'small', textContent: state.fs.backend === 'opfs' ? 'Each object is a file in the Origin Private File System. SlateDB never changes one: it adds SSTs and deletes old ones.' : 'Objects are held in memory.' }));
+    $('objects').replaceChildren(grid, el('p', { className: 'small', textContent: state.fs.backend === 'opfs' ? 'Each object is a file in the Origin Private File System. SlateDB never changes one: it adds SSTs and deletes old ones. Files under blobs/ are the data of files of 1 MiB or more, read and written in place.' : 'Objects are held in memory.' }));
   }
   const metrics = $('metrics').tBodies[0];
   metrics.replaceChildren();

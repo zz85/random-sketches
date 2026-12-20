@@ -19,6 +19,14 @@ extern "C" {
     pub fn opfs_size(id: u32, slot: u32) -> f64;
     pub fn opfs_mtime(id: u32, slot: u32) -> f64;
     pub fn opfs_read(id: u32, slot: u32, ptr: u32, len: u32, at: f64) -> i32;
+    pub fn opfs_acquire_create(id: u32, path: &str) -> Promise;
+    #[wasm_bindgen(catch)]
+    pub fn opfs_write(id: u32, slot: u32, ptr: u32, len: u32, at: f64) -> Result<i32, JsValue>;
+    #[wasm_bindgen(catch)]
+    pub fn opfs_truncate(id: u32, slot: u32, size: f64) -> Result<i32, JsValue>;
+    #[wasm_bindgen(catch)]
+    pub fn opfs_flush(id: u32, slot: u32) -> Result<i32, JsValue>;
+    pub fn opfs_blob_list(id: u32, dir: &str) -> Promise;
     pub fn opfs_put_begin(id: u32, path: &str, mode: u32, etag: &str) -> Promise;
     #[wasm_bindgen(catch)]
     pub fn opfs_put_write(id: u32, token: u32, ptr: u32, len: u32, at: f64) -> Result<(), JsValue>;

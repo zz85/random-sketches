@@ -20,6 +20,26 @@ async fn mount_on(store: Arc<dyn ObjectStore>, opts: Options) -> (Fs, Db) {
     (fs, db)
 }
 
+async fn mount_blobs(store: Arc<dyn ObjectStore>, blobs: Arc<MemBlobs>, opts: Options) -> (Fs, Db) {
+    let db = Db::builder("db", store)
+        .with_merge_operator(Arc::new(ChunkMerge))
+        .build()
+        .await
+        .unwrap();
+    let fs = Fs::mount_with_blobs(db.clone(), Arc::new(DefaultSystemClock::new()), opts, blobs)
+        .await
+        .unwrap();
+    (fs, db)
+}
+
+/// 1 KiB chunks, and files of 3000 bytes or more in blobs.
+fn small_blobs() -> Options {
+    Options {
+        blob_min: 3000,
+        ..small_chunks()
+    }
+}
+
 async fn mount() -> (Fs, Db) {
     mount_on(Arc::new(InMemory::new()), Options::default()).await
 }
@@ -378,9 +398,36 @@ async fn unlink_while_open() {
 /// Random writes, reads and truncates against a `Vec<u8>` that does the same.
 #[tokio::test]
 async fn random_io_matches_model() {
+    random_io(None).await;
+}
+
+/// The same with a blob store and a low threshold: the file moves into a blob
+/// when it grows and back into the database when it is emptied, many times.
+#[tokio::test]
+async fn random_io_matches_model_with_blobs() {
+    random_io(Some(Arc::new(MemBlobs::new()))).await;
+}
+
+async fn random_io(blobs: Option<Arc<MemBlobs>>) {
+    let remount = |store: Arc<dyn ObjectStore>| {
+        let blobs = blobs.clone();
+        async move {
+            match blobs {
+                Some(blobs) => {
+                    let opts = Options {
+                        blob_min: 10_000,
+                        ..small_chunks()
+                    };
+                    mount_blobs(store, blobs, opts).await
+                }
+                None => mount_on(store, small_chunks()).await,
+            }
+        }
+    };
     for seed in 0..12u64 {
         let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-        let (mut fs, mut db) = mount_on(store.clone(), small_chunks()).await;
+        let (mut fs, mut db) = remount(store.clone()).await;
+        let mut was_blob = [0u32; 2];
         let mut rng = StdRng::seed_from_u64(seed);
         let mut model: Vec<u8> = Vec::new();
         let mut fd = fs.open_path("/f", O_RDWR | O_CREAT, 0o644).await.unwrap();
@@ -442,15 +489,19 @@ async fn random_io_matches_model() {
                     fs.close(fd).await.unwrap();
                     fs.sync().await.unwrap();
                     db.close().await.unwrap();
-                    (fs, db) = mount_on(store.clone(), small_chunks()).await;
+                    (fs, db) = remount(store.clone()).await;
                     fd = fs.open_path("/f", O_RDWR, 0).await.unwrap();
                 }
             }
-            assert_eq!(
-                fs.fstat(fd).await.unwrap().size,
-                model.len() as u64,
-                "seed {seed} step {step}"
-            );
+            let stat = fs.fstat(fd).await.unwrap();
+            assert_eq!(stat.size, model.len() as u64, "seed {seed} step {step}");
+            was_blob[stat.blob as usize] += 1;
+            if step % 20 == 0 {
+                // truncate to nothing now and then, which empties a blob file back into its inode
+                model.clear();
+                fs.ftruncate(fd, 0).await.unwrap();
+                assert!(!fs.fstat(fd).await.unwrap().blob);
+            }
         }
         fs.close(fd).await.unwrap();
         same(&fs.read_file("/f").await.unwrap(), &model, "at the end");
@@ -462,6 +513,25 @@ async fn random_io_matches_model() {
             "seed {seed}: {chunks} chunks for {} bytes",
             model.len()
         );
+        if let Some(blobs) = &blobs {
+            // the file was in both forms, and is in exactly one of them now
+            assert!(
+                was_blob[0] > 100 && was_blob[1] > 100,
+                "seed {seed}: {was_blob:?}"
+            );
+            let stat = fs.stat("/f").await.unwrap();
+            assert_eq!(
+                blobs.len_of(stat.ino),
+                stat.blob.then_some(model.len() as u64),
+                "seed {seed}"
+            );
+            assert!(
+                !stat.blob || chunks == 0,
+                "seed {seed}: a blob file with {chunks} chunks"
+            );
+            fs.unlink_path("/f").await.unwrap();
+            assert_eq!(blobs.count(), 0, "seed {seed}");
+        }
         db.close().await.unwrap();
     }
 }
@@ -671,4 +741,192 @@ async fn mount_finishes_interrupted_work() {
     same(&data[..3000], &pattern(10_000, 1)[..3000], "kept part");
     assert!(data[3000..].iter().all(|&b| b == 0));
     assert_eq!((fs.statfs().inodes, fs.statfs().bytes), (2, 9000));
+}
+
+#[tokio::test]
+async fn large_files_live_in_blobs() {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let blobs = Arc::new(MemBlobs::new());
+    let (fs, db) = mount_blobs(store.clone(), blobs.clone(), small_blobs()).await;
+
+    // written whole: below the threshold in the database, at it in a blob
+    fs.write_file("/small", pattern(2999, 1), 0o644)
+        .await
+        .unwrap();
+    fs.write_file("/big", pattern(3000, 2), 0o644)
+        .await
+        .unwrap();
+    let (small, big) = (
+        fs.stat("/small").await.unwrap(),
+        fs.stat("/big").await.unwrap(),
+    );
+    assert_eq!((small.blob, big.blob), (false, true));
+    assert_eq!(
+        (blobs.len_of(small.ino), blobs.len_of(big.ino)),
+        (None, Some(3000))
+    );
+    assert_eq!(count_keys(&db, b'c').await, 3);
+    same(
+        &fs.read_file("/big").await.unwrap(),
+        &pattern(3000, 2),
+        "blob file",
+    );
+
+    // grown through a handle: inline -> chunks with patches and a hole -> blob
+    let fd = fs
+        .open_path("/grow", O_RDWR | O_CREAT, 0o644)
+        .await
+        .unwrap();
+    let mut model = b"tiny".to_vec();
+    fs.write(fd, 0, Bytes::from_static(b"tiny")).await.unwrap();
+    fs.fsync(fd).await.unwrap();
+    let mut put = |offset: usize, data: Bytes| {
+        if model.len() < offset + data.len() {
+            model.resize(offset + data.len(), 0);
+        }
+        model[offset..offset + data.len()].copy_from_slice(&data);
+        (offset as u64, data)
+    };
+    for (offset, data) in [put(1500, pattern(700, 3)), put(100, pattern(50, 4))] {
+        fs.write(fd, offset, data).await.unwrap();
+    }
+    fs.fsync(fd).await.unwrap(); // 2200 bytes: three chunks in the database
+    assert!(!fs.fstat(fd).await.unwrap().blob);
+    assert_eq!(count_keys(&db, b'c').await, 6);
+    // patches on stored chunks, then a write far past the end
+    for (offset, data) in [
+        put(1100, pattern(30, 5)),
+        put(2040, pattern(20, 6)),
+        put(6000, pattern(10, 7)),
+    ] {
+        fs.write(fd, offset, data).await.unwrap();
+    }
+    let stat = fs.fstat(fd).await.unwrap();
+    assert!(stat.blob, "6010 bytes is past the threshold");
+    assert_eq!(blobs.len_of(stat.ino), Some(6010));
+    let model_now = model.clone();
+    same(
+        &fs.read(fd, 0, 10_000).await.unwrap(),
+        &model_now,
+        "promoted file",
+    );
+    assert_eq!(count_keys(&db, b'c').await, 3, "its chunks are gone");
+    assert_eq!(count_keys(&db, b'g').await, 0);
+
+    // reads and writes go to the blob; truncate both ways
+    let mut put = |offset: usize, data: Bytes| {
+        if model.len() < offset + data.len() {
+            model.resize(offset + data.len(), 0);
+        }
+        model[offset..offset + data.len()].copy_from_slice(&data);
+        (offset as u64, data)
+    };
+    for (offset, data) in [
+        put(5990, pattern(100, 8)),
+        put(0, pattern(1, 9)),
+        put(9000, pattern(5, 10)),
+    ] {
+        fs.write(fd, offset, data).await.unwrap();
+    }
+    same(
+        &fs.read(fd, 5000, 5000).await.unwrap(),
+        &model[5000..],
+        "blob after writes",
+    );
+    model.truncate(4000);
+    fs.ftruncate(fd, 4000).await.unwrap();
+    model.resize(7000, 0);
+    fs.ftruncate(fd, 7000).await.unwrap();
+    same(
+        &fs.read(fd, 0, 10_000).await.unwrap(),
+        &model,
+        "blob after truncates",
+    );
+    assert_eq!(blobs.len_of(stat.ino), Some(7000));
+    fs.close(fd).await.unwrap();
+
+    // survives a remount; a blob file below the threshold stays a blob until emptied
+    fs.unmount().await.unwrap();
+    db.close().await.unwrap();
+    let (fs, db) = mount_blobs(store, blobs.clone(), small_blobs()).await;
+    same(
+        &fs.read_file("/grow").await.unwrap(),
+        &model,
+        "after remount",
+    );
+    fs.truncate_path("/grow", 10).await.unwrap();
+    assert!(fs.stat("/grow").await.unwrap().blob);
+    fs.write_file("/grow", Bytes::from_static(b"small again"), 0o644)
+        .await
+        .unwrap();
+    assert!(!fs.stat("/grow").await.unwrap().blob);
+    assert_eq!(blobs.len_of(stat.ino), None);
+    assert_eq!(&fs.read_file("/grow").await.unwrap()[..], b"small again");
+
+    // deleting: at once, through rename, and when the last handle closes
+    fs.write_file("/victim", pattern(5000, 11), 0o644)
+        .await
+        .unwrap();
+    assert_eq!(blobs.count(), 2);
+    fs.rename_path("/small", "/victim").await.unwrap();
+    assert_eq!(blobs.count(), 1);
+    let fd = fs.open_path("/big", O_RDWR, 0).await.unwrap();
+    fs.unlink_path("/big").await.unwrap();
+    fs.write(fd, 3000, pattern(3000, 12)).await.unwrap();
+    let both = [&pattern(3000, 2)[..], &pattern(3000, 12)[..]].concat();
+    same(&fs.read(fd, 0, 6000).await.unwrap(), &both, "unlinked blob");
+    assert_eq!(blobs.count(), 1);
+    fs.close(fd).await.unwrap();
+    assert_eq!(blobs.count(), 0);
+    fs.sync().await.unwrap();
+    assert_eq!(
+        (count_keys(&db, b'c').await, count_keys(&db, b'o').await),
+        (3, 0)
+    );
+    assert_eq!(fs.statfs().bytes, 2999 + 11);
+}
+
+/// What a crash can do to blobs, and what the next mount makes of it.
+#[tokio::test]
+async fn mount_repairs_blobs() {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let blobs = Arc::new(MemBlobs::new());
+    let (fs, db) = mount_blobs(store.clone(), blobs.clone(), small_blobs()).await;
+    fs.write_file("/kept", pattern(5000, 1), 0o644)
+        .await
+        .unwrap();
+    fs.write_file("/chunked", pattern(2000, 2), 0o644)
+        .await
+        .unwrap();
+    let kept = fs.stat("/kept").await.unwrap().ino;
+    let chunked = fs.stat("/chunked").await.unwrap().ino;
+    // appended data whose new size never reached the inode
+    blobs.write(kept, 5000, pattern(900, 3)).await.unwrap();
+    // a blob for a file that is still in the database (a promotion cut short),
+    // and one for an inode that does not exist (a create cut short)
+    blobs.create(chunked).await.unwrap();
+    blobs.write(chunked, 0, pattern(4000, 4)).await.unwrap();
+    blobs.create(999).await.unwrap();
+    db.flush().await.unwrap();
+    drop(fs); // no unmount
+    db.close().await.unwrap();
+
+    let (fs, _db) = mount_blobs(store, blobs.clone(), small_blobs()).await;
+    assert_eq!(blobs.count(), 1);
+    assert_eq!(blobs.len_of(kept), Some(5000));
+    same(
+        &fs.read_file("/kept").await.unwrap(),
+        &pattern(5000, 1),
+        "blob after repair",
+    );
+    same(
+        &fs.read_file("/chunked").await.unwrap(),
+        &pattern(2000, 2),
+        "chunked file",
+    );
+    // growing the file shows zeros, not the lost append
+    fs.truncate_path("/kept", 5500).await.unwrap();
+    assert!(fs.read_file("/kept").await.unwrap()[5000..]
+        .iter()
+        .all(|&b| b == 0));
 }

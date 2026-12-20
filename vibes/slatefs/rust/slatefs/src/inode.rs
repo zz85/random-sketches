@@ -49,6 +49,8 @@ pub struct Inode {
     /// A small file's whole content, or a symlink's target. A file with inline
     /// data has no chunks.
     pub inline: Option<Bytes>,
+    /// The file's data is in a blob (see [`crate::blob`]); it has no chunks.
+    pub blob: bool,
 }
 
 const VERSION: u8 = 1;
@@ -69,12 +71,13 @@ impl Inode {
         b.put_i64_le(self.ctime);
         b.put_i64_le(self.btime);
         b.put_u64_le(self.parent);
+        // 0: chunks, 1: inline data follows, 2: a blob
         match &self.inline {
             Some(data) => {
                 b.put_u8(1);
                 b.put_slice(data);
             }
-            None => b.put_u8(0),
+            None => b.put_u8(if self.blob { 2 } else { 0 }),
         }
         b.freeze()
     }
@@ -98,7 +101,9 @@ impl Inode {
         let ctime = v.get_i64_le();
         let btime = v.get_i64_le();
         let parent = v.get_u64_le();
-        let inline = (v.get_u8() == 1).then_some(v);
+        let tag = v.get_u8();
+        let inline = (tag == 1).then_some(v);
+        let blob = tag == 2;
         Ok(Inode {
             ino,
             kind,
@@ -113,6 +118,7 @@ impl Inode {
             btime,
             parent,
             inline,
+            blob,
         })
     }
 }
@@ -131,6 +137,8 @@ pub struct Stat {
     pub mtime: i64,
     pub ctime: i64,
     pub btime: i64,
+    /// The file's data is in a blob, outside the database.
+    pub blob: bool,
 }
 
 impl From<&Inode> for Stat {
@@ -147,6 +155,7 @@ impl From<&Inode> for Stat {
             mtime: i.mtime,
             ctime: i.ctime,
             btime: i.btime,
+            blob: i.blob,
         }
     }
 }

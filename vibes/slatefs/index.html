@@ -103,7 +103,7 @@
         <label class="pick">Large file <select id="benchMb"><option>16</option><option selected>64</option><option>256</option></select> MiB</label>
         <label class="pick"><input id="benchRaw" type="checkbox" checked> compare with plain OPFS files</label>
       </div>
-      <p class="small">Both run in the worker that holds the database. Plain OPFS is one file per file through sync access handles, the fastest file API a browser has; it is the baseline, and for the large file the upper bound.</p>
+      <p class="small">Both run in the worker that holds the database. Plain OPFS is one file per file through sync access handles, the fastest file API a browser has. Files of 1 MiB or more are stored that way by SlateFS too (as blobs), so the large file measures the layers above OPFS.</p>
       <div class="scroll"><table id="benchOut"><thead><tr><th>Operation</th><th class="num">SlateFS</th><th class="num">rate</th><th class="num">plain OPFS</th><th class="num">rate</th><th class="num">SlateFS is</th></tr></thead><tbody></tbody></table></div>
     </div>
   </section>

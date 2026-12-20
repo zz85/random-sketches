@@ -21,6 +21,10 @@
 //! - A read that spans chunks is one range scan, and sequential reads fetch
 //!   ahead with a window that doubles.
 //!
+//! - Large files bypass the database. With a blob store mounted, a file of
+//!   `blob_min` bytes or more keeps its data in one blob and only its inode in
+//!   SlateDB (see [`crate::blob`]); reads and writes go straight to the blob.
+//!
 //! ## Locking
 //!
 //! `ns` (a read-write lock) guards the namespace: every operation that reads or
@@ -29,6 +33,7 @@
 //! file lock (to store the inode at flush) but never the other way round.
 //! Functions ending in `_nl` expect the caller to hold `ns`.
 
+use crate::blob::BlobStore;
 use crate::chunk::{self, Patch};
 use crate::error::{FsError, Result};
 use crate::inode::{decode_dirent, encode_dirent, DirEntry, FileType, Inode, Stat};
@@ -75,6 +80,9 @@ pub struct Options {
     pub dentry_cache: usize,
     /// Most chunks fetched ahead of a sequential reader.
     pub readahead_chunks: u64,
+    /// A file of at least this size is stored as a blob, outside the database,
+    /// when the file system is mounted with a blob store.
+    pub blob_min: u64,
 }
 
 impl Default for Options {
@@ -86,6 +94,7 @@ impl Default for Options {
             inode_cache: 16_384,
             dentry_cache: 32_768,
             readahead_chunks: 32,
+            blob_min: 1024 * 1024,
         }
     }
 }
@@ -237,6 +246,11 @@ struct FileBuf {
     db_size: u64,
     /// The stored inode's inline data. `Some` means no chunk exists at all.
     db_inline: Option<Bytes>,
+    /// The file's data is in a blob: reads and writes go straight to it, and
+    /// nothing below about chunks applies.
+    db_blob: bool,
+    /// The blob was written since it was last made durable.
+    blob_dirty: bool,
     dirty: BTreeMap<u64, Dirty>,
     dirty_bytes: usize,
     /// Size or times changed since the last flush.
@@ -289,12 +303,15 @@ struct State {
     super_dirty: bool,
     gc: VecDeque<GcJob>,
     orphans: HashSet<Ino>,
+    /// Blobs of deleted files, to delete.
+    dead_blobs: Vec<Ino>,
 }
 
 struct Inner {
     db: Db,
     clock: Arc<dyn SystemClock>,
     opts: Options,
+    blobs: Option<Arc<dyn BlobStore>>,
     chunk: u64,
     ns: RwLock<()>,
     st: Mutex<State>,
@@ -325,7 +342,29 @@ fn gc_value(hi: u64) -> Bytes {
 
 impl Fs {
     /// Mounts the file system stored in `db`, creating it if the database is empty.
+    /// Every file's data is stored in the database.
     pub async fn mount(db: Db, clock: Arc<dyn SystemClock>, opts: Options) -> Result<Fs> {
+        Self::mount_inner(db, clock, opts, None).await
+    }
+
+    /// Like [`mount`](Self::mount), with files of at least `opts.blob_min` bytes
+    /// stored in `blobs`. A volume that holds blobs must always be mounted with
+    /// the store that has them.
+    pub async fn mount_with_blobs(
+        db: Db,
+        clock: Arc<dyn SystemClock>,
+        opts: Options,
+        blobs: Arc<dyn BlobStore>,
+    ) -> Result<Fs> {
+        Self::mount_inner(db, clock, opts, Some(blobs)).await
+    }
+
+    async fn mount_inner(
+        db: Db,
+        clock: Arc<dyn SystemClock>,
+        opts: Options,
+        blobs: Option<Arc<dyn BlobStore>>,
+    ) -> Result<Fs> {
         if opts.inline_max >= opts.chunk_size {
             return Err(FsError::Invalid("inline_max must be below chunk_size"));
         }
@@ -358,6 +397,7 @@ impl Fs {
                 btime: now,
                 parent: ROOT,
                 inline: None,
+                blob: false,
             };
             let mut batch = WriteBatch::new();
             batch.put_bytes(Bytes::from_static(keys::SUPER), sb.encode());
@@ -381,10 +421,12 @@ impl Fs {
                     super_dirty: false,
                     gc: VecDeque::new(),
                     orphans: HashSet::new(),
+                    dead_blobs: Vec::new(),
                 }),
                 db,
                 clock,
                 opts,
+                blobs,
                 ns: RwLock::new(()),
             }),
         };
@@ -392,12 +434,49 @@ impl Fs {
             fs.recover().await?;
             if !sb.clean {
                 fs.recount().await?;
+                fs.sweep_blobs().await?;
             }
             // From here on the stored counters may fall behind.
             fs.state().super_dirty = true;
             fs.store_super(false).await?;
         }
         Ok(fs)
+    }
+
+    fn blobs(&self) -> Result<&Arc<dyn BlobStore>> {
+        self.inner.blobs.as_ref().ok_or_else(|| {
+            FsError::Io("the volume has blob files, but was mounted without a blob store".into())
+        })
+    }
+
+    /// After an unclean shutdown: deletes blobs no inode owns, and cuts blobs
+    /// that are longer than their inode says (see [`crate::blob`]).
+    async fn sweep_blobs(&self) -> Result<()> {
+        let Some(blobs) = &self.inner.blobs else {
+            return Ok(());
+        };
+        for (id, len) in blobs.list().await? {
+            match self.inode_opt_nl(id).await? {
+                Some(inode) if inode.blob => {
+                    if len > inode.size {
+                        blobs.truncate(id, inode.size).await?;
+                    }
+                }
+                _ => blobs.delete(id).await?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the blobs of files that are gone.
+    async fn drop_dead_blobs(&self) -> Result<()> {
+        let dead = std::mem::take(&mut self.state().dead_blobs);
+        if let Some(blobs) = &self.inner.blobs {
+            for ino in dead {
+                blobs.delete(ino).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Counts inodes and bytes from the inodes themselves, after a mount that
@@ -590,6 +669,22 @@ impl Fs {
         mode: u32,
         inline: Option<Bytes>,
         size: u64,
+        batch: WriteBatch,
+    ) -> Result<Inode> {
+        self.create_full_nl(parent, name, kind, mode, inline, false, size, batch)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_full_nl(
+        &self,
+        parent: Ino,
+        name: &[u8],
+        kind: FileType,
+        mode: u32,
+        inline: Option<Bytes>,
+        blob: bool,
+        size: u64,
         mut batch: WriteBatch,
     ) -> Result<Inode> {
         check_name(name)?;
@@ -613,6 +708,7 @@ impl Fs {
             btime: now,
             parent: if kind == FileType::Dir { parent } else { 0 },
             inline,
+            blob,
         };
         dir.mtime = now;
         dir.ctime = now;
@@ -701,7 +797,7 @@ impl Fs {
 
     /// Chunks a file of `size` bytes occupies in the database.
     fn chunks_of(&self, inode: &Inode) -> u64 {
-        if inode.inline.is_some() {
+        if inode.inline.is_some() || inode.blob {
             0
         } else {
             inode.size.div_ceil(self.inner.chunk)
@@ -758,6 +854,9 @@ impl Fs {
                 st.inodes.put(inode.ino, inode);
             }
             AfterUnlink::Gone { chunks, size } => {
+                if inode.blob {
+                    st.dead_blobs.push(inode.ino);
+                }
                 st.inodes.pop(&inode.ino);
                 st.inode_count = st.inode_count.saturating_sub(1);
                 st.used_bytes = st.used_bytes.saturating_sub(size);
@@ -792,11 +891,13 @@ impl Fs {
         batch.put_bytes(Bytes::copy_from_slice(&keys::inode(parent)), dir.encode());
         let after = self.drop_link_nl(&mut inode, now, &mut batch);
         self.inner.db.write(batch).await?;
-        let mut st = self.state();
-        st.dentries.put((parent, name.into()), None);
-        st.inodes.put(parent, dir);
-        self.after_unlink(&mut st, inode, after);
-        Ok(())
+        {
+            let mut st = self.state();
+            st.dentries.put((parent, name.into()), None);
+            st.inodes.put(parent, dir);
+            self.after_unlink(&mut st, inode, after);
+        }
+        self.drop_dead_blobs().await
     }
 
     async fn is_empty_nl(&self, dir: Ino) -> Result<bool> {
@@ -966,25 +1067,27 @@ impl Fs {
             batch.put_bytes(Bytes::copy_from_slice(&keys::inode(new_parent)), d.encode());
         }
         self.inner.db.write(batch).await?;
-        let mut st = self.state();
-        st.dentries.put((parent, name.into()), None);
-        st.dentries
-            .put((new_parent, new_name.into()), Some((ino, kind)));
-        st.inodes.put(ino, moved);
-        st.inodes.put(parent, from_dir);
-        if let Some(d) = to_dir {
-            st.inodes.put(new_parent, d);
-        }
-        match replaced {
-            Some((target, None)) => {
-                st.inodes.pop(&target);
-                st.inode_count = st.inode_count.saturating_sub(1);
-                st.super_dirty = true;
+        {
+            let mut st = self.state();
+            st.dentries.put((parent, name.into()), None);
+            st.dentries
+                .put((new_parent, new_name.into()), Some((ino, kind)));
+            st.inodes.put(ino, moved);
+            st.inodes.put(parent, from_dir);
+            if let Some(d) = to_dir {
+                st.inodes.put(new_parent, d);
             }
-            Some((_, Some((victim, after)))) => self.after_unlink(&mut st, victim, after),
-            None => {}
+            match replaced {
+                Some((target, None)) => {
+                    st.inodes.pop(&target);
+                    st.inode_count = st.inode_count.saturating_sub(1);
+                    st.super_dirty = true;
+                }
+                Some((_, Some((victim, after)))) => self.after_unlink(&mut st, victim, after),
+                None => {}
+            }
         }
-        Ok(())
+        self.drop_dead_blobs().await
     }
 
     /// Changes attributes. A size change truncates or extends the file.
@@ -1105,6 +1208,8 @@ impl Fs {
                         size: inode.size,
                         db_size: inode.size,
                         db_inline: inode.inline.clone(),
+                        db_blob: inode.blob,
+                        blob_dirty: false,
                         dirty: BTreeMap::new(),
                         dirty_bytes: 0,
                         meta_dirty: false,
@@ -1172,20 +1277,25 @@ impl Fs {
             }
         }
         self.inner.db.write(batch).await?;
-        let mut st = self.state();
-        st.orphans.remove(&ino);
-        if let Some(inode) = inode {
-            if inode.nlink == 0 {
-                st.inodes.pop(&ino);
-                st.inode_count = st.inode_count.saturating_sub(1);
-                st.used_bytes = st.used_bytes.saturating_sub(inode.size);
-                st.super_dirty = true;
+        {
+            let mut st = self.state();
+            st.orphans.remove(&ino);
+            if let Some(inode) = inode {
+                if inode.nlink == 0 {
+                    if inode.blob {
+                        st.dead_blobs.push(ino);
+                    }
+                    st.inodes.pop(&ino);
+                    st.inode_count = st.inode_count.saturating_sub(1);
+                    st.used_bytes = st.used_bytes.saturating_sub(inode.size);
+                    st.super_dirty = true;
+                }
+            }
+            if let Some(job) = job {
+                st.gc.push_back(job);
             }
         }
-        if let Some(job) = job {
-            st.gc.push_back(job);
-        }
-        Ok(())
+        self.drop_dead_blobs().await
     }
 
     fn new_handle(&self, file: Arc<OpenFile>, flags: u32) -> u64 {
@@ -1374,6 +1484,12 @@ impl Fs {
         if offset >= end {
             return Ok(Bytes::new());
         }
+        if buf.db_blob {
+            let total = (end - offset) as usize;
+            let mut data = self.blobs()?.read(ino, offset, total).await?;
+            data.resize(total, 0); // a blob shorter than its file reads as zeros there
+            return Ok(Bytes::from(data));
+        }
         let c = self.inner.chunk;
         let (first, last) = (offset / c, (end - 1) / c);
 
@@ -1557,6 +1673,13 @@ impl Fs {
             .checked_add(len as u64)
             .filter(|&e| e <= MAX_FILE_SIZE)
             .ok_or(FsError::TooLarge)?;
+        if buf.db_blob {
+            self.blobs()?.write(file.ino, offset, data).await?;
+            buf.blob_dirty = true;
+            buf.size = buf.size.max(end);
+            self.touch(file, buf);
+            return Ok(len);
+        }
         let c = self.inner.chunk;
         buf.ra.cache.clear();
         let mut pos = offset;
@@ -1586,10 +1709,28 @@ impl Fs {
         file.dirty.store(true, Ordering::Relaxed);
         file.dirty_bytes
             .store(buf.dirty_bytes as u64, Ordering::Relaxed);
-        if buf.dirty_bytes >= self.inner.opts.write_buffer {
+        // A full buffer is stored; a file that has grown large moves to a blob.
+        if buf.dirty_bytes >= self.inner.opts.write_buffer || self.wants_blob(buf) {
             self.flush_locked(file, buf).await?;
         }
         Ok(len)
+    }
+
+    /// Marks an open file as changed now.
+    fn touch(&self, file: &OpenFile, buf: &mut FileBuf) {
+        let now = self.now();
+        buf.meta_dirty = true;
+        buf.mtime = Some(now);
+        file.size.store(buf.size, Ordering::Relaxed);
+        file.mtime.store(now, Ordering::Relaxed);
+        file.dirty.store(true, Ordering::Relaxed);
+        file.dirty_bytes
+            .store(buf.dirty_bytes as u64, Ordering::Relaxed);
+    }
+
+    /// True for a file that is stored in the database and is large enough for a blob.
+    fn wants_blob(&self, buf: &FileBuf) -> bool {
+        !buf.db_blob && self.inner.blobs.is_some() && buf.size >= self.inner.opts.blob_min
     }
 
     async fn truncate_locked(&self, file: &OpenFile, buf: &mut FileBuf, size: u64) -> Result<()> {
@@ -1597,6 +1738,25 @@ impl Fs {
             return Err(FsError::TooLarge);
         }
         if size == buf.size {
+            return Ok(());
+        }
+        if buf.db_blob {
+            if size == 0 {
+                return self.demote_locked(file, buf).await;
+            }
+            let shrink = size < buf.size;
+            if !shrink {
+                self.blobs()?.truncate(file.ino, size).await?;
+                buf.blob_dirty = true;
+            }
+            buf.size = size;
+            self.touch(file, buf);
+            if shrink {
+                // The inode first: if a crash comes between the two, the next
+                // mount cuts the blob to the size the inode has.
+                self.flush_locked(file, buf).await?;
+                self.blobs()?.truncate(file.ino, size).await?;
+            }
             return Ok(());
         }
         let c = self.inner.chunk;
@@ -1679,6 +1839,12 @@ impl Fs {
         if buf.dirty.is_empty() && !buf.meta_dirty && buf.pending_gc.is_none() {
             file.dirty.store(false, Ordering::Relaxed);
             return Ok(());
+        }
+        if buf.db_blob {
+            return self.flush_blob_locked(file, buf).await;
+        }
+        if self.wants_blob(buf) {
+            return self.promote_locked(file, buf).await;
         }
         let ino = file.ino;
         let mut batch = WriteBatch::new();
@@ -1777,6 +1943,187 @@ impl Fs {
         Ok(())
     }
 
+    /// Stores a blob file's state: the blob is made durable, then its inode.
+    async fn flush_blob_locked(&self, file: &OpenFile, buf: &mut FileBuf) -> Result<()> {
+        let ino = file.ino;
+        if buf.blob_dirty {
+            self.blobs()?.sync(ino).await?;
+            buf.blob_dirty = false;
+        }
+        if buf.meta_dirty {
+            let _ns = self.inner.ns.write().await;
+            if let Some(mut inode) = self.inode_opt_nl(ino).await? {
+                let old_size = inode.size;
+                inode.size = buf.size;
+                if let Some(mtime) = buf.mtime {
+                    inode.mtime = mtime;
+                    inode.ctime = mtime;
+                }
+                self.inner
+                    .db
+                    .put_bytes(Bytes::copy_from_slice(&keys::inode(ino)), inode.encode())
+                    .await?;
+                let mut st = self.state();
+                st.used_bytes = (st.used_bytes + buf.size).saturating_sub(old_size);
+                st.super_dirty = true;
+                st.inodes.put(ino, inode);
+            }
+        }
+        buf.meta_dirty = false;
+        buf.mtime = None;
+        buf.db_size = buf.size;
+        file.dirty.store(false, Ordering::Relaxed);
+        file.dirty_bytes.store(0, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Moves a file that has grown to `blob_min` bytes out of the database: its
+    /// stored chunks and buffered writes are copied to a new blob, the blob is
+    /// made durable, and one batch then switches the inode over and records the
+    /// chunks for deletion.
+    async fn promote_locked(&self, file: &OpenFile, buf: &mut FileBuf) -> Result<()> {
+        let ino = file.ino;
+        let c = self.inner.chunk;
+        let blobs = self.blobs()?.clone();
+        blobs.create(ino).await?;
+        let stored = if buf.db_inline.is_some() {
+            0
+        } else {
+            buf.db_size.div_ceil(c)
+        };
+        // What the database has, with buffered patches applied. Chunks that are
+        // buffered whole are written below; chunks past the end are dropped.
+        let mut patched = HashSet::new();
+        if let Some(inline) = buf.db_inline.as_ref().filter(|d| !d.is_empty()) {
+            if !buf.dirty.contains_key(&0) {
+                blobs.write(ino, 0, inline.clone()).await?;
+            }
+        } else if stored > 0 {
+            let live = stored.min(buf.size.div_ceil(c));
+            let (start, end) = (keys::chunk(ino, 0), keys::chunk(ino, live));
+            let options = ScanOptions {
+                read_ahead_bytes: 1 << 20,
+                ..ScanOptions::default()
+            };
+            let mut it = self
+                .inner
+                .db
+                .scan_with_options(&start[..]..&end[..], &options)
+                .await?;
+            while let Some(kv) = it.next().await? {
+                let Some(index) = keys::chunk_index(&kv.key) else {
+                    continue;
+                };
+                let content =
+                    chunk::decode(kv.value).map_err(|e| FsError::Corrupt(e.to_string()))?;
+                let data = match buf.dirty.get(&index) {
+                    Some(Dirty::Full(_)) => continue,
+                    Some(Dirty::Patch(patch)) => {
+                        patched.insert(index);
+                        Bytes::from(patch.apply_to(&content))
+                    }
+                    None => content,
+                };
+                blobs.write(ino, index * c, data).await?;
+            }
+        }
+        for (index, dirty) in buf.dirty.iter_mut() {
+            let data = match dirty {
+                Dirty::Full(chunk) => chunk.share(),
+                Dirty::Patch(_) if patched.contains(index) => continue,
+                Dirty::Patch(patch) => Bytes::from(patch.apply_to(&[])), // a patch on a hole
+            };
+            blobs.write(ino, *index * c, data).await?;
+        }
+        blobs.truncate(ino, buf.size).await?;
+        blobs.sync(ino).await?;
+
+        let gc_hi = stored.max(buf.pending_gc.map_or(0, |(_, hi)| hi));
+        let mut batch = WriteBatch::new();
+        if gc_hi > 0 {
+            batch.put_bytes(Bytes::copy_from_slice(&keys::gc(ino, 0)), gc_value(gc_hi));
+        }
+        let moved = {
+            let _ns = self.inner.ns.write().await;
+            match self.inode_opt_nl(ino).await? {
+                Some(mut inode) => {
+                    let old_size = inode.size;
+                    inode.size = buf.size;
+                    if let Some(mtime) = buf.mtime {
+                        inode.mtime = mtime;
+                        inode.ctime = mtime;
+                    }
+                    inode.inline = None;
+                    inode.blob = true;
+                    batch.put_bytes(Bytes::copy_from_slice(&keys::inode(ino)), inode.encode());
+                    self.inner.db.write(batch).await?;
+                    let mut st = self.state();
+                    st.used_bytes = (st.used_bytes + buf.size).saturating_sub(old_size);
+                    st.super_dirty = true;
+                    st.inodes.put(ino, inode);
+                    true
+                }
+                None => false, // deleted while this file was being released
+            }
+        };
+        buf.mtime = None;
+        buf.ra.cache.clear();
+        buf.db_size = buf.size;
+        buf.db_inline = None;
+        buf.dirty.clear();
+        buf.dirty_bytes = 0;
+        buf.meta_dirty = false;
+        buf.pending_gc = None;
+        buf.blob_dirty = false;
+        file.dirty.store(false, Ordering::Relaxed);
+        file.dirty_bytes.store(0, Ordering::Relaxed);
+        if !moved {
+            return blobs.delete(ino).await;
+        }
+        buf.db_blob = true;
+        if gc_hi > 0 {
+            self.gc_range(ino, 0, gc_hi).await?;
+        }
+        Ok(())
+    }
+
+    /// Truncates a blob file to nothing: it becomes an empty file in its inode
+    /// again, and the blob is deleted.
+    async fn demote_locked(&self, file: &OpenFile, buf: &mut FileBuf) -> Result<()> {
+        let ino = file.ino;
+        let now = self.now();
+        {
+            let _ns = self.inner.ns.write().await;
+            if let Some(mut inode) = self.inode_opt_nl(ino).await? {
+                let old_size = inode.size;
+                inode.size = 0;
+                inode.blob = false;
+                inode.inline = Some(Bytes::new());
+                inode.mtime = now;
+                inode.ctime = now;
+                self.inner
+                    .db
+                    .put_bytes(Bytes::copy_from_slice(&keys::inode(ino)), inode.encode())
+                    .await?;
+                let mut st = self.state();
+                st.used_bytes = st.used_bytes.saturating_sub(old_size);
+                st.super_dirty = true;
+                st.inodes.put(ino, inode);
+            }
+        }
+        buf.size = 0;
+        buf.db_size = 0;
+        buf.db_inline = Some(Bytes::new());
+        buf.db_blob = false;
+        buf.blob_dirty = false;
+        buf.meta_dirty = false;
+        buf.mtime = None;
+        file.size.store(0, Ordering::Relaxed);
+        file.mtime.store(now, Ordering::Relaxed);
+        file.dirty.store(false, Ordering::Relaxed);
+        self.blobs()?.delete(ino).await
+    }
+
     /// Deletes the chunks `lo..hi` of `ino`, then the record that asked for it.
     async fn gc_range(&self, ino: Ino, lo: u64, hi: u64) -> Result<()> {
         let mut next = lo;
@@ -1818,6 +2165,7 @@ impl Fs {
                 self.flush_locked(&file, &mut buf).await?;
             }
         }
+        self.drop_dead_blobs().await?;
         let mut budget = 8 * GC_BATCH;
         while budget > 0 {
             let Some(job) = self.state().gc.pop_front() else {
@@ -2206,6 +2554,9 @@ impl Fs {
                     .await?;
                     return Ok(());
                 }
+                if self.inner.blobs.is_some() && size >= self.inner.opts.blob_min {
+                    return self.create_blob_file_nl(parent, name, mode, data).await;
+                }
                 return self.create_with_data_nl(parent, name, mode, data).await;
             }
         }
@@ -2230,20 +2581,7 @@ impl Fs {
         check_name(name)?;
         self.dir_nl(parent).await?;
         let mut batch = WriteBatch::new();
-        // Peek at the number the create below will take, so the chunks can go in its batch.
-        let ino = {
-            let st = self.state();
-            (st.next_ino < st.ino_limit).then_some(st.next_ino)
-        };
-        let ino = match ino {
-            Some(ino) => ino,
-            None => {
-                // Refill the reservation, then hand the number back for `create_nl`.
-                let ino = self.alloc_ino_nl().await?;
-                self.state().next_ino = ino;
-                ino
-            }
-        };
+        let ino = self.peek_ino_nl().await?;
         let c = self.inner.chunk as usize;
         let size = data.len() as u64;
         let mut index = 0u64;
@@ -2261,6 +2599,56 @@ impl Fs {
             .await?;
         debug_assert_eq!(inode.ino, ino);
         Ok(())
+    }
+
+    /// The inode number the next create will take, so that data can be stored
+    /// under it before the inode exists.
+    async fn peek_ino_nl(&self) -> Result<Ino> {
+        let ino = {
+            let st = self.state();
+            (st.next_ino < st.ino_limit).then_some(st.next_ino)
+        };
+        match ino {
+            Some(ino) => Ok(ino),
+            None => {
+                // Refill the reservation, then hand the number back.
+                let ino = self.alloc_ino_nl().await?;
+                self.state().next_ino = ino;
+                Ok(ino)
+            }
+        }
+    }
+
+    /// Creates a file large enough for a blob: the blob is written and made
+    /// durable, then one batch adds the inode and the directory entry.
+    async fn create_blob_file_nl(
+        &self,
+        parent: Ino,
+        name: &[u8],
+        mode: u32,
+        data: Bytes,
+    ) -> Result<()> {
+        check_name(name)?;
+        self.dir_nl(parent).await?;
+        let ino = self.peek_ino_nl().await?;
+        let blobs = self.blobs()?;
+        let size = data.len() as u64;
+        let created = async {
+            blobs.create(ino).await?;
+            blobs.write(ino, 0, data).await?;
+            blobs.sync(ino).await?;
+            let batch = WriteBatch::new();
+            let inode = self
+                .create_full_nl(parent, name, FileType::File, mode, None, true, size, batch)
+                .await?;
+            debug_assert_eq!(inode.ino, ino);
+            Ok(())
+        }
+        .await;
+        if created.is_err() {
+            let _ = blobs.delete(ino).await;
+        }
+        created
     }
 }
 

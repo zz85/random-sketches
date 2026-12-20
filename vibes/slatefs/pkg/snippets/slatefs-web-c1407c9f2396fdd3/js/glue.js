@@ -4,7 +4,9 @@
 //    runtime lets queued messages in;
 //  - an object store on the Origin Private File System (OPFS). Objects are files;
 //    reads and writes go through FileSystemSyncAccessHandle, which only exists in
-//    dedicated workers, straight into and out of wasm memory (no copies).
+//    dedicated workers, straight into and out of wasm memory (no copies);
+//  - blobs: files under blobs/ in the same directory that are read and written
+//    in place through the same cache of handles (the data of large files).
 //
 // Everything here runs in the worker that owns the wasm instance.
 
@@ -77,18 +79,19 @@ function closeEntry(store, path) {
   if (!e) return;
   store.open.delete(path);
   store.slots.delete(e.slot);
+  try { if (e.dirty) e.handle.flush(); } catch (_) { /* nothing to be done */ }
   try { e.handle.close(); } catch (_) { /* already closed */ }
 }
 
-async function openEntry(store, path) {
+async function openEntry(store, path, create = false) {
   const pending = store.opening.get(path);
   if (pending) return pending;
   const p = (async () => {
     const [dirPath, name] = split(path);
     let fh;
     try {
-      const dir = await dirFor(store, dirPath, false);
-      fh = await dir.getFileHandle(name);
+      const dir = await dirFor(store, dirPath, create);
+      fh = await dir.getFileHandle(name, { create });
     } catch (e) {
       if (isNotFound(e)) throw notFound(path);
       throw e;
@@ -96,7 +99,7 @@ async function openEntry(store, path) {
     let mtime = store.meta.get(path)?.mtime;
     if (mtime === undefined) mtime = (await fh.getFile()).lastModified;
     const handle = await fh.createSyncAccessHandle();
-    const entry = { slot: nextSlot++, handle, size: handle.getSize(), mtime, path };
+    const entry = { slot: nextSlot++, handle, size: handle.getSize(), mtime, path, dirty: false };
     store.open.set(path, entry);
     store.slots.set(entry.slot, entry);
     store.meta.set(path, { size: entry.size, mtime });
@@ -149,6 +152,57 @@ export function opfs_read(id, slot, ptr, len, at) {
   const n = e.handle.read(new Uint8Array(memory.buffer, ptr, len), { at });
   store.stats.reads++; store.stats.readBytes += n;
   return n;
+}
+
+// ---------- blobs: files changed in place ----------
+
+export async function opfs_acquire_create(id, path) {
+  return (await openEntry(stores.get(id), path, true)).slot;
+}
+
+// Writes len bytes of wasm memory at `at`; a gap past the end is zeros.
+// Returns -1 if the slot is gone.
+export function opfs_write(id, slot, ptr, len, at) {
+  const store = stores.get(id);
+  const e = store.slots.get(slot);
+  if (!e) return -1;
+  const n = e.handle.write(new Uint8Array(memory.buffer, ptr, len), { at });
+  if (n !== len) throw new Error(`short write: ${n} of ${len} bytes (storage quota?)`);
+  e.dirty = true;
+  e.size = Math.max(e.size, at + len);
+  store.stats.writes++; store.stats.writeBytes += len;
+  return n;
+}
+
+export function opfs_truncate(id, slot, size) {
+  const e = stores.get(id).slots.get(slot);
+  if (!e) return -1;
+  e.handle.truncate(size);
+  e.dirty = true;
+  e.size = size;
+  return 0;
+}
+
+export function opfs_flush(id, slot) {
+  const e = stores.get(id).slots.get(slot);
+  if (!e) return -1;
+  e.handle.flush();
+  e.dirty = false;
+  return 0;
+}
+
+// The files in directory `dir` with their sizes now: [name, size, name, size, ...]
+export async function opfs_blob_list(id, dir) {
+  const store = stores.get(id);
+  const out = [];
+  let d;
+  try { d = await dirFor(store, dir, false); } catch (e) { if (isNotFound(e)) return out; throw e; }
+  for await (const [name, h] of d.entries()) {
+    if (h.kind !== 'file') continue;
+    const open = store.open.get(`${dir}/${name}`);
+    out.push(name, open ? open.handle.getSize() : (await h.getFile()).size);
+  }
+  return out;
 }
 
 // mode: 0 overwrite, 1 create (fails if the object exists), 2 update (etag must match)
@@ -246,6 +300,12 @@ export async function opfs_list(id, prefix) {
       const path = base ? `${base}/${name}` : name;
       if (h.kind === 'directory') { await walk(h, path); continue; }
       if (name.startsWith('.tmp-')) continue;
+      const open = store.open.get(path);
+      if (open?.dirty || path.startsWith('blobs/')) {
+        // a file that changes in place: its size now, never a remembered one
+        out.push(path, open ? open.handle.getSize() : (await h.getFile()).size, open ? open.mtime : Date.now());
+        continue;
+      }
       let m = store.meta.get(path);
       if (!m) {
         try {

@@ -446,3 +446,155 @@ impl Drop for OpfsUpload {
         }
     }
 }
+
+/// Blobs as OPFS files under `blobs/`, next to the database's objects.
+///
+/// Reads and writes are synchronous calls on a cached access handle; only the
+/// first use of a blob (or the first after its handle was evicted) awaits.
+pub struct OpfsBlobs {
+    store: std::sync::Arc<OpfsStore>,
+}
+
+const BLOB_DIR: &str = "blobs";
+
+fn blob_path(id: u64) -> String {
+    format!("{BLOB_DIR}/{id:016x}")
+}
+
+fn io(error: Error) -> slatefs::FsError {
+    slatefs::FsError::Io(error.to_string())
+}
+
+fn gone(what: &str, id: u64) -> slatefs::FsError {
+    slatefs::FsError::Io(format!("{what} blob {id}: its file handle was closed"))
+}
+
+fn blob_listing(value: JsValue) -> Vec<(u64, u64)> {
+    let array = js_sys::Array::from(&value);
+    let mut out = Vec::with_capacity(array.length() as usize / 2);
+    let mut i = 0;
+    while i + 1 < array.length() {
+        let name = array.get(i).as_string().unwrap_or_default();
+        if let Ok(id) = u64::from_str_radix(&name, 16) {
+            out.push((id, array.get(i + 1).as_f64().unwrap_or(0.0) as u64));
+        }
+        i += 2;
+    }
+    out
+}
+
+impl OpfsBlobs {
+    pub fn new(store: std::sync::Arc<OpfsStore>) -> Self {
+        OpfsBlobs { store }
+    }
+
+    /// The slot of the blob's open handle. It stays valid until the next await.
+    async fn slot(&self, id: u64, create: bool) -> slatefs::Result<u32> {
+        let path = blob_path(id);
+        let slot = glue::opfs_acquire(self.store.id, &path);
+        if slot != 0 {
+            return Ok(slot);
+        }
+        let open = if create {
+            glue::opfs_acquire_create(self.store.id, &path)
+        } else {
+            glue::opfs_acquire_async(self.store.id, &path)
+        };
+        Ok(call(open, &path, as_f64).await.map_err(io)? as u32)
+    }
+
+    fn check(
+        result: std::result::Result<i32, JsValue>,
+        what: &str,
+        id: u64,
+    ) -> slatefs::Result<()> {
+        match result {
+            Ok(n) if n >= 0 => Ok(()),
+            Ok(_) => Err(gone(what, id)),
+            Err(error) => Err(io(to_error(error, &blob_path(id)))),
+        }
+    }
+}
+
+#[async_trait]
+impl slatefs::BlobStore for OpfsBlobs {
+    async fn create(&self, id: u64) -> slatefs::Result<()> {
+        let slot = self.slot(id, true).await?;
+        Self::check(glue::opfs_truncate(self.store.id, slot, 0.0), "create", id)
+    }
+
+    async fn read(&self, id: u64, offset: u64, len: usize) -> slatefs::Result<Vec<u8>> {
+        let slot = self.slot(id, false).await?;
+        let size = glue::opfs_size(self.store.id, slot);
+        if size < 0.0 {
+            return Err(gone("read", id));
+        }
+        let len = (size as u64).saturating_sub(offset).min(len as u64) as usize;
+        let mut buf: Vec<u8> = Vec::with_capacity(len);
+        if len > 0 {
+            let read = glue::opfs_read(
+                self.store.id,
+                slot,
+                buf.as_mut_ptr() as u32,
+                len as u32,
+                offset as f64,
+            );
+            if read < 0 {
+                return Err(gone("read", id));
+            }
+            // SAFETY: the read filled `read` bytes, at most `len`.
+            unsafe { buf.set_len((read as usize).min(len)) };
+        }
+        Ok(buf)
+    }
+
+    async fn write(&self, id: u64, offset: u64, data: Bytes) -> slatefs::Result<()> {
+        let slot = self.slot(id, false).await?;
+        if data.is_empty() {
+            return Ok(());
+        }
+        let written = glue::opfs_write(
+            self.store.id,
+            slot,
+            data.as_ptr() as u32,
+            data.len() as u32,
+            offset as f64,
+        );
+        Self::check(written, "write", id)
+    }
+
+    async fn truncate(&self, id: u64, size: u64) -> slatefs::Result<()> {
+        let slot = self.slot(id, false).await?;
+        Self::check(
+            glue::opfs_truncate(self.store.id, slot, size as f64),
+            "truncate",
+            id,
+        )
+    }
+
+    async fn sync(&self, id: u64) -> slatefs::Result<()> {
+        // A handle that was evicted flushed on its way out: nothing to open.
+        let slot = glue::opfs_acquire(self.store.id, &blob_path(id));
+        if slot == 0 {
+            return Ok(());
+        }
+        Self::check(glue::opfs_flush(self.store.id, slot), "sync", id)
+    }
+
+    async fn delete(&self, id: u64) -> slatefs::Result<()> {
+        let path = blob_path(id);
+        call(glue::opfs_delete(self.store.id, &path), &path, unit)
+            .await
+            .map_err(io)
+    }
+
+    async fn list(&self) -> slatefs::Result<Vec<(u64, u64)>> {
+        call(
+            glue::opfs_blob_list(self.store.id, BLOB_DIR),
+            BLOB_DIR,
+            blob_listing,
+        )
+        .await
+        .map_err(io)
+    }
+}

@@ -92,6 +92,7 @@ fn stat_json(stat: &Stat) -> serde_json::Value {
         "mtimeMs": stat.mtime as f64 / 1e6,
         "ctimeMs": stat.ctime as f64 / 1e6,
         "btimeMs": stat.btime as f64 / 1e6,
+        "blob": stat.blob,
     })
 }
 
@@ -132,19 +133,26 @@ impl Engine {
     /// Opens (creating it if needed) a database and mounts its file system.
     ///
     /// `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-    /// writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, gcIntervalSecs,
+    /// writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, gcIntervalSecs,
     /// gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
     /// optional. Resolves to an `Engine`.
     pub fn open(config: JsValue) -> Promise {
         rt::promise(async move {
             let backend = config_str(&config, "backend").unwrap_or_else(|| "opfs".into());
             let name = config_str(&config, "name").unwrap_or_else(|| "slatefs/default".into());
+            // Files of blobMin bytes or more keep their data in plain OPFS files
+            // next to the database (0 turns that off). Memory volumes have none.
+            let blob_min = config_f64(&config, "blobMin").unwrap_or(1024.0 * 1024.0) as u64;
+            let mut blobs: Option<Arc<dyn slatefs::BlobStore>> = None;
             let (store, opfs): (Arc<dyn ObjectStore>, Option<u32>) = match backend.as_str() {
                 "memory" => (Arc::new(object_store::memory::InMemory::new()), None),
                 "opfs" => {
-                    let store = opfs::OpfsStore::open(&name).await.map_err(db_err)?;
+                    let store = Arc::new(opfs::OpfsStore::open(&name).await.map_err(db_err)?);
                     let id = store.id();
-                    (Arc::new(store), Some(id))
+                    if blob_min > 0 {
+                        blobs = Some(Arc::new(opfs::OpfsBlobs::new(store.clone())));
+                    }
+                    (store, Some(id))
                 }
                 other => return Err(js_error("EINVAL", &format!("unknown backend {other}"))),
             };
@@ -214,11 +222,14 @@ impl Engine {
                     .map_or(defaults.inline_max, |v| v as u32),
                 write_buffer: config_f64(&config, "writeBuffer")
                     .map_or(defaults.write_buffer, |v| v as usize),
+                blob_min: blob_min.max(1),
                 ..defaults
             };
-            let fs = Fs::mount(db.clone(), clock, options)
-                .await
-                .map_err(fs_err)?;
+            let fs = match blobs {
+                Some(blobs) => Fs::mount_with_blobs(db.clone(), clock, options, blobs).await,
+                None => Fs::mount(db.clone(), clock, options).await,
+            }
+            .map_err(fs_err)?;
             let inner = Rc::new(Inner {
                 db,
                 fs,

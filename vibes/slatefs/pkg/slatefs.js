@@ -1,5 +1,5 @@
 /* @ts-self-types="./slatefs.d.ts" */
-import { opfs_acquire_async, opfs_acquire, opfs_close, opfs_delete, opfs_destroy, opfs_list, opfs_mtime, opfs_open, opfs_put_abort, opfs_put_begin, opfs_put_commit, opfs_put_write, opfs_read, opfs_size, opfs_stats, opfs_sweep } from './snippets/slatefs-web-c1407c9f2396fdd3/js/glue.js';
+import { opfs_acquire_async, opfs_acquire_create, opfs_acquire, opfs_blob_list, opfs_close, opfs_delete, opfs_destroy, opfs_flush, opfs_list, opfs_mtime, opfs_open, opfs_put_abort, opfs_put_begin, opfs_put_commit, opfs_put_write, opfs_read, opfs_size, opfs_stats, opfs_sweep, opfs_truncate, opfs_write } from './snippets/slatefs-web-c1407c9f2396fdd3/js/glue.js';
 import * as import1 from "./snippets/slatefs-web-c1407c9f2396fdd3/js/glue.js"
 import * as import2 from "./snippets/slatefs-web-c1407c9f2396fdd3/js/glue.js"
 import * as import3 from "./snippets/slatefs-web-c1407c9f2396fdd3/inline0.js"
@@ -194,7 +194,7 @@ export class Engine {
      * Opens (creating it if needed) a database and mounts its file system.
      *
      * `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, gcIntervalSecs,
+     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, gcIntervalSecs,
      * gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
      * optional. Resolves to an `Engine`.
      * @param {any} config
@@ -600,8 +600,16 @@ function __wbg_get_imports() {
             const ret = opfs_acquire_async(arg0 >>> 0, getStringFromWasm0(arg1, arg2));
             return ret;
         },
+        __wbg_opfs_acquire_create_15a46b7cf36343bc: function(arg0, arg1, arg2) {
+            const ret = opfs_acquire_create(arg0 >>> 0, getStringFromWasm0(arg1, arg2));
+            return ret;
+        },
         __wbg_opfs_acquire_ef13308a0bb98769: function(arg0, arg1, arg2) {
             const ret = opfs_acquire(arg0 >>> 0, getStringFromWasm0(arg1, arg2));
+            return ret;
+        },
+        __wbg_opfs_blob_list_209a23ff1835b868: function(arg0, arg1, arg2) {
+            const ret = opfs_blob_list(arg0 >>> 0, getStringFromWasm0(arg1, arg2));
             return ret;
         },
         __wbg_opfs_close_a7f458c1029e9e00: function(arg0) {
@@ -615,6 +623,10 @@ function __wbg_get_imports() {
             const ret = opfs_destroy(getStringFromWasm0(arg0, arg1));
             return ret;
         },
+        __wbg_opfs_flush_1798d25a080b395a: function() { return handleError(function (arg0, arg1) {
+            const ret = opfs_flush(arg0 >>> 0, arg1 >>> 0);
+            return ret;
+        }, arguments); },
         __wbg_opfs_list_ca66ce5bca803512: function(arg0, arg1, arg2) {
             const ret = opfs_list(arg0 >>> 0, getStringFromWasm0(arg1, arg2));
             return ret;
@@ -658,6 +670,14 @@ function __wbg_get_imports() {
             const ret = opfs_sweep(arg0 >>> 0);
             return ret;
         },
+        __wbg_opfs_truncate_0875cb179ddd655e: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = opfs_truncate(arg0 >>> 0, arg1 >>> 0, arg2);
+            return ret;
+        }, arguments); },
+        __wbg_opfs_write_ab78c8e9e6a742a6: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
+            const ret = opfs_write(arg0 >>> 0, arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4);
+            return ret;
+        }, arguments); },
         __wbg_performance_7e4e4494fdc9d07a: function(arg0) {
             const ret = arg0.performance;
             return ret;
@@ -691,12 +711,12 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Boolean, Externref], shim_idx: 8, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Boolean, Externref], shim_idx: 9, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h8ad6c413ccfbf43a);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 12, ret: Unit, inner_ret: Some(Unit) }, mutable: false }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 14, ret: Unit, inner_ret: Some(Unit) }, mutable: false }) -> Externref`.
             const ret = makeClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h36bf38169afed88b);
             return ret;
         },
