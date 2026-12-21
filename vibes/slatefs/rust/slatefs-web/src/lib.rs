@@ -133,7 +133,7 @@ impl Engine {
     /// Opens (creating it if needed) a database and mounts its file system.
     ///
     /// `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-    /// writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, indexSnapshot, gcIntervalSecs,
+    /// writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, nameIndexMax, indexSnapshot, gcIntervalSecs,
     /// gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
     /// optional. Resolves to an `Engine`.
     pub fn open(config: JsValue) -> Promise {
@@ -227,6 +227,8 @@ impl Engine {
                     .ok()
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true),
+                name_index_max: config_f64(&config, "nameIndexMax")
+                    .map_or(defaults.name_index_max, |v| v as usize),
                 index_snapshot: js_sys::Reflect::get(&config, &"indexSnapshot".into())
                     .ok()
                     .and_then(|v| v.as_bool())
@@ -667,6 +669,7 @@ impl Engine {
                 "indexLoadMs": statfs.index_load_ms,
                 "indexFromSnapshot": statfs.index_from_snapshot,
                 "indexReplayed": statfs.index_replayed,
+                "indexOverLimit": statfs.index_over_limit,
             },
             "lsm": {
                 "manifest": manifest.id(),

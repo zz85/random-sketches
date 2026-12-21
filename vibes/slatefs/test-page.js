@@ -161,6 +161,27 @@ window.tests = {
     return `     index: ${stats.fs.indexEntries} entries, ${stats.fs.indexBytes} bytes`;
   },
 
+  // The index is kept only up to nameIndexMax entries.
+  async nameIndexCutoff() {
+    const fs = await fresh('test/cutoff', { nameIndexMax: 20 });
+    await fs.mkdir('/d');
+    await Promise.all(Array.from({ length: 19 }, (_, i) => fs.writeFile(`/d/f${i}`, 'x')));
+    eq([await fs.indexReady(), (await fs.search('f1*')).length], [true, 10], 'at the limit');
+    await fs.writeFile('/d/one-more', 'y');
+    eq(await fs.indexReady(), false, 'past the limit');
+    await rejects(fs.search('f1*'), 'EINVAL', 'search past the limit');
+    eq([(await fs.readdir('/d')).length, await fs.readFile('/d/f3', 'utf8'), await fs.exists('/d/nope')], [20, 'x', false], 'the volume without its index');
+    eq((await fs.stats()).fs.indexOverLimit, true, 'stats say why');
+    await fs.close();
+    const big = await SlateFS.open({ backend: 'opfs', name: 'test/cutoff', nameIndexMax: 20 });
+    eq(await big.indexReady(), false, 'a volume over the limit opens without the index');
+    await big.rm('/d/one-more');
+    await big.close();
+    const small = await SlateFS.open({ backend: 'opfs', name: 'test/cutoff', nameIndexMax: 20 });
+    eq([await small.indexReady(), (await small.search('f1*')).length], [true, 10], 'under the limit again');
+    await small.close();
+  },
+
   // Files of 1 MiB or more keep their data in plain OPFS files, not in SlateDB.
   async blobs() {
     const MiB = 1 << 20;

@@ -1160,3 +1160,81 @@ async fn changes_during_an_index_load() {
         assert!(fs.index_ready().await);
     }
 }
+
+/// The index is kept only up to `name_index_max` entries: dropped when the
+/// volume grows past it, not loaded at a mount of a larger volume, and back at
+/// a mount once the volume is small enough again.
+#[tokio::test]
+async fn name_index_size_cutoff() {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let opts = || Options {
+        name_index_max: 50,
+        ..small_chunks()
+    };
+    let (fs, db) = mount_on(store.clone(), opts()).await;
+    fs.mkdir_path("/d", 0o755).await.unwrap();
+    for i in 0..49 {
+        fs.write_file(&format!("/d/f{i}"), Bytes::from_static(b"x"), 0o644)
+            .await
+            .unwrap();
+    }
+    assert!(fs.index_ready().await);
+    assert_eq!(fs.search("f4*", 100).unwrap().len(), 10);
+    assert_eq!(
+        (fs.statfs().index_entries, fs.statfs().index_over_limit),
+        (50, false)
+    );
+
+    // one entry more than the limit: the index goes, everything else stays
+    fs.write_file("/d/one-more", Bytes::from_static(b"y"), 0o644)
+        .await
+        .unwrap();
+    assert!(!fs.index_ready().await);
+    assert_eq!(
+        (fs.statfs().index_entries, fs.statfs().index_over_limit),
+        (0, true)
+    );
+    assert!(matches!(fs.search("f4*", 100), Err(FsError::Invalid(why)) if why.contains("limit")));
+    assert_eq!(fs.readdir_path("/d").await.unwrap().len(), 50);
+    assert_eq!(&fs.read_file("/d/f7").await.unwrap()[..], b"x");
+    assert_eq!(fs.stat("/d/nope").await, Err(FsError::NotFound));
+    fs.rename_path("/d/f7", "/moved").await.unwrap();
+    assert_eq!(fs.stat("/d/f7").await, Err(FsError::NotFound));
+    assert_eq!(fs.rmdir_path("/d").await, Err(FsError::NotEmpty));
+    let tree = tree_of(&fs).await;
+
+    // mounted again while too large: no index, and no load
+    fs.unmount().await.unwrap();
+    db.close().await.unwrap();
+    let (fs, db) = mount_on(store.clone(), opts()).await;
+    assert!(!fs.index_ready().await);
+    assert!(fs.statfs().index_over_limit);
+    assert_eq!(tree_of(&fs).await, tree);
+
+    // small enough again: the index is back at the next mount, by a scan
+    fs.unlink_path("/moved").await.unwrap();
+    fs.unlink_path("/d/one-more").await.unwrap();
+    assert!(!fs.index_ready().await, "not within the same mount");
+    fs.unmount().await.unwrap();
+    db.close().await.unwrap();
+    let (fs, db) = mount_on(store.clone(), opts()).await;
+    assert!(fs.index_ready().await);
+    let stat = fs.statfs();
+    assert_eq!(
+        (
+            stat.index_entries,
+            stat.index_over_limit,
+            stat.index_from_snapshot
+        ),
+        (49, false, false)
+    );
+    assert_eq!(fs.search("f4*", 100).unwrap().len(), 10);
+
+    // and from the snapshot the time after
+    fs.unmount().await.unwrap();
+    db.close().await.unwrap();
+    let (fs, _db) = mount_on(store, opts()).await;
+    assert!(fs.index_ready().await);
+    assert!(fs.statfs().index_from_snapshot);
+    assert_eq!(fs.readdir_path("/d").await.unwrap().len(), 48);
+}

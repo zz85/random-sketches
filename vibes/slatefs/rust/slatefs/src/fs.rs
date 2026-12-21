@@ -96,6 +96,11 @@ pub struct Options {
     /// Store the name index in the database at `unmount`, and load it from
     /// there at the next mount, in place of a scan of every entry.
     pub index_snapshot: bool,
+    /// The name index is kept only while the volume has at most this many
+    /// entries (48 bytes of memory each, or so). A larger volume is mounted
+    /// without it, and an index that grows past the limit is dropped; lookups
+    /// then go to the database, behind a bounded cache.
+    pub name_index_max: usize,
 }
 
 impl Default for Options {
@@ -110,6 +115,7 @@ impl Default for Options {
             blob_min: 1024 * 1024,
             name_index: true,
             index_snapshot: true,
+            name_index_max: 1_000_000,
         }
     }
 }
@@ -147,6 +153,9 @@ pub struct StatFs {
     pub index_from_snapshot: bool,
     /// Changes made while the index was loading, applied to it afterwards.
     pub index_replayed: u64,
+    /// The name index is off because the volume has more than
+    /// `name_index_max` entries.
+    pub index_over_limit: bool,
 }
 
 struct Super {
@@ -339,6 +348,9 @@ struct State {
     index_replayed: u64,
     /// Pieces of the index snapshot in the database, valid or not.
     snapshot_pieces: u32,
+    /// Most entries the index may hold, and whether it is off for having more.
+    index_max: usize,
+    index_over_limit: bool,
 }
 
 /// A change to one directory entry while the index loads: its new value.
@@ -353,7 +365,15 @@ impl State {
     fn entry_set(&mut self, dir: Ino, name: &[u8], value: Option<(Ino, FileType)>) {
         if let Some(index) = &mut self.index {
             match value {
-                Some((ino, kind)) => index.insert(dir, name, ino, kind),
+                Some((ino, kind)) => {
+                    index.insert(dir, name, ino, kind);
+                    if index.len() > self.index_max {
+                        // Too large to keep in memory: back to the cache and
+                        // the database, which have been right all along.
+                        self.index = None;
+                        self.index_over_limit = true;
+                    }
+                }
                 None => {
                     index.remove(dir, name);
                 }
@@ -536,6 +556,8 @@ impl Fs {
                     index_from_snapshot: false,
                     index_replayed: 0,
                     snapshot_pieces: 0,
+                    index_max: opts.name_index_max,
+                    index_over_limit: false,
                 }),
                 db,
                 clock,
@@ -562,7 +584,12 @@ impl Fs {
             fs.state().super_dirty = true;
             fs.store_super(false).await?;
         }
-        if fs.inner.opts.name_index {
+        // Entries are at least the inodes less the root (hard links add some).
+        let over_limit =
+            fs.state().inode_count.saturating_sub(1) > fs.inner.opts.name_index_max as u64;
+        if fs.inner.opts.name_index && over_limit {
+            fs.state().index_over_limit = true;
+        } else if fs.inner.opts.name_index {
             // The index loads in the background; until it is ready, lookups go
             // to the database, and changes are logged for it.
             fs.state().index_log = Some(Vec::new());
@@ -679,6 +706,12 @@ impl Fs {
                 }
             }
         }
+        if index.len() > st.index_max {
+            st.index_over_limit = true;
+            drop(st);
+            self.inner.index_state.send_replace(IndexState::Off);
+            return;
+        }
         st.index = Some(index);
         st.index_from_snapshot = from_snapshot;
         st.index_replayed = replayed;
@@ -691,8 +724,9 @@ impl Fs {
     /// Waits until the name index is loaded. False if the volume has none.
     pub async fn index_ready(&self) -> bool {
         let mut state = self.inner.index_state.subscribe();
-        let state = state.wait_for(|s| *s != IndexState::Loading).await;
-        state.is_ok_and(|s| *s == IndexState::Ready)
+        let _ = state.wait_for(|s| *s != IndexState::Loading).await;
+        // loaded, and not dropped since for growing past the limit
+        self.state().index.is_some()
     }
 
     /// Stores the name index in the database, for the next mount.
@@ -736,8 +770,12 @@ impl Fs {
     /// `limit`: a glob if it has `*` or `?`, else a substring, letters in either
     /// case. Needs the name index; see [`index_ready`](Self::index_ready).
     pub fn search(&self, pattern: &str, limit: usize) -> Result<Vec<Found>> {
-        match &self.state().index {
+        let st = self.state(); // locked once: the lock is not reentrant
+        match &st.index {
             Some(index) => Ok(index.search(pattern.as_bytes(), limit)),
+            None if st.index_over_limit => Err(FsError::Invalid(
+                "the name index is off: the volume has more entries than its limit",
+            )),
             None => Err(FsError::Invalid("the name index is off, or still loading")),
         }
     }
@@ -2563,6 +2601,7 @@ impl Fs {
             index_load_ms: st.index_load_ms,
             index_from_snapshot: st.index_from_snapshot,
             index_replayed: st.index_replayed,
+            index_over_limit: st.index_over_limit,
         }
     }
 

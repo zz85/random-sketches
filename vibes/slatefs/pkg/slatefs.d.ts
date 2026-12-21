@@ -43,7 +43,7 @@ export class Engine {
      * Opens (creating it if needed) a database and mounts its file system.
      *
      * `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, indexSnapshot, gcIntervalSecs,
+     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, nameIndexMax, indexSnapshot, gcIntervalSecs,
      * gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
      * optional. Resolves to an `Engine`.
      */

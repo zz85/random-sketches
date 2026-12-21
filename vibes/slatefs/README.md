@@ -16,9 +16,9 @@ decoded, metrics) and benchmarks against plain OPFS files.
 
 ```
 python3 -m http.server              # any static server, from vibes/slatefs/, then open /
-node smoke.js                       # headless Chromium on a real OPFS: 11 tests of the client, 14 of the page
+node smoke.js                       # headless Chromium on a real OPFS: 12 tests of the client, 14 of the page
 node smoke.js --bench               # the same, then the benchmarks below
-cd rust && cargo test -p slatefs    # the file system natively: 23 tests, six of them against a model
+cd rust && cargo test -p slatefs    # the file system natively: 24 tests, six of them against a model
 
 cd rust && ./build.sh               # rebuild pkg/ (needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130)
 ```
@@ -137,6 +137,10 @@ Loading it does not hold up a mount:
   shutdown, or a mount that did not use the index, there is no valid snapshot and the scan runs.
 
 It costs memory that grows with the number of entries: 4.8 MiB for 101,000, about 48 bytes each.
+So it is kept only up to `nameIndexMax` entries (1,000,000, about 48 MiB). A volume with more is
+mounted without it, and an index that grows past the limit is dropped on the spot; lookups then go
+through the bounded cache and the database, and `search` is refused. It comes back at the first
+mount after the volume has shrunk below the limit.
 `nameIndex: false` turns it off; lookups then go through an LRU cache and the database as before.
 One test runs random namespace operations on two volumes, one each way, and requires the same
 outcome of every call; another changes a 6,000-entry tree while its index loads and compares the
