@@ -194,7 +194,7 @@ export class Engine {
      * Opens (creating it if needed) a database and mounts its file system.
      *
      * `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, gcIntervalSecs,
+     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, gcIntervalSecs,
      * gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
      * optional. Resolves to an `Engine`.
      * @param {any} config
@@ -299,6 +299,21 @@ export class Engine {
         const ptr0 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.engine_rmdir(this.__wbg_ptr, ptr0, len0);
+        return ret;
+    }
+    /**
+     * Entries anywhere in the volume whose name matches `pattern` (a glob with
+     * `*` or `?`, else a substring). Resolves to a JSON array of
+     * `{ path, ino, kind }`, at most `limit` long.
+     * @param {string} pattern
+     * @param {number} limit
+     * @returns {Promise<any>}
+     */
+    search(pattern, limit) {
+        const val2 = +limit;
+        const ptr0 = passStringToWasm0(pattern, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_search(this.__wbg_ptr, ptr0, len0, val2);
         return ret;
     }
     /**
@@ -455,6 +470,11 @@ export function start() {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg___wbindgen_boolean_get_4f1baf9a00be3c74: function(arg0) {
+            const v = arg0;
+            const ret = typeof(v) === 'boolean' ? v : undefined;
+            return isLikeNone(ret) ? 0xFFFFFF : ret ? 1 : 0;
+        },
         __wbg___wbindgen_debug_string_f249a2a76caa9a55: function(arg0, arg1) {
             const ret = debugString(arg1);
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -712,12 +732,12 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Boolean, Externref], shim_idx: 9, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h8ad6c413ccfbf43a);
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h84dfca763457c1f3);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 14, ret: Unit, inner_ret: Some(Unit) }, mutable: false }) -> Externref`.
-            const ret = makeClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h36bf38169afed88b);
+            const ret = makeClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h3f3c908f581f2750);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0) {
@@ -752,16 +772,16 @@ function __wbg_get_imports() {
     };
 }
 
-function wasm_bindgen__convert__closures_____invoke__h36bf38169afed88b(arg0, arg1) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h36bf38169afed88b(arg0, arg1);
+function wasm_bindgen__convert__closures_____invoke__h3f3c908f581f2750(arg0, arg1) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h3f3c908f581f2750(arg0, arg1);
 }
 
 function wasm_bindgen__convert__closures_____invoke__h2947314e40897ebd(arg0, arg1, arg2, arg3) {
     wasm.wasm_bindgen__convert__closures_____invoke__h2947314e40897ebd(arg0, arg1, arg2, arg3);
 }
 
-function wasm_bindgen__convert__closures_____invoke__h8ad6c413ccfbf43a(arg0, arg1, arg2, arg3) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h8ad6c413ccfbf43a(arg0, arg1, arg2, arg3);
+function wasm_bindgen__convert__closures_____invoke__h84dfca763457c1f3(arg0, arg1, arg2, arg3) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h84dfca763457c1f3(arg0, arg1, arg2, arg3);
 }
 
 const EngineFinalization = (typeof FinalizationRegistry === 'undefined')

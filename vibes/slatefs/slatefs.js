@@ -81,7 +81,7 @@ export class FileHandle {
 export class SlateFS {
   /**
    * Opens a volume. config: { backend: 'opfs' | 'memory', name, chunkSize, inlineMax,
-   * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, workerUrl }.
+   * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, workerUrl }.
    * Rejects with code EBUSY when another tab has the same OPFS volume open.
    */
   static async open(config = {}) {
@@ -141,6 +141,12 @@ export class SlateFS {
     if (bits === undefined) throw new TypeError('unknown open flags ' + flags);
     return new FileHandle(this, await this.ch.call('open_file', path, bits, mode));
   }
+  /**
+   * Entries anywhere in the volume whose name matches: a glob if the pattern has * or ?,
+   * else a substring; letters in either case. [{ path, ino, kind }], at most `limit`.
+   * Answered from memory; rejects with EINVAL on a volume opened with nameIndex: false.
+   */
+  async search(pattern, { limit = 1000 } = {}) { return JSON.parse(await this.ch.call('search', pattern, limit)); }
   /** Stores every buffered write and waits until the object store has it. */
   sync() { return this.ch.call('sync'); }
 

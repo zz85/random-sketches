@@ -131,6 +131,36 @@ window.tests = {
     await again.close();
   },
 
+  // Name search over the whole volume, answered from the in-memory index; and a
+  // volume without the index behaves the same otherwise.
+  async nameIndex() {
+    const fs = await fresh('test/index');
+    await fs.mkdir('/src/config', { recursive: true });
+    await Promise.all(['/src/Main.rs', '/src/lib.rs', '/Cargo.toml', '/src/config/app.config.json'].map((p) => fs.writeFile(p, p)));
+    const paths = async (pattern, on = fs) => (await on.search(pattern)).map((f) => f.path).sort();
+    eq(await paths('config'), ['/src/config', '/src/config/app.config.json'], 'substring');
+    eq(await paths('*.RS'), ['/src/Main.rs', '/src/lib.rs'], 'glob, either case');
+    await fs.rename('/src', '/source');
+    await fs.rm('/source/lib.rs');
+    await fs.link('/Cargo.toml', '/source/Cargo.link');
+    eq(await paths('*.rs'), ['/source/Main.rs'], 'after a rename and a delete');
+    eq(await paths('cargo'), ['/Cargo.toml', '/source/Cargo.link'], 'both names of a file');
+    await rejects(fs.stat('/src/Main.rs'), 'ENOENT', 'the old path');
+    const stats = await fs.stats();
+    eq(stats.fs.indexEntries, 6, 'entries in the index');
+    await fs.close();
+    // loaded again from the database at the next open
+    const again = await SlateFS.open({ backend: 'opfs', name: 'test/index' });
+    eq(await paths('*.rs', again), ['/source/Main.rs'], 'after reopening');
+    eq((await again.readdir('/source')).map((e) => e.name), ['Cargo.link', 'Main.rs', 'config'], 'listing from the index');
+    await again.close();
+    const plain = await SlateFS.open({ backend: 'opfs', name: 'test/index', nameIndex: false });
+    eq((await plain.readdir('/source')).map((e) => e.name), ['Cargo.link', 'Main.rs', 'config'], 'listing without the index');
+    await rejects(plain.search('x'), 'EINVAL', 'search without the index');
+    await plain.close();
+    return `     index: ${stats.fs.indexEntries} entries, ${stats.fs.indexBytes} bytes`;
+  },
+
   // Files of 1 MiB or more keep their data in plain OPFS files, not in SlateDB.
   async blobs() {
     const MiB = 1 << 20;
@@ -263,6 +293,35 @@ window.tests = {
     return `     per second while idle: ${per('reads')} reads, ${per('writes')} writes, ${per('lists')} listings, ${per('opens')} opens`;
   },
 
+  // 100,000 files, more than the caches hold: the same volume opened with and
+  // without the name index.
+  async benchTree() {
+    const files = 100000, dirs = 1000;
+    const build = await fresh('test/tree');
+    const built = await build.bench('tree-build', { files, dirs });
+    await build.close();
+    const out = [table(built)];
+    for (const nameIndex of [true, false]) {
+      const t0 = performance.now();
+      const fs = await SlateFS.open({ backend: 'opfs', name: 'test/tree', nameIndex });
+      const openMs = performance.now() - t0;
+      const before = await fs.stats();
+      const rows = await fs.bench('tree-read', { files, dirs });
+      const after = await fs.stats();
+      await fs.rm('/.bench-tree/new', { recursive: true });
+      await fs.close();
+      out.push(`     --- name index ${nameIndex ? 'on' : 'off'}: open ${openMs.toFixed(0)} ms` +
+        (nameIndex ? ` (index loaded in ${before.fs.indexLoadMs} ms: ${before.fs.indexEntries} entries, ${(before.fs.indexBytes / 1048576).toFixed(1)} MiB)` : '') +
+        `, wasm memory ${(before.wasmMemory / 1048576).toFixed(0)} MiB after open, ${(after.wasmMemory / 1048576).toFixed(0)} MiB at the end`, table(rows));
+    }
+    return out.join('\n');
+  },
+  async benchSmallFilesNoIndex() {
+    return bench('opfs', async (fs) => [
+      ...await fs.bench('small', { files: 5000, size: 1024 }),
+      ...await fs.bench('small', { files: 2000, size: 16384 }),
+    ], { nameIndex: false });
+  },
   async benchKv() {
     return bench('opfs', (fs) => fs.bench('kv', { n: 50000 }));
   },

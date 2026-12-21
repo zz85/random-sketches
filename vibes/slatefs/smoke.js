@@ -76,6 +76,8 @@ try {
   await ui('the shell runs commands', "(() => { const t = document.getElementById('termOut').textContent; return t.includes('edited') && t.includes('notes2/') === false && /MiB in 8\\d files/.test(t) && t.includes('random-8MiB.bin') && t.includes('unknown command'); })()");
   await type('ls');
   await ui('the shell sees its own writes', "document.getElementById('termOut').textContent.includes('new.txt') && document.getElementById('termOut').textContent.includes('notes2/')");
+  await type('locate NUMBERS'); await type('locate *.svg');
+  await ui('locate finds names anywhere in the volume', "(() => { const t = document.getElementById('termOut').textContent; return t.includes('/sample/data/numbers.csv') && t.includes('/sample/images/slates.svg') && /1 found in/.test(t); })()");
   await shot('shell');
   await click('[data-tab=db]');
   await ui('the key browser decodes inodes', "[...document.querySelectorAll('#keys tbody tr')].some((tr) => tr.textContent.includes('inode 1') && tr.textContent.includes('dir'))");

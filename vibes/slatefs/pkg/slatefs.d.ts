@@ -39,7 +39,7 @@ export class Engine {
      * Opens (creating it if needed) a database and mounts its file system.
      *
      * `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, gcIntervalSecs,
+     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, gcIntervalSecs,
      * gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
      * optional. Resolves to an `Engine`.
      */
@@ -61,6 +61,12 @@ export class Engine {
     remove_all(path: string): Promise<any>;
     rename(from: string, to: string): Promise<any>;
     rmdir(path: string): Promise<any>;
+    /**
+     * Entries anywhere in the volume whose name matches `pattern` (a glob with
+     * `*` or `?`, else a substring). Resolves to a JSON array of
+     * `{ path, ino, kind }`, at most `limit` long.
+     */
+    search(pattern: string, limit: number): Promise<any>;
     /**
      * Sets the mode and, when not NaN, the access and modification times (ms).
      */
@@ -120,6 +126,7 @@ export interface InitOutput {
     readonly engine_remove_all: (a: number, b: number, c: number) => any;
     readonly engine_rename: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly engine_rmdir: (a: number, b: number, c: number) => any;
+    readonly engine_search: (a: number, b: number, c: number, d: number) => any;
     readonly engine_setattr: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly engine_stat: (a: number, b: number, c: number, d: number) => any;
     readonly engine_stats: (a: number) => [number, number];
@@ -131,8 +138,8 @@ export interface InitOutput {
     readonly engine_write_file: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly start: () => void;
     readonly wasm_bindgen__convert__closures_____invoke__h2947314e40897ebd: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h8ad6c413ccfbf43a: (a: number, b: number, c: number, d: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h36bf38169afed88b: (a: number, b: number) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h84dfca763457c1f3: (a: number, b: number, c: number, d: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h3f3c908f581f2750: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;

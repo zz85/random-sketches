@@ -499,6 +499,7 @@ async function refreshFoot() {
     `L0 ${s.lsm.l0.length} SSTs`, `${s.lsm.sortedRuns.length} sorted runs`,
     s.fs.dirtyBytes ? `${size(s.fs.dirtyBytes)} buffered` : null,
     s.fs.pendingGc ? `${s.fs.pendingGc} chunks to delete` : null,
+    s.fs.indexEntries ? `name index ${s.fs.indexEntries.toLocaleString()} entries, ${size(s.fs.indexBytes)}` : null,
     `block cache ${size(s.cache.bytes)}${lookups ? `, ${Math.round(100 * s.cache.hits / lookups)}% hits` : ''}`,
     `wasm memory ${size(s.wasmMemory)}`,
   ].filter(Boolean).join('  ·  ');

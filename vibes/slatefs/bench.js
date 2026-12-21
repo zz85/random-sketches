@@ -115,6 +115,60 @@ async function large(engine, { mb = 64, io = 2000 }, log) {
   return r.rows;
 }
 
+// A tree too large for the inode and entry caches: files in two levels of folders.
+const treePath = (i, dirs) => `/.bench-tree/a${Math.floor((i % dirs) / 100)}/b${i % dirs}/f${i}.dat`;
+
+async function treeBuild(engine, { files = 100000, dirs = 1000 }, log) {
+  const r = recorder(log);
+  const data = block(64, 2);
+  await engine.remove_all('/.bench-tree').catch(() => {});
+  await each(dirs, 16, (d) => engine.mkdir(`/.bench-tree/a${Math.floor(d / 100)}/b${d}`, true, 0o755));
+  await r.time(`create ${files} files in ${dirs} folders`, { count: files }, () => each(files, 64, (i) => engine.write_file(treePath(i, dirs), data, 0o644)));
+  await r.time('sync (durable)', {}, () => engine.sync());
+  return r.rows;
+}
+
+// Run on a volume that was just opened, so nothing is cached yet.
+async function treeRead(engine, { files = 100000, dirs = 1000, sample = 20000 }, log) {
+  const r = recorder(log);
+  const pick = (i) => (Math.imul(i, 2654435761) >>> 0) % files;
+  const missing = async (i) => {
+    try { await engine.stat(treePath(pick(i), dirs) + '.nope', true); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    throw new Error('a missing file was found');
+  };
+  await r.time('names that do not exist', { count: sample }, () => each(sample, 64, missing));
+  await r.time('stat files, first time', { count: sample }, () => each(sample, 64, (i) => engine.stat(treePath(pick(i), dirs), true)));
+  await r.time('stat the same files again', { count: sample }, () => each(sample, 64, (i) => engine.stat(treePath(pick(i), dirs), true)));
+  await r.time('list every folder, with stats', { count: files }, async () => {
+    let seen = 0;
+    await each(dirs, 8, async (d) => { const entries = JSON.parse(await engine.readdir(`/.bench-tree/a${Math.floor(d / 100)}/b${d}`)); seen += entries.length; });
+    if (seen !== files) throw new Error(`listed ${seen} of ${files} files`);
+  });
+  const data = block(64, 3);
+  await r.time('create files in a new folder', { count: 5000 }, async () => {
+    await engine.mkdir('/.bench-tree/new', true, 0o755);
+    await each(5000, 64, (i) => engine.write_file(`/.bench-tree/new/n${i}`, data, 0o644));
+  });
+  await r.time('find f1234*.dat by name', { count: files }, async () => {
+    let found;
+    try { found = JSON.parse(await engine.search('f1234*.dat', 100000)); } catch (e) {
+      if (e.code !== 'EINVAL') throw e;
+      // no index: walk the tree, as find does
+      found = [];
+      const walk = async (dir) => {
+        for (const e of JSON.parse(await engine.readdir(dir))) {
+          if (e.kind === 'dir') await walk(`${dir}/${e.name}`);
+          else if (/^f1234.*\.dat$/.test(e.name)) found.push(e);
+        }
+      };
+      await walk('/.bench-tree');
+    }
+    const want = Array.from({ length: files }, (_, i) => i).filter((i) => String(i).startsWith('1234')).length;
+    if (found.length !== want) throw new Error(`found ${found.length} of ${want}`);
+  });
+  return r.rows;
+}
+
 // ---- the same work on plain OPFS files
 
 async function rawDir(name) {
@@ -186,7 +240,7 @@ async function opfsLarge(_engine, { mb = 64, io = 2000 }, log) {
   return r.rows;
 }
 
-const suites = { kv, small, large, 'opfs-small': opfsSmall, 'opfs-large': opfsLarge };
+const suites = { 'tree-build': treeBuild, 'tree-read': treeRead, kv, small, large, 'opfs-small': opfsSmall, 'opfs-large': opfsLarge };
 
 export function runBench(engine, suite, options, log) {
   const fn = suites[suite];

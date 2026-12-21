@@ -133,7 +133,7 @@ impl Engine {
     /// Opens (creating it if needed) a database and mounts its file system.
     ///
     /// `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-    /// writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, gcIntervalSecs,
+    /// writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, gcIntervalSecs,
     /// gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
     /// optional. Resolves to an `Engine`.
     pub fn open(config: JsValue) -> Promise {
@@ -223,6 +223,10 @@ impl Engine {
                 write_buffer: config_f64(&config, "writeBuffer")
                     .map_or(defaults.write_buffer, |v| v as usize),
                 blob_min: blob_min.max(1),
+                name_index: js_sys::Reflect::get(&config, &"nameIndex".into())
+                    .ok()
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
                 ..defaults
             };
             let fs = match blobs {
@@ -565,6 +569,23 @@ impl Engine {
         rt::promise(async move { Ok(stat_js(&inner.fs.fstat(fd as u64).await.map_err(fs_err)?)) })
     }
 
+    /// Entries anywhere in the volume whose name matches `pattern` (a glob with
+    /// `*` or `?`, else a substring). Resolves to a JSON array of
+    /// `{ path, ino, kind }`, at most `limit` long.
+    pub fn search(&self, pattern: String, limit: u32) -> Promise {
+        let inner = self.inner.clone();
+        rt::promise(async move {
+            let found = inner.fs.search(&pattern, limit as usize).map_err(fs_err)?;
+            let list: Vec<serde_json::Value> = found
+                .iter()
+                .map(|f| json!({ "path": String::from_utf8_lossy(&f.path), "ino": f.ino, "kind": f.kind.as_str() }))
+                .collect();
+            Ok(JsValue::from_str(
+                &serde_json::Value::Array(list).to_string(),
+            ))
+        })
+    }
+
     /// Stores all buffered writes and waits until the object store has them.
     pub fn sync(&self) -> Promise {
         let inner = self.inner.clone();
@@ -630,6 +651,9 @@ impl Engine {
                 "pendingGc": statfs.pending_gc,
                 "cachedInodes": statfs.cached_inodes,
                 "cachedDentries": statfs.cached_dentries,
+                "indexEntries": statfs.index_entries,
+                "indexBytes": statfs.index_bytes,
+                "indexLoadMs": statfs.index_load_ms,
             },
             "lsm": {
                 "manifest": manifest.id(),

@@ -58,6 +58,7 @@ function parseSize(text) {
 }
 
 const HELP = `files      ls [-l] [path]   tree [path]   stat path   find [path] [-name glob]   du [path]   df
+           locate PATTERN                       (name search over the whole volume: glob or substring)
 read       cat file...   head [-n N] file   hexdump file   wc file...
 write      echo text > file   echo text >> file   touch file   truncate -s SIZE file
            dd of=file [bs=1M] [count=16]        (pseudo-random data)
@@ -173,6 +174,14 @@ export class Shell {
       const out = [];
       await this.walk(this.path(dir), (p, e) => { if (!re || re.test(e.name)) out.push(p); });
       return out.join('\n');
+    },
+    async locate([pattern]) {
+      if (pattern === undefined) throw new Error('usage: locate PATTERN');
+      const t0 = performance.now();
+      const found = await this.fs.search(pattern, { limit: 500 });
+      const lines = found.map((f) => f.path + (f.kind === 'dir' ? '/' : '')).sort();
+      lines.push(`${found.length}${found.length === 500 ? ' or more' : ''} found in ${(performance.now() - t0).toFixed(1)} ms`);
+      return lines.join('\n');
     },
     async du([dir = '.']) {
       let bytes = 0, files = 0;

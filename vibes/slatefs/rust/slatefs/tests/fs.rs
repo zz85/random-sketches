@@ -930,3 +930,122 @@ async fn mount_repairs_blobs() {
         .iter()
         .all(|&b| b == 0));
 }
+
+/// The tree of a volume as sorted lines: path, kind, size, link count.
+async fn tree_of(fs: &Fs) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![String::new()];
+    while let Some(dir) = stack.pop() {
+        let listed = fs
+            .readdir_path(if dir.is_empty() { "/" } else { &dir })
+            .await
+            .unwrap();
+        for (entry, stat) in listed {
+            let path = format!("{dir}/{}", String::from_utf8(entry.name).unwrap());
+            out.push(format!(
+                "{path} {:?} {} {}",
+                stat.kind, stat.size, stat.nlink
+            ));
+            if stat.kind == FileType::Dir {
+                stack.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Random creates, removes, renames and links on two volumes, one with the name
+/// index and one without: every call must end the same way, and the trees must
+/// be equal, also after both are mounted again (which loads the index).
+#[tokio::test]
+async fn name_index_changes_nothing() {
+    let mount_one = |store: Arc<dyn ObjectStore>, name_index: bool| async move {
+        mount_on(
+            store,
+            Options {
+                name_index,
+                ..small_chunks()
+            },
+        )
+        .await
+    };
+    for seed in 0..3u64 {
+        let stores: [Arc<dyn ObjectStore>; 2] =
+            [Arc::new(InMemory::new()), Arc::new(InMemory::new())];
+        let mut with = mount_one(stores[0].clone(), true).await;
+        let mut without = mount_one(stores[1].clone(), false).await;
+        assert_eq!(
+            without.0.search("x", 1).map(|_| ()),
+            Err(FsError::Invalid("the name index is off"))
+        );
+        let mut rng = StdRng::seed_from_u64(seed);
+        let path = |rng: &mut StdRng| {
+            let depth = rng.random_range(1..4);
+            (0..depth)
+                .map(|_| format!("/n{}", rng.random_range(0..6)))
+                .collect::<String>()
+        };
+        for step in 0..2500 {
+            let (a, b) = (path(&mut rng), path(&mut rng));
+            let op = rng.random_range(0..100);
+            let size = rng.random_range(0..3000);
+            let mut results = Vec::new();
+            for fs in [&with.0, &without.0] {
+                let result = match op {
+                    0..=24 => fs.write_file(&a, pattern(size, step as u8), 0o644).await,
+                    25..=39 => fs.mkdir_path(&a, 0o755).await.map(|_| ()),
+                    40..=44 => fs.mkdir_all(&a, 0o755).await,
+                    45..=59 => fs.unlink_path(&a).await,
+                    60..=67 => fs.rmdir_path(&a).await,
+                    68..=84 => fs.rename_path(&a, &b).await,
+                    85..=90 => fs.link_path(&a, &b).await.map(|_| ()),
+                    91..=94 => fs.symlink_path(&b, &a).await.map(|_| ()),
+                    95..=97 => fs.remove_all(&a).await,
+                    _ => fs.stat(&a).await.map(|_| ()),
+                };
+                results.push(result);
+            }
+            assert_eq!(
+                results[0], results[1],
+                "seed {seed} step {step}: op {op} on {a} {b}"
+            );
+            if step % 400 == 399 {
+                let tree = tree_of(&with.0).await;
+                assert_eq!(tree, tree_of(&without.0).await, "seed {seed} step {step}");
+                // every entry is found by name, under its path
+                let mut found: Vec<String> = with
+                    .0
+                    .search("", usize::MAX)
+                    .unwrap()
+                    .into_iter()
+                    .map(|f| String::from_utf8(f.path).unwrap())
+                    .collect();
+                found.sort();
+                let paths: Vec<String> = tree
+                    .iter()
+                    .map(|line| line.split(' ').next().unwrap().to_string())
+                    .collect();
+                assert_eq!(found, paths, "seed {seed} step {step}");
+                assert_eq!(with.0.statfs().index_entries as usize, paths.len());
+                // mount both again: one of them cleanly, one not
+                for (fs, db) in [&with, &without] {
+                    if step % 800 == 399 {
+                        fs.unmount().await.unwrap();
+                    } else {
+                        fs.sync().await.unwrap();
+                    }
+                    db.close().await.unwrap();
+                }
+                with = mount_one(stores[0].clone(), true).await;
+                without = mount_one(stores[1].clone(), false).await;
+                assert_eq!(
+                    tree_of(&with.0).await,
+                    tree,
+                    "seed {seed} step {step}: after a mount"
+                );
+                assert_eq!(with.0.statfs().index_entries as usize, paths.len());
+            }
+        }
+    }
+}

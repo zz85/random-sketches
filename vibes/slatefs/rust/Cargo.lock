@@ -1356,6 +1356,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "hashbrown 0.15.5",
  "lru",
  "object_store",
  "rand 0.10.5",

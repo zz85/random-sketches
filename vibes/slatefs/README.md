@@ -16,9 +16,9 @@ decoded, metrics) and benchmarks against plain OPFS files.
 
 ```
 python3 -m http.server              # any static server, from vibes/slatefs/, then open /
-node smoke.js                       # headless Chromium on a real OPFS: 10 tests of the client, 13 of the page
+node smoke.js                       # headless Chromium on a real OPFS: 11 tests of the client, 14 of the page
 node smoke.js --bench               # the same, then the benchmarks below
-cd rust && cargo test -p slatefs    # the file system natively: 17 tests, three of them model-based
+cd rust && cargo test -p slatefs    # the file system natively: 22 tests, five of them against a model
 
 cd rust && ./build.sh               # rebuild pkg/ (needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130)
 ```
@@ -100,10 +100,34 @@ What makes it fast:
   4 KiB, not a 64 KiB read and rewrite. This took random 4 KiB writes from 345 to 48,000 per second.
 - **Write buffering.** Writes collect in per-file chunk buffers and go to the database as one batch
   when 4 MiB are buffered, on `fsync`, on close, or within a quarter second.
-- **Caches that cannot go stale.** One process writes the volume, so cached inodes and directory
-  entries (also negative ones) are always right.
+- **The namespace in memory.** Every directory entry is also held in a flat arena (next section),
+  so resolving a path, listing a directory and finding that a name is free read no key.
+- **Caches that cannot go stale.** One process writes the volume, so cached inodes are always right.
 - **Range scans and read-ahead.** A read across chunks is one scan; a sequential reader's window
   doubles up to 32 chunks.
+
+### The name index
+
+SlateDB stays the source of truth for the namespace (the `d` keys). `index.rs` keeps a copy of all
+of them in memory, loaded with one scan at mount and changed with every create, unlink and rename:
+
+- **Nodes in one array, linked by position.** A node is one directory entry, 32 bytes: inode
+  number, `parent`, `first_child`, the `next` and `prev` entry of the same directory, and where its
+  name is. Links are `u32` positions, not pointers. `prev` makes removing an entry O(1).
+- **Names in one buffer**, back to back; the bytes of removed and renamed entries are reclaimed
+  when they make up half of it.
+- **A hash table of positions** answers `(directory, name)`. It stores no keys: a candidate is
+  checked against its node and the name buffer.
+
+A node is an entry, not an inode, so a file with two hard links has two nodes; attributes (size,
+times, mode) stay in the inode, in SlateDB, behind the inode cache. What the index answers alone:
+does this name exist, what is in this directory, is it empty, and which entries have a name like
+this (`fs.search('*.rs')`, `locate` in the shell: a scan of the name buffer, a glob or a substring).
+
+It costs a scan at mount and memory that grow with the number of entries: 101,000 entries load in
+0.29 s and take 6 MiB, about 60 bytes each. `nameIndex: false` turns it off; lookups then go through
+an LRU cache and the database as before, and a test runs random namespace operations on two volumes,
+one each way, and requires the same outcome of every call.
 
 ### Large files: blobs
 
@@ -138,13 +162,34 @@ Headless Chromium 131 on an aarch64 Linux server, object store in OPFS, measured
 
 | | SlateFS | plain OPFS |
 |---|---|---|
-| create 1 KiB files | 30,400 /s | 1,040 /s |
+| create 1 KiB files | 43,600 /s | 1,040 /s |
 | stat | 62,800 /s | 10,600 /s |
-| read 1 KiB files | 91,400 /s | 2,080 /s |
-| list directories (entries) | 137,000 /s | 16,400 /s |
-| delete | 64,900 /s | 3,780 /s |
-| create 16 KiB files | 7,050 /s (110 MiB/s) | 1,200 /s (19 MiB/s) |
+| read 1 KiB files | 90,100 /s | 2,080 /s |
+| list directories (entries) | 211,000 /s | 16,400 /s |
+| delete | 91,200 /s | 3,780 /s |
+| create 16 KiB files | 7,510 /s (117 MiB/s) | 1,200 /s (19 MiB/s) |
 | SlateDB alone: put / get / scan | 58,500 / 48,100 / 145,000 per second | |
+
+The name index, on a tree of 100,000 files in 1,000 folders, opened afresh each way (`benchTree`):
+
+| | index on | index off |
+|---|---|---|
+| open the volume | 429 ms | 159 ms |
+| look up names that do not exist | 28,100 /s | 15,500 /s |
+| stat files, first time | 17,800 /s | 12,700 /s |
+| stat the same files again | 31,200 /s | 30,800 /s |
+| list every folder, with stats (entries) | 49,300 /s | 38,700 /s |
+| create 5,000 files in a new folder | 55,500 /s | 28,200 /s |
+| find `f1234*.dat` among all names | 12 ms | 2,720 ms (a walk of the tree) |
+
+In the 5,000-file run above, the index is what took creates from 34,600 to 43,600 a second, deletes
+from 66,900 to 91,200 and listing from 151,000 to 211,000. A create no longer asks the database
+whether the name is taken, and a listing no longer scans.
+
+What it does not help: `stat` of a cached file is unchanged, since the entry was already cached and
+the time goes into the call itself. A `stat` of a file whose inode is not cached still reads the
+inode from the database, which is why the first pass over 20,000 files gains 1.4 times and not
+more, and why listing with stats gains only 1.3 times (100,000 inodes against a cache of 16,384).
 
 One 64 MiB file, as a blob (the default), in the database (`blobMin: 0`), and on plain OPFS:
 
@@ -191,6 +236,8 @@ the best all-round.
 - Tested in Chromium 131 only. It needs OPFS sync access handles and `FileSystemFileHandle.move`.
 - One thread. Compaction shares it with reads and writes, in 12 ms slices. wasm memory grows to a
   few hundred MiB under load and is never returned (32-bit wasm: 4 GiB at most).
+- The name index holds every entry in memory and is rebuilt at each mount: 0.29 s and 6 MiB per
+  100,000 entries here. Search reads every name (12 ms per 100,000); there is no trigram index.
 - No permission checks, access times, extended attributes, file locks or mmap.
 - Blobs need a store that overwrites in place: OPFS here. They do not fit S3. A memory volume has
   no blob tier. SlateDB checkpoints and clones do not cover blob data.
@@ -210,4 +257,6 @@ It builds and passes its tests natively. Next steps toward a unikernel or WASI g
   that cannot await;
 - blobs as immutable extents (each flush a new object, the inode mapping ranges to objects), which
   is the form of the blob tier that works on S3 and keeps data and metadata atomic;
+- inode attributes in the arena too (or a larger inode cache), so that `stat` and listings of a
+  large tree read nothing either;
 - a compaction filter that drops a deleted file's chunks, in place of tombstones.

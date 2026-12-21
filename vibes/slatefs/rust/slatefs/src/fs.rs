@@ -21,6 +21,9 @@
 //! - A read that spans chunks is one range scan, and sequential reads fetch
 //!   ahead with a window that doubles.
 //!
+//! - The namespace is in memory. Every directory entry is also held in a flat
+//!   arena (see [`crate::index`]), so resolving a path, listing a directory or
+//!   finding out that a name is free reads nothing from the database.
 //! - Large files bypass the database. With a blob store mounted, a file of
 //!   `blob_min` bytes or more keeps its data in one blob and only its inode in
 //!   SlateDB (see [`crate::blob`]); reads and writes go straight to the blob.
@@ -36,6 +39,7 @@
 use crate::blob::BlobStore;
 use crate::chunk::{self, Patch};
 use crate::error::{FsError, Result};
+use crate::index::{Found, NameIndex};
 use crate::inode::{decode_dirent, encode_dirent, DirEntry, FileType, Inode, Stat};
 use crate::{keys, Ino};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -83,6 +87,10 @@ pub struct Options {
     /// A file of at least this size is stored as a blob, outside the database,
     /// when the file system is mounted with a blob store.
     pub blob_min: u64,
+    /// Keep every directory entry in memory (see [`crate::index`]): name
+    /// lookups and listings then read no key, and names can be searched. Costs
+    /// a scan of all entries at mount and about 60 bytes of memory per entry.
+    pub name_index: bool,
 }
 
 impl Default for Options {
@@ -95,6 +103,7 @@ impl Default for Options {
             dentry_cache: 32_768,
             readahead_chunks: 32,
             blob_min: 1024 * 1024,
+            name_index: true,
         }
     }
 }
@@ -123,6 +132,11 @@ pub struct StatFs {
     pub pending_gc: u64,
     pub cached_inodes: u64,
     pub cached_dentries: u64,
+    /// Entries in the name index, the memory it takes and how long the mount
+    /// took to load it; all zero when the index is off.
+    pub index_entries: u64,
+    pub index_bytes: u64,
+    pub index_load_ms: u64,
 }
 
 struct Super {
@@ -305,6 +319,54 @@ struct State {
     orphans: HashSet<Ino>,
     /// Blobs of deleted files, to delete.
     dead_blobs: Vec<Ino>,
+    /// Every directory entry, if the name index is on. The LRU `dentries` is
+    /// then unused.
+    index: Option<NameIndex>,
+    index_load_ms: u64,
+}
+
+impl State {
+    fn entry_added(&mut self, dir: Ino, name: &[u8], ino: Ino, kind: FileType) {
+        match &mut self.index {
+            Some(index) => index.insert(dir, name, ino, kind),
+            None => {
+                self.dentries.put((dir, name.into()), Some((ino, kind)));
+            }
+        }
+    }
+
+    fn entry_removed(&mut self, dir: Ino, name: &[u8]) {
+        match &mut self.index {
+            Some(index) => {
+                index.remove(dir, name);
+            }
+            None => {
+                self.dentries.put((dir, name.into()), None);
+            }
+        }
+    }
+
+    /// The entry moved, replacing whatever `new_name` was in `new_dir`.
+    fn entry_moved(
+        &mut self,
+        dir: Ino,
+        name: &[u8],
+        new_dir: Ino,
+        new_name: &[u8],
+        ino: Ino,
+        kind: FileType,
+    ) {
+        match &mut self.index {
+            Some(index) => {
+                index.rename(dir, name, new_dir, new_name);
+            }
+            None => {
+                self.dentries.put((dir, name.into()), None);
+                self.dentries
+                    .put((new_dir, new_name.into()), Some((ino, kind)));
+            }
+        }
+    }
 }
 
 struct Inner {
@@ -422,6 +484,8 @@ impl Fs {
                     gc: VecDeque::new(),
                     orphans: HashSet::new(),
                     dead_blobs: Vec::new(),
+                    index: None,
+                    index_load_ms: 0,
                 }),
                 db,
                 clock,
@@ -430,6 +494,9 @@ impl Fs {
                 ns: RwLock::new(()),
             }),
         };
+        if fs.inner.opts.name_index {
+            fs.load_index().await?;
+        }
         if !fresh {
             fs.recover().await?;
             if !sb.clean {
@@ -441,6 +508,43 @@ impl Fs {
             fs.store_super(false).await?;
         }
         Ok(fs)
+    }
+
+    /// Reads every directory entry into the name index: one scan.
+    async fn load_index(&self) -> Result<()> {
+        let started = self.now();
+        let mut index = NameIndex::new(ROOT);
+        let options = ScanOptions {
+            read_ahead_bytes: 1 << 20,
+            ..ScanOptions::default()
+        };
+        let mut it = self
+            .inner
+            .db
+            .scan_with_options(&b"d"[..]..&b"e"[..], &options)
+            .await?;
+        while let Some(kv) = it.next().await? {
+            if kv.key.len() <= 9 {
+                continue;
+            }
+            let dir = keys::key_ino(&kv.key).unwrap_or(0);
+            let (ino, kind) = decode_dirent(kv.value)?;
+            index.insert(dir, &kv.key[9..], ino, kind);
+        }
+        let mut st = self.state();
+        st.index_load_ms = ((self.now() - started) / 1_000_000).max(0) as u64;
+        st.index = Some(index);
+        Ok(())
+    }
+
+    /// Entries anywhere in the volume whose name matches `pattern`, at most
+    /// `limit`: a glob if it has `*` or `?`, else a substring, letters in either
+    /// case. Needs the name index.
+    pub fn search(&self, pattern: &str, limit: usize) -> Result<Vec<Found>> {
+        match &self.state().index {
+            Some(index) => Ok(index.search(pattern.as_bytes(), limit)),
+            None => Err(FsError::Invalid("the name index is off")),
+        }
     }
 
     fn blobs(&self) -> Result<&Arc<dyn BlobStore>> {
@@ -583,6 +687,10 @@ impl Fs {
     }
 
     async fn lookup_nl(&self, parent: Ino, name: &[u8]) -> Result<Option<(Ino, FileType)>> {
+        // The index has every entry: what it lacks does not exist.
+        if let Some(found) = self.state().index.as_ref().map(|i| i.lookup(parent, name)) {
+            return Ok(found);
+        }
         let key: DentryKey = (parent, name.into());
         if let Some(hit) = self.state().dentries.get(&key) {
             return Ok(*hit);
@@ -725,7 +833,7 @@ impl Fs {
         let mut st = self.state();
         st.inodes.put(ino, inode.clone());
         st.inodes.put(parent, dir);
-        st.dentries.put((parent, name.into()), Some((ino, kind)));
+        st.entry_added(parent, name, ino, kind);
         st.inode_count += 1;
         st.used_bytes += size;
         st.super_dirty = true;
@@ -893,7 +1001,7 @@ impl Fs {
         self.inner.db.write(batch).await?;
         {
             let mut st = self.state();
-            st.dentries.put((parent, name.into()), None);
+            st.entry_removed(parent, name);
             st.inodes.put(parent, dir);
             self.after_unlink(&mut st, inode, after);
         }
@@ -901,6 +1009,14 @@ impl Fs {
     }
 
     async fn is_empty_nl(&self, dir: Ino) -> Result<bool> {
+        if let Some(empty) = self
+            .state()
+            .index
+            .as_ref()
+            .and_then(|i| i.dir_is_empty(dir))
+        {
+            return Ok(empty);
+        }
         let lo = keys::dirent_prefix(dir);
         let hi = keys::dirent_prefix(dir + 1);
         let mut it = self.inner.db.scan(&lo[..]..&hi[..]).await?;
@@ -930,7 +1046,7 @@ impl Fs {
         batch.put_bytes(Bytes::copy_from_slice(&keys::inode(parent)), dir.encode());
         self.inner.db.write(batch).await?;
         let mut st = self.state();
-        st.dentries.put((parent, name.into()), None);
+        st.entry_removed(parent, name);
         st.inodes.pop(&ino);
         st.inodes.put(parent, dir);
         st.inode_count = st.inode_count.saturating_sub(1);
@@ -966,8 +1082,7 @@ impl Fs {
         batch.put_bytes(Bytes::copy_from_slice(&keys::inode(parent)), dir.encode());
         self.inner.db.write(batch).await?;
         let mut st = self.state();
-        st.dentries
-            .put((parent, name.into()), Some((ino, inode.kind)));
+        st.entry_added(parent, name, ino, inode.kind);
         st.inodes.put(parent, dir);
         st.inodes.put(ino, inode.clone());
         drop(st);
@@ -1069,9 +1184,7 @@ impl Fs {
         self.inner.db.write(batch).await?;
         {
             let mut st = self.state();
-            st.dentries.put((parent, name.into()), None);
-            st.dentries
-                .put((new_parent, new_name.into()), Some((ino, kind)));
+            st.entry_moved(parent, name, new_parent, new_name, ino, kind);
             st.inodes.put(ino, moved);
             st.inodes.put(parent, from_dir);
             if let Some(d) = to_dir {
@@ -1147,6 +1260,9 @@ impl Fs {
 
     async fn readdir_nl(&self, dir: Ino) -> Result<Vec<DirEntry>> {
         self.dir_nl(dir).await?;
+        if let Some(entries) = self.state().index.as_ref().and_then(|i| i.children(dir)) {
+            return Ok(entries);
+        }
         let lo = keys::dirent_prefix(dir);
         let hi = keys::dirent_prefix(dir + 1);
         let mut it = self.inner.db.scan(&lo[..]..&hi[..]).await?;
@@ -2245,6 +2361,9 @@ impl Fs {
             pending_gc: st.gc.iter().map(|j| j.hi - j.lo).sum(),
             cached_inodes: st.inodes.len() as u64,
             cached_dentries: st.dentries.len() as u64,
+            index_entries: st.index.as_ref().map_or(0, |i| i.len() as u64),
+            index_bytes: st.index.as_ref().map_or(0, |i| i.memory_bytes() as u64),
+            index_load_ms: st.index_load_ms,
         }
     }
 

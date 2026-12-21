@@ -11,6 +11,7 @@ pub mod cache;
 pub mod chunk;
 mod error;
 mod fs;
+pub mod index;
 mod inode;
 pub mod keys;
 
@@ -21,6 +22,7 @@ pub use fs::{
     Fs, Options, SetAttr, StatFs, MAX_FILE_SIZE, MAX_NAME, O_ACCMODE, O_APPEND, O_CREAT, O_EXCL,
     O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY, ROOT,
 };
+pub use index::Found;
 pub use inode::{DirEntry, FileType, Inode, Stat};
 
 /// An inode number. Never reused.
