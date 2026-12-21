@@ -23,6 +23,7 @@
 
 use crate::inode::{DirEntry, FileType};
 use crate::Ino;
+use bytes::Bytes;
 use hashbrown::HashTable;
 use std::collections::HashMap;
 
@@ -112,6 +113,33 @@ impl NameIndex {
         });
         index.dirs.insert(root, ROOT_NODE);
         index
+    }
+
+    /// An empty index with room for `entries` entries.
+    pub fn with_capacity(root: Ino, entries: usize) -> NameIndex {
+        let mut index = NameIndex::new(root);
+        index.nodes.reserve(entries);
+        index.names.reserve(entries * 12);
+        index.table.reserve(entries, |_| 0);
+        index
+    }
+
+    /// Every entry as bytes, for [`decode_entries`]: a count, then for each
+    /// entry its directory, its inode number, its kind and its name.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(4 + self.entries * 19 + self.names.len());
+        out.extend_from_slice(&(self.entries as u32).to_le_bytes());
+        for node in self.nodes.iter().skip(1) {
+            if node.kind == FREE || node.parent == NONE {
+                continue;
+            }
+            out.extend_from_slice(&self.nodes[node.parent as usize].ino.to_le_bytes());
+            out.extend_from_slice(&node.ino.to_le_bytes());
+            out.push(node.kind);
+            out.extend_from_slice(&node.name_len.to_le_bytes());
+            out.extend_from_slice(self.name(node));
+        }
+        out
     }
 
     /// Entries held (the root is not one).
@@ -438,6 +466,31 @@ impl NameIndex {
     }
 }
 
+/// One directory entry outside an index: directory, name, inode number, kind.
+pub type Entry = (Ino, Bytes, Ino, FileType);
+
+/// The entries in the output of [`NameIndex::encode`], or `None` if the bytes
+/// are not that.
+pub fn decode_entries(data: &Bytes) -> Option<Vec<Entry>> {
+    let count = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
+    let mut out = Vec::with_capacity(count);
+    let mut at = 4;
+    for _ in 0..count {
+        let head = data.get(at..at + 19)?;
+        let dir = u64::from_le_bytes(head[..8].try_into().ok()?);
+        let ino = u64::from_le_bytes(head[8..16].try_into().ok()?);
+        let kind = FileType::from_u8(head[16]).ok()?;
+        let len = u16::from_le_bytes([head[17], head[18]]) as usize;
+        let name = at + 19..at + 19 + len;
+        if name.end > data.len() {
+            return None;
+        }
+        out.push((dir, data.slice(name.clone()), ino, kind));
+        at = name.end;
+    }
+    (at == data.len()).then_some(out)
+}
+
 /// `hay` contains `needle`, which is lower case; ASCII letters match in either case.
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() {
@@ -603,6 +656,19 @@ mod tests {
                 loaded.insert(*dir, name, *ino, *kind);
             }
             check(&loaded, &model, &dirs);
+            // and so do the entries of its snapshot, in whatever order they come
+            let mut entries = decode_entries(&Bytes::from(index.encode())).unwrap();
+            assert_eq!(entries.len(), model.len());
+            entries.reverse();
+            let mut restored = NameIndex::with_capacity(1, entries.len());
+            for (dir, name, ino, kind) in &entries {
+                restored.insert(*dir, name, *ino, *kind);
+            }
+            check(&restored, &model, &dirs);
+            assert!(decode_entries(&Bytes::from(
+                index.encode()[..index.encode().len() - 1].to_vec()
+            ))
+            .is_none());
         }
     }
 

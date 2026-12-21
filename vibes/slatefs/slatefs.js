@@ -81,7 +81,7 @@ export class FileHandle {
 export class SlateFS {
   /**
    * Opens a volume. config: { backend: 'opfs' | 'memory', name, chunkSize, inlineMax,
-   * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, workerUrl }.
+   * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, indexSnapshot, workerUrl }.
    * Rejects with code EBUSY when another tab has the same OPFS volume open.
    */
   static async open(config = {}) {
@@ -147,6 +147,8 @@ export class SlateFS {
    * Answered from memory; rejects with EINVAL on a volume opened with nameIndex: false.
    */
   async search(pattern, { limit = 1000 } = {}) { return JSON.parse(await this.ch.call('search', pattern, limit)); }
+  /** Resolves once the name index has loaded (it loads in the background after open): true if the volume has one. */
+  indexReady() { return this.ch.call('index_ready'); }
   /** Stores every buffered write and waits until the object store has it. */
   sync() { return this.ch.call('sync'); }
 

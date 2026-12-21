@@ -301,18 +301,23 @@ window.tests = {
     const built = await build.bench('tree-build', { files, dirs });
     await build.close();
     const out = [table(built)];
-    for (const nameIndex of [true, false]) {
+    // the build's close stored a snapshot of the index; each run below closes cleanly too
+    for (const [label, config] of [['from the snapshot', {}], ['by a scan', { indexSnapshot: false }], ['off', { nameIndex: false }]]) {
       const t0 = performance.now();
-      const fs = await SlateFS.open({ backend: 'opfs', name: 'test/tree', nameIndex });
+      const fs = await SlateFS.open({ backend: 'opfs', name: 'test/tree', ...config });
       const openMs = performance.now() - t0;
+      const has = await fs.indexReady();
+      const readyMs = performance.now() - t0;
       const before = await fs.stats();
       const rows = await fs.bench('tree-read', { files, dirs });
       const after = await fs.stats();
       await fs.rm('/.bench-tree/new', { recursive: true });
+      const t1 = performance.now();
       await fs.close();
-      out.push(`     --- name index ${nameIndex ? 'on' : 'off'}: open ${openMs.toFixed(0)} ms` +
-        (nameIndex ? ` (index loaded in ${before.fs.indexLoadMs} ms: ${before.fs.indexEntries} entries, ${(before.fs.indexBytes / 1048576).toFixed(1)} MiB)` : '') +
-        `, wasm memory ${(before.wasmMemory / 1048576).toFixed(0)} MiB after open, ${(after.wasmMemory / 1048576).toFixed(0)} MiB at the end`, table(rows));
+      const closeMs = performance.now() - t1;
+      out.push(`     --- name index ${label}: open ${openMs.toFixed(0)} ms` +
+        (has ? `, index ready after ${readyMs.toFixed(0)} ms (load ${before.fs.indexLoadMs} ms, ${before.fs.indexFromSnapshot ? 'snapshot' : 'scan'}; ${before.fs.indexEntries} entries, ${(before.fs.indexBytes / 1048576).toFixed(1)} MiB)` : '') +
+        `, close ${closeMs.toFixed(0)} ms, wasm memory ${(after.wasmMemory / 1048576).toFixed(0)} MiB at the end`, table(rows));
     }
     return out.join('\n');
   },

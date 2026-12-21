@@ -79,6 +79,14 @@ export class Engine {
         return ret;
     }
     /**
+     * Resolves, to whether the volume has a name index, once the index has loaded.
+     * @returns {Promise<any>}
+     */
+    index_ready() {
+        const ret = wasm.engine_index_ready(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * @param {Uint8Array | number[]} key
      * @returns {Promise<any>}
      */
@@ -194,7 +202,7 @@ export class Engine {
      * Opens (creating it if needed) a database and mounts its file system.
      *
      * `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, gcIntervalSecs,
+     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, indexSnapshot, gcIntervalSecs,
      * gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
      * optional. Resolves to an `Engine`.
      * @param {any} config

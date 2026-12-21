@@ -9,6 +9,7 @@ export const engine_flush: (a: number) => any;
 export const engine_fstat: (a: number, b: number) => any;
 export const engine_fsync: (a: number, b: number) => any;
 export const engine_ftruncate: (a: number, b: number, c: number) => any;
+export const engine_index_ready: (a: number) => any;
 export const engine_kv_delete: (a: number, b: number, c: number) => any;
 export const engine_kv_get: (a: number, b: number, c: number) => any;
 export const engine_kv_put: (a: number, b: number, c: number, d: number, e: number) => any;

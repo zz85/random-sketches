@@ -133,7 +133,7 @@ impl Engine {
     /// Opens (creating it if needed) a database and mounts its file system.
     ///
     /// `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-    /// writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, gcIntervalSecs,
+    /// writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, indexSnapshot, gcIntervalSecs,
     /// gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
     /// optional. Resolves to an `Engine`.
     pub fn open(config: JsValue) -> Promise {
@@ -224,6 +224,10 @@ impl Engine {
                     .map_or(defaults.write_buffer, |v| v as usize),
                 blob_min: blob_min.max(1),
                 name_index: js_sys::Reflect::get(&config, &"nameIndex".into())
+                    .ok()
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+                index_snapshot: js_sys::Reflect::get(&config, &"indexSnapshot".into())
                     .ok()
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true),
@@ -569,12 +573,19 @@ impl Engine {
         rt::promise(async move { Ok(stat_js(&inner.fs.fstat(fd as u64).await.map_err(fs_err)?)) })
     }
 
+    /// Resolves, to whether the volume has a name index, once the index has loaded.
+    pub fn index_ready(&self) -> Promise {
+        let inner = self.inner.clone();
+        rt::promise(async move { Ok(JsValue::from_bool(inner.fs.index_ready().await)) })
+    }
+
     /// Entries anywhere in the volume whose name matches `pattern` (a glob with
     /// `*` or `?`, else a substring). Resolves to a JSON array of
     /// `{ path, ino, kind }`, at most `limit` long.
     pub fn search(&self, pattern: String, limit: u32) -> Promise {
         let inner = self.inner.clone();
         rt::promise(async move {
+            inner.fs.index_ready().await; // it loads in the background after an open
             let found = inner.fs.search(&pattern, limit as usize).map_err(fs_err)?;
             let list: Vec<serde_json::Value> = found
                 .iter()
@@ -654,6 +665,8 @@ impl Engine {
                 "indexEntries": statfs.index_entries,
                 "indexBytes": statfs.index_bytes,
                 "indexLoadMs": statfs.index_load_ms,
+                "indexFromSnapshot": statfs.index_from_snapshot,
+                "indexReplayed": statfs.index_replayed,
             },
             "lsm": {
                 "manifest": manifest.id(),

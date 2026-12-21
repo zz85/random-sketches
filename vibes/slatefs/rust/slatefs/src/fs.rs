@@ -23,7 +23,9 @@
 //!
 //! - The namespace is in memory. Every directory entry is also held in a flat
 //!   arena (see [`crate::index`]), so resolving a path, listing a directory or
-//!   finding out that a name is free reads nothing from the database.
+//!   finding out that a name is free reads nothing from the database. It loads
+//!   in the background after a mount, from a snapshot stored at `unmount` if
+//!   there is one.
 //! - Large files bypass the database. With a blob store mounted, a file of
 //!   `blob_min` bytes or more keeps its data in one blob and only its inode in
 //!   SlateDB (see [`crate::blob`]); reads and writes go straight to the blob.
@@ -39,7 +41,7 @@
 use crate::blob::BlobStore;
 use crate::chunk::{self, Patch};
 use crate::error::{FsError, Result};
-use crate::index::{Found, NameIndex};
+use crate::index::{self, Found, NameIndex};
 use crate::inode::{decode_dirent, encode_dirent, DirEntry, FileType, Inode, Stat};
 use crate::{keys, Ino};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -91,6 +93,9 @@ pub struct Options {
     /// lookups and listings then read no key, and names can be searched. Costs
     /// a scan of all entries at mount and about 60 bytes of memory per entry.
     pub name_index: bool,
+    /// Store the name index in the database at `unmount`, and load it from
+    /// there at the next mount, in place of a scan of every entry.
+    pub index_snapshot: bool,
 }
 
 impl Default for Options {
@@ -104,6 +109,7 @@ impl Default for Options {
             readahead_chunks: 32,
             blob_min: 1024 * 1024,
             name_index: true,
+            index_snapshot: true,
         }
     }
 }
@@ -137,6 +143,10 @@ pub struct StatFs {
     pub index_entries: u64,
     pub index_bytes: u64,
     pub index_load_ms: u64,
+    /// The index came from the snapshot of the last `unmount`, not from a scan.
+    pub index_from_snapshot: bool,
+    /// Changes made while the index was loading, applied to it afterwards.
+    pub index_replayed: u64,
 }
 
 struct Super {
@@ -322,28 +332,46 @@ struct State {
     /// Every directory entry, if the name index is on. The LRU `dentries` is
     /// then unused.
     index: Option<NameIndex>,
+    /// While the index loads: the entries changed since the load began.
+    index_log: Option<Vec<EntryChange>>,
     index_load_ms: u64,
+    index_from_snapshot: bool,
+    index_replayed: u64,
+    /// Pieces of the index snapshot in the database, valid or not.
+    snapshot_pieces: u32,
 }
 
+/// A change to one directory entry while the index loads: its new value.
+type EntryChange = (Ino, Box<[u8]>, Option<(Ino, FileType)>);
+
+/// The last change to each name of one directory.
+type ChangedNames = HashMap<Box<[u8]>, Option<(Ino, FileType)>>;
+
 impl State {
-    fn entry_added(&mut self, dir: Ino, name: &[u8], ino: Ino, kind: FileType) {
-        match &mut self.index {
-            Some(index) => index.insert(dir, name, ino, kind),
-            None => {
-                self.dentries.put((dir, name.into()), Some((ino, kind)));
+    /// Records a change of entry `name` in `dir`: in the index if it is ready,
+    /// else in the entry cache and, while the index loads, in its log.
+    fn entry_set(&mut self, dir: Ino, name: &[u8], value: Option<(Ino, FileType)>) {
+        if let Some(index) = &mut self.index {
+            match value {
+                Some((ino, kind)) => index.insert(dir, name, ino, kind),
+                None => {
+                    index.remove(dir, name);
+                }
             }
+            return;
+        }
+        self.dentries.put((dir, name.into()), value);
+        if let Some(log) = &mut self.index_log {
+            log.push((dir, name.into(), value));
         }
     }
 
+    fn entry_added(&mut self, dir: Ino, name: &[u8], ino: Ino, kind: FileType) {
+        self.entry_set(dir, name, Some((ino, kind)));
+    }
+
     fn entry_removed(&mut self, dir: Ino, name: &[u8]) {
-        match &mut self.index {
-            Some(index) => {
-                index.remove(dir, name);
-            }
-            None => {
-                self.dentries.put((dir, name.into()), None);
-            }
-        }
+        self.entry_set(dir, name, None);
     }
 
     /// The entry moved, replacing whatever `new_name` was in `new_dir`.
@@ -357,16 +385,24 @@ impl State {
         kind: FileType,
     ) {
         match &mut self.index {
+            // A directory keeps its node this way, and with it its entries.
             Some(index) => {
                 index.rename(dir, name, new_dir, new_name);
             }
             None => {
-                self.dentries.put((dir, name.into()), None);
-                self.dentries
-                    .put((new_dir, new_name.into()), Some((ino, kind)));
+                self.entry_set(dir, name, None);
+                self.entry_set(new_dir, new_name, Some((ino, kind)));
             }
         }
     }
+}
+
+/// Where the name index stands.
+#[derive(Clone, Copy, PartialEq)]
+enum IndexState {
+    Off,
+    Loading,
+    Ready,
 }
 
 struct Inner {
@@ -377,6 +413,7 @@ struct Inner {
     chunk: u64,
     ns: RwLock<()>,
     st: Mutex<State>,
+    index_state: tokio::sync::watch::Sender<IndexState>,
 }
 
 /// A mounted file system. Cheap to clone; all clones share one mount.
@@ -396,6 +433,15 @@ fn check_name(name: &[u8]) -> Result<()> {
         return Err(FsError::Invalid("file name holds '/' or NUL"));
     }
     Ok(())
+}
+
+fn snapshot_head(valid: bool, pieces: u32, len: u64) -> Bytes {
+    let mut b = BytesMut::with_capacity(14);
+    b.put_u8(1);
+    b.put_u8(valid as u8);
+    b.put_u32_le(pieces);
+    b.put_u64_le(len);
+    b.freeze()
 }
 
 fn gc_value(hi: u64) -> Bytes {
@@ -485,18 +531,27 @@ impl Fs {
                     orphans: HashSet::new(),
                     dead_blobs: Vec::new(),
                     index: None,
+                    index_log: None,
                     index_load_ms: 0,
+                    index_from_snapshot: false,
+                    index_replayed: 0,
+                    snapshot_pieces: 0,
                 }),
                 db,
                 clock,
                 opts,
                 blobs,
                 ns: RwLock::new(()),
+                index_state: tokio::sync::watch::channel(IndexState::Off).0,
             }),
         };
-        if fs.inner.opts.name_index {
-            fs.load_index().await?;
-        }
+        // The snapshot of the name index is good for one mount after a clean
+        // unmount: whatever happens next, it is marked as used first.
+        let snapshot = if fresh {
+            None
+        } else {
+            fs.take_snapshot(sb.clean).await?
+        };
         if !fresh {
             fs.recover().await?;
             if !sb.clean {
@@ -507,17 +562,75 @@ impl Fs {
             fs.state().super_dirty = true;
             fs.store_super(false).await?;
         }
+        if fs.inner.opts.name_index {
+            // The index loads in the background; until it is ready, lookups go
+            // to the database, and changes are logged for it.
+            fs.state().index_log = Some(Vec::new());
+            fs.inner.index_state.send_replace(IndexState::Loading);
+            let loader = fs.clone();
+            tokio::spawn(async move {
+                let started = loader.now();
+                let loaded = loader.load_entries(snapshot).await;
+                loader.finish_index(loaded, started);
+            });
+        }
         Ok(fs)
     }
 
-    /// Reads every directory entry into the name index: one scan.
-    async fn load_index(&self) -> Result<()> {
-        let started = self.now();
-        let mut index = NameIndex::new(ROOT);
+    /// Reads the snapshot header and marks the snapshot as used. Returns its
+    /// piece count and length if it may be loaded.
+    async fn take_snapshot(&self, clean: bool) -> Result<Option<(u32, u64)>> {
+        let Some(head) = self.inner.db.get(keys::INDEX_HEAD).await? else {
+            return Ok(None);
+        };
+        if head.len() < 14 || head[0] != 1 {
+            return Ok(None);
+        }
+        let valid = head[1] == 1;
+        let pieces = u32::from_le_bytes(head[2..6].try_into().unwrap());
+        let len = u64::from_le_bytes(head[6..14].try_into().unwrap());
+        self.state().snapshot_pieces = pieces;
+        if valid {
+            self.inner
+                .db
+                .put_bytes(
+                    Bytes::from_static(keys::INDEX_HEAD),
+                    snapshot_head(false, pieces, len),
+                )
+                .await?;
+        }
+        let usable = valid && clean && self.inner.opts.name_index && self.inner.opts.index_snapshot;
+        Ok(usable.then_some((pieces, len)))
+    }
+
+    /// Every directory entry: from the snapshot if there is a good one, else
+    /// from a scan of the entries. True if they came from the snapshot.
+    async fn load_entries(
+        &self,
+        snapshot: Option<(u32, u64)>,
+    ) -> Result<(Vec<index::Entry>, bool)> {
         let options = ScanOptions {
             read_ahead_bytes: 1 << 20,
             ..ScanOptions::default()
         };
+        if let Some((pieces, len)) = snapshot {
+            let (start, end) = (keys::index_piece(0), keys::index_piece(pieces));
+            let mut it = self
+                .inner
+                .db
+                .scan_with_options(&start[..]..&end[..], &options)
+                .await?;
+            let mut data = Vec::with_capacity(len as usize);
+            while let Some(kv) = it.next().await? {
+                data.extend_from_slice(&kv.value);
+            }
+            if data.len() as u64 == len {
+                if let Some(entries) = index::decode_entries(&Bytes::from(data)) {
+                    return Ok((entries, true));
+                }
+            }
+        }
+        let mut entries = Vec::new();
         let mut it = self
             .inner
             .db
@@ -529,21 +642,103 @@ impl Fs {
             }
             let dir = keys::key_ino(&kv.key).unwrap_or(0);
             let (ino, kind) = decode_dirent(kv.value)?;
-            index.insert(dir, &kv.key[9..], ino, kind);
+            entries.push((dir, kv.key.slice(9..), ino, kind));
         }
+        Ok((entries, false))
+    }
+
+    /// Builds the index from the loaded entries and the changes made since the
+    /// load began. For an entry that changed, the change is what holds: the
+    /// load may or may not have seen it.
+    fn finish_index(&self, loaded: Result<(Vec<index::Entry>, bool)>, started: i64) {
         let mut st = self.state();
-        st.index_load_ms = ((self.now() - started) / 1_000_000).max(0) as u64;
+        let log = st.index_log.take().unwrap_or_default();
+        let Ok((entries, from_snapshot)) = loaded else {
+            drop(st);
+            self.inner.index_state.send_replace(IndexState::Off);
+            return;
+        };
+        let mut changed: HashMap<Ino, ChangedNames> = HashMap::new();
+        let replayed = log.len() as u64;
+        for (dir, name, value) in log {
+            changed.entry(dir).or_default().insert(name, value);
+        }
+        let mut index = NameIndex::with_capacity(ROOT, entries.len());
+        for (dir, name, ino, kind) in &entries {
+            let stale = changed
+                .get(dir)
+                .is_some_and(|names| names.contains_key(&name[..]));
+            if !stale {
+                index.insert(*dir, name, *ino, *kind);
+            }
+        }
+        for (dir, names) in &changed {
+            for (name, value) in names {
+                if let Some((ino, kind)) = value {
+                    index.insert(*dir, name, *ino, *kind);
+                }
+            }
+        }
         st.index = Some(index);
+        st.index_from_snapshot = from_snapshot;
+        st.index_replayed = replayed;
+        st.index_load_ms = ((self.now() - started) / 1_000_000).max(0) as u64;
+        st.dentries.clear(); // the index has them all now
+        drop(st);
+        self.inner.index_state.send_replace(IndexState::Ready);
+    }
+
+    /// Waits until the name index is loaded. False if the volume has none.
+    pub async fn index_ready(&self) -> bool {
+        let mut state = self.inner.index_state.subscribe();
+        let state = state.wait_for(|s| *s != IndexState::Loading).await;
+        state.is_ok_and(|s| *s == IndexState::Ready)
+    }
+
+    /// Stores the name index in the database, for the next mount.
+    async fn store_snapshot(&self) -> Result<()> {
+        const PIECE: usize = 512 * 1024;
+        let (data, old_pieces) = {
+            let st = self.state();
+            match &st.index {
+                Some(index) if self.inner.opts.index_snapshot => {
+                    (index.encode(), st.snapshot_pieces)
+                }
+                _ => return Ok(()),
+            }
+        };
+        let len = data.len() as u64;
+        let data = Bytes::from(data);
+        let pieces = data.len().div_ceil(PIECE) as u32;
+        let mut batch = WriteBatch::new();
+        for i in 0..pieces {
+            let at = i as usize * PIECE;
+            let piece = data.slice(at..data.len().min(at + PIECE));
+            batch.put_bytes(Bytes::copy_from_slice(&keys::index_piece(i)), piece);
+            if i % 8 == 7 {
+                self.inner.db.write(std::mem::take(&mut batch)).await?;
+            }
+        }
+        for i in pieces..old_pieces {
+            batch.delete(keys::index_piece(i));
+        }
+        // The header last: it is what makes the pieces count.
+        batch.put_bytes(
+            Bytes::from_static(keys::INDEX_HEAD),
+            snapshot_head(true, pieces, len),
+        );
+        self.inner.db.write(batch).await?;
+        self.state().snapshot_pieces = pieces;
         Ok(())
     }
 
     /// Entries anywhere in the volume whose name matches `pattern`, at most
     /// `limit`: a glob if it has `*` or `?`, else a substring, letters in either
-    /// case. Needs the name index.
+    /// case. Needs the name index; see [`index_ready`](Self::index_ready).
     pub fn search(&self, pattern: &str, limit: usize) -> Result<Vec<Found>> {
         match &self.state().index {
             Some(index) => Ok(index.search(pattern.as_bytes(), limit)),
-            None => Err(FsError::Invalid("the name index is off")),
+            None => Err(FsError::Invalid("the name index is off, or still loading")),
         }
     }
 
@@ -2340,6 +2535,8 @@ impl Fs {
     /// later change is stored, but the next mount will not know its counters.
     pub async fn unmount(&self) -> Result<()> {
         self.sync().await?;
+        let _ns = self.inner.ns.write().await;
+        self.store_snapshot().await?;
         self.store_super(true).await?;
         self.inner.db.flush().await?;
         Ok(())
@@ -2364,6 +2561,8 @@ impl Fs {
             index_entries: st.index.as_ref().map_or(0, |i| i.len() as u64),
             index_bytes: st.index.as_ref().map_or(0, |i| i.memory_bytes() as u64),
             index_load_ms: st.index_load_ms,
+            index_from_snapshot: st.index_from_snapshot,
+            index_replayed: st.index_replayed,
         }
     }
 

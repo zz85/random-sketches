@@ -975,10 +975,11 @@ async fn name_index_changes_nothing() {
             [Arc::new(InMemory::new()), Arc::new(InMemory::new())];
         let mut with = mount_one(stores[0].clone(), true).await;
         let mut without = mount_one(stores[1].clone(), false).await;
-        assert_eq!(
-            without.0.search("x", 1).map(|_| ()),
-            Err(FsError::Invalid("the name index is off"))
-        );
+        assert!(!without.0.index_ready().await);
+        assert!(matches!(without.0.search("x", 1), Err(FsError::Invalid(_))));
+        // what the checks below expect of the index's last load, and what they saw
+        let mut expect_snapshot = false;
+        let (mut replayed, mut from_snapshot) = (0, 0);
         let mut rng = StdRng::seed_from_u64(seed);
         let path = |rng: &mut StdRng| {
             let depth = rng.random_range(1..4);
@@ -1013,6 +1014,16 @@ async fn name_index_changes_nothing() {
             if step % 400 == 399 {
                 let tree = tree_of(&with.0).await;
                 assert_eq!(tree, tree_of(&without.0).await, "seed {seed} step {step}");
+                // The index has loaded by now, in the background: from the snapshot
+                // after a clean unmount, by a scan otherwise.
+                assert!(with.0.index_ready().await);
+                let stat = with.0.statfs();
+                assert_eq!(
+                    stat.index_from_snapshot, expect_snapshot,
+                    "seed {seed} step {step}"
+                );
+                replayed += stat.index_replayed;
+                from_snapshot += stat.index_from_snapshot as u32;
                 // every entry is found by name, under its path
                 let mut found: Vec<String> = with
                     .0
@@ -1039,13 +1050,113 @@ async fn name_index_changes_nothing() {
                 }
                 with = mount_one(stores[0].clone(), true).await;
                 without = mount_one(stores[1].clone(), false).await;
+                expect_snapshot = step % 800 == 399;
+                // Read at once, while the index loads; the steps that follow
+                // change the tree during the load too.
                 assert_eq!(
                     tree_of(&with.0).await,
                     tree,
                     "seed {seed} step {step}: after a mount"
                 );
-                assert_eq!(with.0.statfs().index_entries as usize, paths.len());
             }
         }
+        let _ = replayed; // these trees load at once; the next test has a large one
+        assert!(from_snapshot > 0, "seed {seed}: no load from a snapshot");
+    }
+}
+
+/// A tree large enough that its index takes a while to load, changed while it
+/// loads: the index must end up with exactly what the database has.
+#[tokio::test]
+async fn changes_during_an_index_load() {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let opts = |name_index| Options {
+        name_index,
+        ..small_chunks()
+    };
+    let (fs, db) = mount_on(store.clone(), opts(true)).await;
+    for d in 0..20 {
+        fs.mkdir_path(&format!("/d{d}"), 0o755).await.unwrap();
+        for f in 0..300 {
+            fs.write_file(&format!("/d{d}/f{f}"), Bytes::from_static(b"x"), 0o644)
+                .await
+                .unwrap();
+        }
+    }
+    let (mut fs, mut db) = (fs, db);
+    for round in 0..4 {
+        let clean = round % 2 == 1;
+        if clean {
+            assert!(fs.index_ready().await);
+            fs.unmount().await.unwrap();
+        } else {
+            fs.sync().await.unwrap();
+        }
+        db.close().await.unwrap();
+        (fs, db) = mount_on(store.clone(), opts(true)).await;
+        // at once, while the index loads
+        let r = round;
+        fs.write_file(&format!("/d3/new{r}"), Bytes::from_static(b"new"), 0o644)
+            .await
+            .unwrap();
+        fs.unlink_path(&format!("/d4/f{r}")).await.unwrap();
+        fs.rename_path(&format!("/d5/f{r}"), &format!("/d6/moved{r}"))
+            .await
+            .unwrap();
+        fs.rename_path(&format!("/d{}", 10 + r), &format!("/dir-moved{r}"))
+            .await
+            .unwrap();
+        fs.rename_path(&format!("/d7/f{}", 100 + r), &format!("/d7/f{}", 200 + r))
+            .await
+            .unwrap(); // replaces
+        fs.mkdir_path(&format!("/dir-moved{r}/sub"), 0o755)
+            .await
+            .unwrap();
+        fs.write_file(
+            &format!("/dir-moved{r}/sub/deep"),
+            Bytes::from_static(b"d"),
+            0o644,
+        )
+        .await
+        .unwrap();
+        fs.unlink_path(&format!("/d3/new{r}")).await.unwrap();
+        fs.write_file(&format!("/d3/new{r}"), Bytes::from_static(b"again"), 0o644)
+            .await
+            .unwrap();
+        assert!(fs.index_ready().await);
+        let stat = fs.statfs();
+        // A scan of 6,000 entries takes many steps, and the changes above fall
+        // among them. A snapshot of this size loads in one.
+        assert!(
+            clean || stat.index_replayed > 0,
+            "round {round}: the index loaded before anything changed"
+        );
+        assert_eq!(stat.index_from_snapshot, clean, "round {round}");
+        let with_index = tree_of(&fs).await;
+        let mut found: Vec<String> = fs
+            .search("", usize::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|f| String::from_utf8(f.path).unwrap())
+            .collect();
+        found.sort();
+        // the truth: the same volume mounted without an index
+        fs.sync().await.unwrap();
+        db.close().await.unwrap();
+        (fs, db) = mount_on(store.clone(), opts(false)).await;
+        let truth = tree_of(&fs).await;
+        assert_eq!(with_index.len(), truth.len(), "round {round}");
+        assert!(with_index == truth, "round {round}: the trees differ");
+        let paths: Vec<&str> = truth
+            .iter()
+            .map(|line| line.split(' ').next().unwrap())
+            .collect();
+        assert!(found == paths, "round {round}: search and the tree differ");
+        assert_eq!(stat.index_entries as usize, truth.len(), "round {round}");
+        // back to a mount with the index, for the next round
+        fs.sync().await.unwrap();
+        db.close().await.unwrap();
+        (fs, db) = mount_on(store.clone(), opts(true)).await;
+        assert!(fs.index_ready().await);
     }
 }

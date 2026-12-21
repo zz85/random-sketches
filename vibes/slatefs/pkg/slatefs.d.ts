@@ -20,6 +20,10 @@ export class Engine {
     fstat(fd: number): Promise<any>;
     fsync(fd: number): Promise<any>;
     ftruncate(fd: number, size: number): Promise<any>;
+    /**
+     * Resolves, to whether the volume has a name index, once the index has loaded.
+     */
+    index_ready(): Promise<any>;
     kv_delete(key: Uint8Array | number[]): Promise<any>;
     kv_get(key: Uint8Array | number[]): Promise<any>;
     kv_put(key: Uint8Array | number[], value: Uint8Array | number[]): Promise<any>;
@@ -39,7 +43,7 @@ export class Engine {
      * Opens (creating it if needed) a database and mounts its file system.
      *
      * `config`: `{ backend: "opfs" | "memory", name, chunkSize, inlineMax,
-     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, gcIntervalSecs,
+     * writeBuffer, cacheBytes, flushIntervalMs, l0SstBytes, blobMin, nameIndex, indexSnapshot, gcIntervalSecs,
      * gcMinAgeSecs, compactorCheckpointSecs }`; all but `backend`
      * optional. Resolves to an `Engine`.
      */
@@ -110,6 +114,7 @@ export interface InitOutput {
     readonly engine_fstat: (a: number, b: number) => any;
     readonly engine_fsync: (a: number, b: number) => any;
     readonly engine_ftruncate: (a: number, b: number, c: number) => any;
+    readonly engine_index_ready: (a: number) => any;
     readonly engine_kv_delete: (a: number, b: number, c: number) => any;
     readonly engine_kv_get: (a: number, b: number, c: number) => any;
     readonly engine_kv_put: (a: number, b: number, c: number, d: number, e: number) => any;

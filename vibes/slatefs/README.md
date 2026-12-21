@@ -18,7 +18,7 @@ decoded, metrics) and benchmarks against plain OPFS files.
 python3 -m http.server              # any static server, from vibes/slatefs/, then open /
 node smoke.js                       # headless Chromium on a real OPFS: 11 tests of the client, 14 of the page
 node smoke.js --bench               # the same, then the benchmarks below
-cd rust && cargo test -p slatefs    # the file system natively: 22 tests, five of them against a model
+cd rust && cargo test -p slatefs    # the file system natively: 23 tests, six of them against a model
 
 cd rust && ./build.sh               # rebuild pkg/ (needs the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130)
 ```
@@ -87,6 +87,7 @@ test waits for a sorted run and for the replaced SSTs to be deleted).
 | `c` ino chunk-index | file data, 64 KiB per chunk; a missing chunk is a hole |
 | `g` ino first-chunk | a chunk range being deleted (finished at the next mount after a crash) |
 | `o` ino | an inode unlinked while open |
+| `n`, `n` piece | a snapshot of the name index, written at unmount: its header and its 512 KiB pieces |
 
 Integers are big-endian, so a file's chunks and a directory's entries are each one key range.
 
@@ -109,7 +110,7 @@ What makes it fast:
 ### The name index
 
 SlateDB stays the source of truth for the namespace (the `d` keys). `index.rs` keeps a copy of all
-of them in memory, loaded with one scan at mount and changed with every create, unlink and rename:
+of them in memory, loaded after a mount and changed with every create, unlink and rename:
 
 - **Nodes in one array, linked by position.** A node is one directory entry, 32 bytes: inode
   number, `parent`, `first_child`, the `next` and `prev` entry of the same directory, and where its
@@ -124,10 +125,22 @@ times, mode) stay in the inode, in SlateDB, behind the inode cache. What the ind
 does this name exist, what is in this directory, is it empty, and which entries have a name like
 this (`fs.search('*.rs')`, `locate` in the shell: a scan of the name buffer, a glob or a substring).
 
-It costs a scan at mount and memory that grow with the number of entries: 101,000 entries load in
-0.29 s and take 6 MiB, about 60 bytes each. `nameIndex: false` turns it off; lookups then go through
-an LRU cache and the database as before, and a test runs random namespace operations on two volumes,
-one each way, and requires the same outcome of every call.
+Loading it does not hold up a mount:
+
+- **It loads in the background.** Until it is ready, lookups go to the database as they do without
+  an index, and every change to an entry is also logged. When the load is done the index is built
+  from what was loaded and the log; for a name in the log, the log is what holds, since the load may
+  or may not have seen that change. `fs.indexReady()` waits for it, and `search` does so itself.
+- **It loads from a snapshot when it can.** A clean unmount stores the entries in the database
+  (`n` keys, 2.8 MiB for 101,000 entries). The next mount marks the snapshot as used before
+  anything else, then loads it: 23 ms, against 286 ms for a scan of the `d` keys. After an unclean
+  shutdown, or a mount that did not use the index, there is no valid snapshot and the scan runs.
+
+It costs memory that grows with the number of entries: 4.8 MiB for 101,000, about 48 bytes each.
+`nameIndex: false` turns it off; lookups then go through an LRU cache and the database as before.
+One test runs random namespace operations on two volumes, one each way, and requires the same
+outcome of every call; another changes a 6,000-entry tree while its index loads and compares the
+index with the database.
 
 ### Large files: blobs
 
@@ -174,7 +187,8 @@ The name index, on a tree of 100,000 files in 1,000 folders, opened afresh each 
 
 | | index on | index off |
 |---|---|---|
-| open the volume | 429 ms | 159 ms |
+| open the volume | 173 ms | 169 ms |
+| index ready, from the snapshot / by a scan | 173 ms / 451 ms after the open began | |
 | look up names that do not exist | 28,100 /s | 15,500 /s |
 | stat files, first time | 17,800 /s | 12,700 /s |
 | stat the same files again | 31,200 /s | 30,800 /s |
@@ -236,8 +250,9 @@ the best all-round.
 - Tested in Chromium 131 only. It needs OPFS sync access handles and `FileSystemFileHandle.move`.
 - One thread. Compaction shares it with reads and writes, in 12 ms slices. wasm memory grows to a
   few hundred MiB under load and is never returned (32-bit wasm: 4 GiB at most).
-- The name index holds every entry in memory and is rebuilt at each mount: 0.29 s and 6 MiB per
-  100,000 entries here. Search reads every name (12 ms per 100,000); there is no trigram index.
+- The name index holds every entry in memory: 4.8 MiB per 100,000 entries here. After an unclean
+  shutdown it is rebuilt by a scan (0.29 s per 100,000, in the background). Search reads every
+  name (12 ms per 100,000); there is no trigram index.
 - No permission checks, access times, extended attributes, file locks or mmap.
 - Blobs need a store that overwrites in place: OPFS here. They do not fit S3. A memory volume has
   no blob tier. SlateDB checkpoints and clones do not cover blob data.

@@ -9,10 +9,22 @@
 //! | `c` ino chunk-index         | file data, at most one chunk  |
 //! | `g` ino first-chunk         | chunk range waiting to be deleted |
 //! | `o` ino                     | inode unlinked while open     |
+//! | `n`, `n` piece-index        | snapshot of the name index: its header, its pieces |
 
 use crate::Ino;
 
 pub const SUPER: &[u8] = b"s";
+
+/// The header of the name index snapshot.
+pub const INDEX_HEAD: &[u8] = b"n";
+
+/// Piece `index` of the name index snapshot.
+pub fn index_piece(index: u32) -> [u8; 5] {
+    let mut k = [0u8; 5];
+    k[0] = b'n';
+    k[1..].copy_from_slice(&index.to_be_bytes());
+    k
+}
 
 pub fn inode(ino: Ino) -> [u8; 9] {
     let mut k = [0u8; 9];
