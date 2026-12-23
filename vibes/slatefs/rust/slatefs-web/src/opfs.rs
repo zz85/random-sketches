@@ -127,16 +127,27 @@ fn timestamp(mtime_ms: f64) -> DateTime<Utc> {
         .unwrap_or_default()
 }
 
-fn etag(mtime_ms: f64, size: u64) -> String {
-    format!("{}-{}", mtime_ms as u64, size)
+/// What a commit resolves to: the object's mtime and its ETag.
+fn committed(value: JsValue) -> String {
+    js_sys::Array::from(&value)
+        .get(1)
+        .as_string()
+        .unwrap_or_default()
 }
 
-fn meta(location: &Path, size: u64, mtime_ms: f64) -> ObjectMeta {
+/// An object's metadata. The ETag comes from the glue, which adds this
+/// session's generation of the object to its mtime and size.
+fn meta(store: u32, location: &Path, size: u64, mtime_ms: f64) -> ObjectMeta {
     ObjectMeta {
         location: location.clone(),
         last_modified: timestamp(mtime_ms),
         size,
-        e_tag: Some(etag(mtime_ms, size)),
+        e_tag: Some(glue::opfs_etag(
+            store,
+            location.as_ref(),
+            mtime_ms,
+            size as f64,
+        )),
         version: None,
     }
 }
@@ -231,16 +242,16 @@ impl ObjectStore for OpfsStore {
             as_f64,
         )
         .await? as u32;
-        let size = match Self::write_payload(self.id, token, &payload, 0) {
-            Ok(size) => size,
+        match Self::write_payload(self.id, token, &payload, 0) {
+            Ok(_) => {}
             Err(error) => {
                 let _ = call(glue::opfs_put_abort(self.id, token), path, unit).await;
                 return Err(error);
             }
         };
-        let mtime = call(glue::opfs_put_commit(self.id, token), path, as_f64).await?;
+        let e_tag = call(glue::opfs_put_commit(self.id, token), path, committed).await?;
         Ok(PutResult {
-            e_tag: Some(etag(mtime, size)),
+            e_tag: Some(e_tag),
             version: None,
             extensions: Default::default(),
         })
@@ -272,7 +283,7 @@ impl ObjectStore for OpfsStore {
                 continue; // evicted between the open and now; open again
             }
             let size = size as u64;
-            let meta = meta(location, size, glue::opfs_mtime(self.id, slot));
+            let meta = meta(self.id, location, size, glue::opfs_mtime(self.id, slot));
             options.check_preconditions(&meta)?;
             let range = match &options.range {
                 Some(range) => range.as_range(size).map_err(|source| Error::Generic {
@@ -341,12 +352,13 @@ impl ObjectStore for OpfsStore {
     fn list(&self, prefix: Option<&Path>) -> BoxStream<'static, Result<ObjectMeta>> {
         let prefix = prefix.map(|p| p.as_ref().to_string()).unwrap_or_default();
         let listed = call(glue::opfs_list(self.id, &prefix), &prefix, listing);
+        let id = self.id;
         stream::once(listed)
-            .flat_map(|result| match result {
+            .flat_map(move |result| match result {
                 Ok(entries) => {
                     let mut entries: Vec<Result<ObjectMeta>> = entries
                         .into_iter()
-                        .map(|(path, size, mtime)| Ok(meta(&Path::from(path), size, mtime)))
+                        .map(|(path, size, mtime)| Ok(meta(id, &Path::from(path), size, mtime)))
                         .collect();
                     entries.sort_by(|a, b| match (a, b) {
                         (Ok(a), Ok(b)) => a.location.cmp(&b.location),
@@ -373,7 +385,7 @@ impl ObjectStore for OpfsStore {
             if parts.next().is_some() {
                 common_prefixes.insert(root.clone().join(first));
             } else {
-                objects.push(meta(&location, size, mtime));
+                objects.push(meta(self.id, &location, size, mtime));
             }
         }
         Ok(ListResult {
@@ -420,14 +432,14 @@ impl MultipartUpload for OpfsUpload {
 
     async fn complete(&mut self) -> Result<PutResult> {
         self.open = false;
-        let mtime = call(
+        let e_tag = call(
             glue::opfs_put_commit(self.id, self.token),
             &self.path,
-            as_f64,
+            committed,
         )
         .await?;
         Ok(PutResult {
-            e_tag: Some(etag(mtime, self.offset)),
+            e_tag: Some(e_tag),
             version: None,
             extensions: Default::default(),
         })

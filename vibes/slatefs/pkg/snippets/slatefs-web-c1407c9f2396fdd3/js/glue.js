@@ -47,6 +47,10 @@ class Store {
     this.slots = new Map();    // slot -> entry
     this.opening = new Map();  // path -> Promise<entry>
     this.meta = new Map();     // path -> { size, mtime } for files seen so far
+    // path -> how many times this session replaced or deleted it. Part of the ETag, since
+    // lastModified has millisecond resolution: two writes of one size in one millisecond
+    // would otherwise share an ETag, and a stale conditional put would pass.
+    this.gens = new Map();
     this.puts = new Map();     // token -> pending put
     this.commits = Promise.resolve();  // serialises put commits
     this.stats = { reads: 0, readBytes: 0, writes: 0, writeBytes: 0, opens: 0, deletes: 0, lists: 0 };
@@ -143,6 +147,9 @@ export async function opfs_acquire_async(id, path) {
 }
 export function opfs_size(id, slot) { return stores.get(id).slots.get(slot)?.size ?? -1; }
 export function opfs_mtime(id, slot) { return stores.get(id).slots.get(slot)?.mtime ?? 0; }
+const etagOf = (store, path, mtime, size) => `${mtime}-${size}-${store.gens.get(path) || 0}`;
+// The ETag of an object, from its mtime and size and this session's generation of it.
+export function opfs_etag(id, path, mtime, size) { return etagOf(stores.get(id), path, mtime, size); }
 
 // Reads len bytes at `at` into wasm memory at ptr. Returns bytes read, -1 if the slot is gone.
 export function opfs_read(id, slot, ptr, len, at) {
@@ -233,7 +240,7 @@ export function opfs_put_write(id, token, ptr, len, at) {
   store.stats.writes++; store.stats.writeBytes += len;
 }
 
-// Makes the object durable and visible under its name. Resolves to its mtime.
+// Makes the object durable and visible under its name. Resolves to [mtime, ETag].
 // The existence / etag check and the rename run one put at a time, so of two
 // conditional puts of one object exactly one wins.
 export function opfs_put_commit(id, token) {
@@ -253,16 +260,17 @@ async function commit(store, token) {
     let current = null;
     try { current = await (await put.dir.getFileHandle(put.name)).getFile(); } catch (e) { if (!isNotFound(e)) throw e; }
     if (put.mode === 1 && current) throw exists(put.path);
-    if (put.mode === 2 && (!current || `${current.lastModified}-${current.size}` !== put.etag)) throw precondition(put.path);
+    if (put.mode === 2 && (!current || etagOf(store, put.path, current.lastModified, current.size) !== put.etag)) throw precondition(put.path);
     if (current) await put.dir.removeEntry(put.name);
     await put.fh.move(put.name);
+    store.gens.set(put.path, (store.gens.get(put.path) || 0) + 1);
   } catch (e) {
     try { await put.dir.removeEntry(put.tmp); } catch (_) { /* nothing to clean */ }
     throw e;
   }
   const mtime = (await put.fh.getFile()).lastModified;
   store.meta.set(put.path, { size: put.size, mtime });
-  return mtime;
+  return [mtime, etagOf(store, put.path, mtime, put.size)];
 }
 
 export async function opfs_put_abort(id, token) {
@@ -278,6 +286,7 @@ export async function opfs_delete(id, path) {
   const store = stores.get(id);
   closeEntry(store, path);
   store.meta.delete(path);
+  store.gens.set(path, (store.gens.get(path) || 0) + 1);
   const [dirPath, name] = split(path);
   try {
     const dir = await dirFor(store, dirPath, false);

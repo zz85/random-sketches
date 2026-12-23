@@ -1,5 +1,5 @@
 /* @ts-self-types="./slatefs.d.ts" */
-import { opfs_acquire_async, opfs_acquire_create, opfs_acquire, opfs_blob_list, opfs_close, opfs_delete, opfs_destroy, opfs_flush, opfs_list, opfs_mtime, opfs_open, opfs_put_abort, opfs_put_begin, opfs_put_commit, opfs_put_write, opfs_read, opfs_size, opfs_stats, opfs_sweep, opfs_truncate, opfs_write } from './snippets/slatefs-web-c1407c9f2396fdd3/js/glue.js';
+import { opfs_acquire_async, opfs_acquire_create, opfs_acquire, opfs_blob_list, opfs_close, opfs_delete, opfs_destroy, opfs_etag, opfs_flush, opfs_list, opfs_mtime, opfs_open, opfs_put_abort, opfs_put_begin, opfs_put_commit, opfs_put_write, opfs_read, opfs_size, opfs_stats, opfs_sweep, opfs_truncate, opfs_write } from './snippets/slatefs-web-c1407c9f2396fdd3/js/glue.js';
 import * as import1 from "./snippets/slatefs-web-c1407c9f2396fdd3/js/glue.js"
 import * as import2 from "./snippets/slatefs-web-c1407c9f2396fdd3/js/glue.js"
 import * as import3 from "./snippets/slatefs-web-c1407c9f2396fdd3/inline0.js"
@@ -650,6 +650,13 @@ function __wbg_get_imports() {
         __wbg_opfs_destroy_2a697bc3ff2266c6: function(arg0, arg1) {
             const ret = opfs_destroy(getStringFromWasm0(arg0, arg1));
             return ret;
+        },
+        __wbg_opfs_etag_2dbbe0eac0638e3d: function(arg0, arg1, arg2, arg3, arg4, arg5) {
+            const ret = opfs_etag(arg1 >>> 0, getStringFromWasm0(arg2, arg3), arg4, arg5);
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
         __wbg_opfs_flush_1798d25a080b395a: function() { return handleError(function (arg0, arg1) {
             const ret = opfs_flush(arg0 >>> 0, arg1 >>> 0);

@@ -1,5 +1,9 @@
 # Logs
 
+22 Dec 2026
+- SlateFS: design for file data in immutable segments (`DESIGN-segments.md`): extents packed into create-only segment objects, `e` pointers and `L` live-byte counters in SlateDB, chunks override pointers so partial writes stay blind, a packer, repacking with a grace period, and a sweep at mount; with the findings of the Membrain SlateDB experiments mapped onto it. Not built.
+- SlateFS: conditional puts on OPFS could pass with a stale ETag. ETags were `mtime-size`, and `lastModified` has millisecond resolution, so two writes of one size in one millisecond shared one (a new test, `etagRace`, hit it 20 times in 27 rounds). An ETag now adds how many times this session replaced or deleted the object. `node smoke.js` 27 checks
+
 21 Dec 2026
 - SlateFS: the name index has a size limit, `nameIndexMax` (1,000,000 entries, about 48 MiB). A volume with more inodes than that is mounted without the index, a load that ends over the limit is discarded, and an index that grows past it is dropped at that insert; lookups fall back to the entry cache and the database, `search` answers EINVAL and `stats().fs.indexOverLimit` says why. `cargo test -p slatefs` 24 tests, `node smoke.js` 26 checks
 - SlateFS: the name index no longer holds up a mount. It loads in a background task; until it is ready lookups go to the database, and changes to entries are logged and win over what the load saw (`finish_index`). `unmount` stores the entries in the database (`n` keys, `index.encode()`, 512 KiB pieces, the header last), and the next mount marks that snapshot as used and loads it in place of a scan; `indexSnapshot: false` turns it off. `fs.indexReady()`; `search` waits for the index. 100,000 files: open 429 to 173 ms (169 without an index), index ready after 173 ms from the snapshot (load 23 ms) or 451 ms by a scan (286 ms). `cargo test -p slatefs` 23 tests, `node smoke.js` 25 checks

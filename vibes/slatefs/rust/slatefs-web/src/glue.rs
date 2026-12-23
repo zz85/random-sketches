@@ -18,6 +18,7 @@ extern "C" {
     pub fn opfs_acquire_async(id: u32, path: &str) -> Promise;
     pub fn opfs_size(id: u32, slot: u32) -> f64;
     pub fn opfs_mtime(id: u32, slot: u32) -> f64;
+    pub fn opfs_etag(id: u32, path: &str, mtime: f64, size: f64) -> String;
     pub fn opfs_read(id: u32, slot: u32, ptr: u32, len: u32, at: f64) -> i32;
     pub fn opfs_acquire_create(id: u32, path: &str) -> Promise;
     #[wasm_bindgen(catch)]

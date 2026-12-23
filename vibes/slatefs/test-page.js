@@ -161,6 +161,18 @@ window.tests = {
     return `     index: ${stats.fs.indexEntries} entries, ${stats.fs.indexBytes} bytes`;
   },
 
+  // Conditional puts must hold when two writes land in the same millisecond.
+  async etagRace() {
+    const r = await new Promise((resolve) => {
+      const w = new Worker('./test-etag-worker.js', { type: 'module' });
+      w.onmessage = (ev) => { resolve(ev.data); w.terminate(); };
+      w.onerror = (ev) => { resolve({ ok: false, error: 'worker error: ' + ev.message }); w.terminate(); };
+      w.postMessage(null);
+    });
+    if (!r.ok) throw new Error(r.error);
+    return '     ' + r.report;
+  },
+
   // The index is kept only up to nameIndexMax entries.
   async nameIndexCutoff() {
     const fs = await fresh('test/cutoff', { nameIndexMax: 20 });

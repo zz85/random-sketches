@@ -16,7 +16,7 @@ decoded, metrics) and benchmarks against plain OPFS files.
 
 ```
 python3 -m http.server              # any static server, from vibes/slatefs/, then open /
-node smoke.js                       # headless Chromium on a real OPFS: 12 tests of the client, 14 of the page
+node smoke.js                       # headless Chromium on a real OPFS: 13 tests of the client, 14 of the page
 node smoke.js --bench               # the same, then the benchmarks below
 cd rust && cargo test -p slatefs    # the file system natively: 24 tests, six of them against a model
 
@@ -71,7 +71,9 @@ SlateDB has no wasm support (upstream issue #179 is a placeholder). What it took
   `FileSystemSyncAccessHandle`s straight into wasm memory: a range read of an open SST is one
   synchronous call. A put writes a temporary file, flushes it and renames it, so an object is
   complete or absent after a crash; conditional puts (create-if-absent, compare-and-swap) are
-  checked and renamed one at a time.
+  checked and renamed one at a time. An ETag is the object's mtime, its size and how many times
+  this session replaced it: `lastModified` has millisecond resolution, and two writes of one size
+  in one millisecond used to share an ETag, so a stale compare-and-swap could pass (`etagRace`).
 - **A block cache** (`slatefs/src/cache.rs`): SlateDB's own caches need threads and `Instant`.
 
 Memtable flushes, compaction and garbage collection all run in the worker (the `compactionAndGc`
@@ -176,6 +178,7 @@ without closing and finds everything written a moment earlier.
 
 Headless Chromium 131 on an aarch64 Linux server, object store in OPFS, measured inside the worker
 (`node smoke.js --bench`). Plain OPFS means one OPFS file per file through sync access handles.
+Every number is from a warm OS page cache: no run dropped it, so reads from OPFS are best cases.
 
 | | SlateFS | plain OPFS |
 |---|---|---|
@@ -257,6 +260,9 @@ the best all-round.
 - The name index holds every entry in memory: 4.8 MiB per 100,000 entries here. After an unclean
   shutdown it is rebuilt by a scan (0.29 s per 100,000, in the background). Search reads every
   name (12 ms per 100,000); there is no trigram index.
+- Read-ahead state belongs to the open file, not to a handle, so two handles reading one file
+  sequentially at once reset each other's window and get no read-ahead.
+- `close` waits for an in-flight compaction (seen once at 840 ms against 70-85 ms otherwise).
 - No permission checks, access times, extended attributes, file locks or mmap.
 - Blobs need a store that overwrites in place: OPFS here. They do not fit S3. A memory volume has
   no blob tier. SlateDB checkpoints and clones do not cover blob data.
@@ -274,8 +280,8 @@ It builds and passes its tests natively. Next steps toward a unikernel or WASI g
 - an object store over HTTP (S3 and friends from `fetch`), so the same volume opens anywhere;
 - a synchronous front end (SharedArrayBuffer and `Atomics.wait` from a second worker) for callers
   that cannot await;
-- blobs as immutable extents (each flush a new object, the inode mapping ranges to objects), which
-  is the form of the blob tier that works on S3 and keeps data and metadata atomic;
+- file data in immutable segments with pointers in SlateDB, the form of the blob tier that works on
+  S3 and cannot be torn: designed in [DESIGN-segments.md](DESIGN-segments.md), not built;
 - inode attributes in the arena too (or a larger inode cache), so that `stat` and listings of a
   large tree read nothing either;
 - a compaction filter that drops a deleted file's chunks, in place of tombstones.
