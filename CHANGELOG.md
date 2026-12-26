@@ -1,5 +1,8 @@
 # Logs
 
+26 Dec 2026
+- Alefba (new): Persian for a complete beginner, on a phone. 24 units and 219 items (32 letters, words, numbers, spoken Tehrani phrases) on a star-and-cross tile wall; eight kinds of exercise, reviews on a 1 to 90 day ladder, a writing pad that judges a letter against the font's shape part by part (dots, the second stroke of گ), any number to 999,999 joined from recordings, and a bazaar stall to run. The voice is Piper `fa_IR-ganji` with phonemes made from the transliteration, best of up to eight takes by Whisper. `node --test` 13 tests, `node smoke.js`
+
 22 Dec 2026
 - SlateFS: design for file data in immutable segments (`DESIGN-segments.md`): extents packed into create-only segment objects, `e` pointers and `L` live-byte counters in SlateDB, chunks override pointers so partial writes stay blind, a packer, repacking with a grace period, and a sweep at mount; with the findings of the Membrain SlateDB experiments mapped onto it. Not built.
 - SlateFS: conditional puts on OPFS could pass with a stale ETag. ETags were `mtime-size`, and `lastModified` has millisecond resolution, so two writes of one size in one millisecond shared one (a new test, `etagRace`, hit it 20 times in 27 rounds). An ETag now adds how many times this session replaced or deleted the object. `node smoke.js` 27 checks

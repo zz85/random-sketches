@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Alefba الفبا — Persian from the first letter</title>
+<meta name="description" content="Learn Persian from zero: letters you write, words, numbers and phrases you hear, reviews spaced over days, and a fruit stall to run in Persian. Works offline.">
+<meta name="theme-color" content="#15408c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preload" href="font/vazirmatn-arabic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="../pwa/install.js"></script>
+</head>
+<body>
+<header id="top">
+  <h1><span lang="fa" dir="rtl">الفبا</span> Alefba</h1>
+  <button data-pwa-install style="display:none">Install</button>
+</header>
+<div id="view"></div>
+<nav aria-label="Sections">
+  <button data-tab="home"><span lang="fa">★</span>Learn</button>
+  <button data-tab="letters"><span lang="fa">ب</span>Letters</button>
+  <button data-tab="words"><span lang="fa">گل</span>Words</button>
+  <button data-tab="numbers"><span lang="fa">۱۲</span>Numbers</button>
+</nav>
+<script type="module" src="app.js"></script>
+</body>
+</html>

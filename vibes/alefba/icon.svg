@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#15408c"/>
+  <polygon points="462.0,256.0 402.0,316.5 401.7,401.7 316.5,402.0 256.0,462.0 195.5,402.0 110.3,401.7 110.0,316.5 50.0,256.0 110.0,195.5 110.3,110.3 195.5,110.0 256.0,50.0 316.5,110.0 401.7,110.3 402.0,195.5" fill="#f8fbfc" stroke="#1b9c9a" stroke-width="14"/>
+  <path d="M256 222V366" stroke="#15408c" stroke-width="38" stroke-linecap="round"/>
+  <path d="M204 178c14-30 34-30 52-14s38 14 52-14" fill="none" stroke="#f0a818" stroke-width="24" stroke-linecap="round"/>
+</svg>
