@@ -3,7 +3,7 @@
  * stale-while-revalidate, so the app works offline after the first visit. Bump VERSION when
  * the file list changes, or when the recordings do (audio.json and audio.bin go together).
  */
-const VERSION = 'supra-v1';
+const VERSION = 'supra-v2';
 const SHELL = ['./', './index.html', './style.css', './app.js', './games.js', './dom.js', './pad.js', './write.js', './core.js', './data.js', './audio.js',
   './audio.json', './audio.bin', './font/sans-georgian.woff2', './font/sans-latin.woff2', './font/serif-georgian.woff2', './font/serif-latin.woff2', './manifest.webmanifest', '../pwa/install.js', './icon.svg', './icon-192.png', './icon-512.png'];
 

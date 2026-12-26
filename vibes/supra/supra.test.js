@@ -90,6 +90,13 @@ test('marshrutka: three different signs, one right, faster each time but never t
   const r = seeded(4); let last = null, before = 99;
   for (let i = 0; i < 60; i++) { const b = C.busRound(i, last, r); assert.equal(new Set(b.signs).size, 3); assert.ok(b.signs.includes(b.town) && b.town !== last); assert.ok(b.seconds <= before && b.seconds >= 3.2); last = b.town; before = b.seconds; }
 });
+test('scenes: five turns, one right reply and two others, in Georgian', () => {
+  assert.equal(new Set(C.SCENES.map((s) => s.id)).size, 6);
+  for (const s of C.SCENES) { assert.equal(s.turns.length, 5); for (const t of s.turns) {
+    assert.equal(t.length, 6); assert.ok(t.every(Boolean)); assert.equal(new Set(t.slice(3).map((r) => r[0])).size, 3);
+    for (const ka of [t[0], ...t.slice(3).map((r) => r[0])]) assert.match(ka, /^[ა-ჰ ,.?!]+$/); for (const r of t.slice(3)) { assert.equal(r.length, 2); assert.doesNotMatch(r[1], /[ა-ჰ]/); }
+  } }
+});
 test('handwriting: whole shape passes, half a shape and scribble do not', () => {
   const w = 60, h = 60, rect = (...rs) => { const m = new Uint8Array(w * h); for (const [x0, y0, x1, y1] of rs) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = 1; return m; };
   const j = (ink, fat) => judge({ glyph: rect([10, 25, 50, 31]), glyphFat: rect([6, 21, 54, 35]), ink: rect(ink), inkFat: rect(fat), w, h });

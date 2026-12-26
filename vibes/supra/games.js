@@ -1,6 +1,6 @@
-// games.js - the supra (serve guests who order by voice), twins (near sounds), marshrutka (catch the bus).
+// games.js - the supra (serve guests who order by voice), twins (near sounds), marshrutka (catch the bus), and the scenes.
 import { h, ka } from './dom.js';
-import { TWINS, TWIN_ROUNDS, sayNumber, sayOrder, supraRound, twinRounds, busRound, grouped, shuffle } from './core.js';
+import { TWINS, TWIN_ROUNDS, sayNumber, sayOrder, supraRound, twinRounds, busRound, grouped, shuffle, latin } from './core.js';
 import { S, save, practised, full, setKeys, speakBtn, keypad } from './app.js';
 import { play, stop, unlock } from './audio.js';
 
@@ -112,4 +112,46 @@ export function marshrutka() {
     setKeys((e) => { if (/^[1-3]$/.test(e.key)) end(e.key - 1); if (e.key === ' ' && S.sound) { e.preventDefault(); play(t.ka); } });
   };
   intro();
+}
+
+/* ---------- scenes ---------- */
+// A conversation of five turns: with three replies to choose from, or said aloud from memory and compared.
+export function scene(s) {
+  unlock(); const v = full('scene'), chat = h('div', { class: 'chat' }), now = h('div'), N = s.turns.length; let i = -1, right = 0, memory = false, open = true; v.onClose.push(() => { open = false; });
+  const lat = (t) => S.translit !== 'never' && h('small', { class: 'tr' }, latin(t)), down = () => { v.body.scrollTop = 1e6; };
+  const start = (m) => { memory = m; v.body.replaceChildren(chat, now); next(); };
+  const next = () => {
+    blank(v); if (++i >= N) return finish();
+    const [npc, npcEn, goal, good, ...bad] = s.turns[i]; let first = true, over = false; v.progress(i / N); v.body.dataset.stage = 'turn'; v.body.dataset.turn = i;
+    const en = h('small', { hidden: true }, npcEn), show = h('button', { class: 'link', onclick: () => { en.hidden = false; show.remove(); down(); } }, 'translate');
+    chat.append(h('div', { class: 'msg them' }, ka(npc), lat(npc), en, h('div', { class: 'row' }, h('button', { class: 'link', onclick: () => play(npc) }, 'again'), h('button', { class: 'link', onclick: () => play(npc, { slow: true }) }, 'slowly'), show)));
+    const said = async () => {
+      if (over) return; over = true; if (first) right++; now.replaceChildren(); blank(v); chat.append(h('div', { class: 'msg me' }, ka(good[0]), lat(good[0]), h('small', {}, good[1]))); down();
+      await play(good[0]); if (open) next();
+    };
+    const ask = h('p', { class: 'ask' }, 'You: ', h('b', {}, goal));
+    if (memory) {
+      const reveal = h('button', { class: 'primary wide', id: 'reveal', onclick: () => {
+        now.replaceChildren(ask, h('div', { class: 'hero' }, ka(good[0], 'mid'), h('div', { class: 'tr' }, latin(good[0])), speakBtn(good[0]))); play(good[0]);
+        const no = h('button', { class: 'soft', id: 'no', onclick: () => { first = false; said(); } }, 'Not quite'), yes = h('button', { class: 'primary', id: 'yes', onclick: said }, 'I said it');
+        v.foot.replaceChildren(h('div', {}, 'Did you say that, more or less?'), h('div', { class: 'two' }, no, yes)); setKeys((e) => { if (e.key === '1') no.click(); if (e.key === '2') yes.click(); }); down();
+      } }, 'Say it aloud, then compare');
+      now.replaceChildren(ask); v.foot.append(reveal); setKeys((e) => { if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); play(npc); } });
+    } else {
+      const list = shuffle([good, ...bad]), btns = list.map((o, k) => h('button', { class: 'opt', 'data-ka': o[0], onclick: () => choose(k) }, h('kbd', {}, String(k + 1)), ka(o[0]), lat(o[0])));
+      const choose = (k) => {
+        if (over || !list[k] || btns[k].disabled) return; if (list[k] === good) return void said();
+        first = false; btns[k].disabled = true; btns[k].classList.add('bad'); v.foot.className = 'foot bad'; v.foot.replaceChildren(h('p', { class: 'why', role: 'status' }, list[k][1])); down();
+      };
+      now.replaceChildren(ask, h('div', { class: 'opts one replies' }, btns)); setKeys((e) => { if (/^[1-3]$/.test(e.key)) choose(e.key - 1); if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); play(npc); } });
+    }
+    down(); play(npc);
+  };
+  const finish = () => {
+    const id = 's-' + s.id, all = right === N; S.best[id] = Math.max(S.best[id] || 0, memory && all ? 2 : 1); practised(); v.progress(1); v.body.dataset.stage = 'end';
+    now.replaceChildren(h('div', { class: 'hero' }, ka(all ? 'ყოჩაღ!' : 'კარგი', 'huge phrase'), h('div', { class: 'en' }, `${right} of ${N} on the first try.`))); play(all ? 'ყოჩაღ!' : 'კარგი');
+    v.foot.append(h('button', { class: 'soft wide', id: 'again', onclick: () => { v.close(); scene(s); } }, 'Play it again'), h('button', { class: 'primary wide', id: 'done', onclick: v.close }, 'Done')); down();
+  };
+  v.body.dataset.stage = 'intro'; v.body.replaceChildren(h('div', { class: 'hero' }, h('div', { class: 'emoji' }, s.emoji), h('h2', {}, s.title), h('p', {}, s.place)));
+  v.foot.append(h('button', { class: 'primary wide', id: 'choices', onclick: () => start(false) }, 'With choices'), h('button', { class: 'soft wide', id: 'memory', onclick: () => start(true) }, 'From memory, out loud'));
 }

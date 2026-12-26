@@ -1,5 +1,5 @@
 // Headless end-to-end check over CDP (zero deps):
-//   node smoke.js [lessons|pad|games]   (all three side by side, about a minute; CHROME=/path/to/chrome to override). Writes smoke_*.png.
+//   node smoke.js [lessons|pad|games|scenes]   (all four side by side, about a minute; CHROME=/path/to/chrome to override). Writes smoke_*.png.
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import { launch, sleep, waitFor } from './cdp.js';
 
-const PART = process.argv[2], PARTS = ['lessons', 'pad', 'games'];
+const PART = process.argv[2], PARTS = ['lessons', 'pad', 'games', 'scenes'];
 if (!PART) {
   const codes = await Promise.all(PARTS.map((p) => new Promise((r) => spawn(process.execPath, [fileURLToPath(import.meta.url), p], { stdio: 'inherit' }).on('exit', r))));
   process.exit(codes.some(Boolean) ? 1 : 0);
@@ -15,6 +15,7 @@ if (!PART) {
 
 const DIR = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.dirname(DIR), PORT = 8833 + PARTS.indexOf(PART);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.css': 'text/css', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
+const VERSION = fs.readFileSync(path.join(DIR, 'sw.js'), 'utf8').match(/VERSION = '(.*?)'/)[1];
 let offline = false;
 const server = http.createServer((req, res) => {
   let u; try { u = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { u = '/\0'; }
@@ -147,8 +148,29 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} $
     check('marshrutka: over after three misses, six caught', (await saved()).best.bus === 6 && /6 buses/.test(await ev('document.querySelector(".stage").textContent')), String((await saved()).best.bus)); await shot('bus_end'); await tap('#done');
 
     await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }); await shot('dark');
-    await ev('navigator.serviceWorker.ready.then(()=>true)'); await waitFor(() => ev('caches.open("supra-v1").then(c=>c.keys()).then(k=>k.length>=21)'), 15000);
+    await ev('navigator.serviceWorker.ready.then(()=>true)'); await waitFor(() => ev('caches.open("' + VERSION + '").then(c=>c.keys()).then(k=>k.length>=21)'), 15000);
     offline = true; await go(); check('offline: reloads and speaks', await ev('import("./audio.js").then(a=>a.play("მადლობა"))'));
+    }
+    if (PART === 'scenes') {
+      const saved = () => ev('JSON.parse(localStorage["supra-v1"]).best'), fits = () => ev('[document.documentElement,...document.querySelectorAll(".stage,.sheet")].every(e=>e.scrollWidth<=e.clientWidth)');
+      const turn = async (i) => { await waitFor(() => ev(`document.querySelector(".stage").dataset.turn==="${i}" && !!document.querySelector(".replies,#reveal")`), 15000); };
+      await ev(`import('./audio.js').then(()=>{const s=AudioBufferSourceNode.prototype.start; window.fast=()=>{AudioBufferSourceNode.prototype.start=function(t,a){return s.call(this,t,a,.05)}; const T=window.setTimeout; window.setTimeout=(f,ms,...x)=>T(f,ms>400?60:ms,...x)}})`);
+      await tap('#play-scenes'); await shot('scenes'); check('scenes: the sheet fits', await fits()); await tap('.close');
+      const list = await ev('import("./core.js").then(c=>c.SCENES.map(s=>[s.id,s.turns.map(t=>t.slice(3).map(r=>r[0]))]))');
+      const pick = (w) => ev(`[...document.querySelectorAll('.opt')].find(b=>b.dataset.ka===${JSON.stringify(w)}).click()`);
+      let ok = true, wide = [];
+      for (const [id, turns] of list) {
+        await tap('#play-scenes'); await tap('#s-' + id); await tap('#choices');
+        for (let i = 0; i < 5; i++) { await turn(i); if (i === 1) { await pick(turns[i][1]); await shot('scene_' + id); } if (!(await fits())) wide.push(id + i); if (id !== 'taxi' && i === 0) await ev('fast()'); await pick(turns[i][0]); }
+        await waitFor(() => ev('!!document.querySelector("#done")'), 15000); if (!/4 of 5/.test(await ev('document.querySelector(".stage").textContent'))) ok = false; await tap('#done');
+        if ((await saved())['s-' + id] !== 1) ok = false;
+      }
+      check('scenes: all six played with choices, one slip each', ok); check('scenes: nothing sticks out sideways', !wide.length, wide.join(' '));
+      await tap('#play-scenes'); await tap('#s-feast'); await tap('#memory');
+      for (let i = 0; i < 5; i++) { await turn(i); await tap('#reveal'); if (i === 3) await shot('scene_memory'); await tap('#yes'); }
+      await waitFor(() => ev('!!document.querySelector("#done")'), 15000); await shot('scene_done'); await tap('#done'); check('scenes: from memory, kept', (await saved())['s-feast'] === 2);
+      await tap('#play-scenes'); check('scenes: the card says so', /From memory/.test(await ev('document.querySelector("#s-feast").textContent'))); await tap('#s-taxi'); await tap('#choices'); await turn(0); await tap('.full header .icon'); await sleep(500);
+      check('scenes: closing one stops it', await ev('!document.querySelector(".full") && !document.body.classList.contains("busy")')); await go(); check('home: scenes counted', /6 of 6/.test(await ev('document.querySelector("#play-scenes").textContent')));
     }
     collect(); const real = errors.filter((e) => !/503/.test(e)); check('no errors in the console', !real.length, real.slice(0, 4).join(' | '));
   } catch (e) { failed++; console.log('FAIL', e.stack); await shot('crash_' + PART).catch(() => {}); collect(); console.log(errors.slice(0, 5)); } finally { b.kill(); server.close(); server.closeAllConnections(); }

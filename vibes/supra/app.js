@@ -1,9 +1,9 @@
 // app.js - screens: the wine cellar of units, a session, letters, words, numbers. The games are in games.js.
 import { h, svg, $, ka } from './dom.js';
-import { UNITS, ITEMS, ALL, ALPHABET, sayNumber, grouped, parseDigits, grade, dueItems, newItems, currentUnit, unitProgress, streak, dayKey, latin, buildSession, choices, spellTiles, shuffle, STEPS } from './core.js';
+import { UNITS, ITEMS, ALL, ALPHABET, sayNumber, grouped, parseDigits, grade, dueItems, newItems, currentUnit, unitProgress, streak, dayKey, latin, buildSession, choices, spellTiles, shuffle, STEPS, SCENES } from './core.js';
 import { play, stop, unlock } from './audio.js';
 import { writingPad } from './pad.js';
-import { supra, twins, marshrutka } from './games.js';
+import { supra, twins, marshrutka, scene } from './games.js';
 
 /* ---------- saved on the device ---------- */
 const KEY = 'supra-v1';
@@ -94,7 +94,11 @@ const earsText = () => { const [a, b] = Object.values(S.ears).reduce(([x, y], [r
 const GAMES = [
   ['supra', '🍷', 'The supra', 'Guests order by voice. Bring the dishes, ring up the bill.', supra, () => S.best.supra && `Best evening: ${S.best.supra} grapes`],
   ['twins', '👂', 'Twins', 'კარი or ქარი? Train your ear on the sounds English lacks.', twins, earsText],
-  ['bus', '🚐', 'Marshrutka', 'A town is called. Catch its minibus by the sign.', marshrutka, () => S.best.bus && `Best run: ${S.best.bus} buses`]];
+  ['bus', '🚐', 'Marshrutka', 'A town is called. Catch its minibus by the sign.', marshrutka, () => S.best.bus && `Best run: ${S.best.bus} buses`],
+  ['scenes', '💬', 'Scenes', 'Six conversations, from the taxi to the morning after.', scenesSheet, () => { const n = SCENES.filter((s) => S.best['s-' + s.id]).length; return n && `${n} of ${SCENES.length} played`; }]];
+function scenesSheet() {
+  sheet(h('h2', {}, 'Scenes'), h('p', {}, 'Choose what to say, then play it again from memory, out loud.'), h('div', { class: 'scenes' }, SCENES.map((s) => h('button', { id: 's-' + s.id, onclick: () => { closeSheet(); scene(s); } }, h('span', { class: 'emoji' }, s.emoji), h('b', {}, s.title), h('small', {}, ['Not played', 'Played', 'From memory'][S.best['s-' + s.id] || 0])))));
+}
 function unitSheet(u) {
   const fresh = newItems(S.cards, u), met = u.items.filter((i) => S.cards[i.id]);
   const go = (o) => { closeSheet(); session(o); };
@@ -123,7 +127,7 @@ async function importSave(e) {
     if (!ok) throw new Error('not a backup');
     const have = Object.keys(S.cards).length;
     if (have && !confirm(`Replace the progress on this device (${have} met) with the backup (${Object.keys(d.cards).length} met)?`)) return;
-    S.cards = Object.fromEntries(Object.entries(d.cards).filter(([id]) => ITEMS.has(id))); S.days = d.days.filter((x) => /^\d{4}-\d\d-\d\d$/.test(x)); S.best = {}; for (const k of ['supra', 'bus']) if (Number.isFinite(d.best?.[k])) S.best[k] = d.best[k]; S.ears = {}; for (const [k, v] of Object.entries(d.ears || {})) if (Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)) S.ears[k] = v; save(); show('home'); toast('Progress restored.');
+    S.cards = Object.fromEntries(Object.entries(d.cards).filter(([id]) => ITEMS.has(id))); S.days = d.days.filter((x) => /^\d{4}-\d\d-\d\d$/.test(x)); S.best = {}; for (const k of ['supra', 'bus', ...SCENES.map((s) => 's-' + s.id)]) if (Number.isFinite(d.best?.[k])) S.best[k] = d.best[k]; S.ears = {}; for (const [k, v] of Object.entries(d.ears || {})) if (Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)) S.ears[k] = v; save(); show('home'); toast('Progress restored.');
   } catch { toast('That file isn’t a Supra backup.'); }
 }
 

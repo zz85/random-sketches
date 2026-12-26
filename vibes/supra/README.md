@@ -6,8 +6,8 @@ server; after the first visit it works offline.
 
 ```
 python3 -m http.server --bind 127.0.0.1   # any static server, from vibes/, then open /supra/
-node --test                                # data, numbers, schedule, lessons, games, recordings (14 tests)
-node smoke.js                              # headless Chromium, three parts side by side, about a minute: every kind of
+node --test                                # data, numbers, schedule, lessons, games, recordings (15 tests)
+node smoke.js                              # headless Chromium, four parts side by side, about a minute: every kind of
                                            # exercise, all 33 letters traced, the games, offline (CHROME=/path/to/chrome)
 node tools/make_icons.mjs                  # icon.svg -> icon-192.png, icon-512.png
 ```
@@ -24,10 +24,12 @@ node tools/make_icons.mjs                  # icon.svg -> icon-192.png, icon-512.
 - **Numbers**: type any number up to 999,999 to hear it and see it taken apart. 75 is three bunches of twenty grapes and fifteen.
 - Keyboard: `1`–`4` to answer, space to hear it again, Enter to go on.
 
-Three games:
+Games and conversations:
 
 - **The supra**: eight guests order by voice (*ori khach'ap'uri da sami khink'ali*), you bring the dishes, then ring up the bill you hear.
 - **Twins**: კარი *door* or ქარი *wind*? Near sounds side by side, then a test of twelve. What you miss comes up more often.
+- **Scenes**: six conversations of five turns (taxi, restaurant, market, hotel, feast, pharmacy). A wrong reply tells you what you
+  really said. Then play it again from memory: say your line aloud, compare, and judge yourself.
 - **Marshrutka**: a town is called and three minibuses drive past, signs in Georgian only. Catch the right one; they get faster.
 
 Progress is in this browser's storage. **Back up progress** on the Learn screen saves it to a file; do that
@@ -41,7 +43,7 @@ The course was not checked by a native speaker.
 
 ## The voice
 
-468 recordings and their slow versions, made with [Piper](https://github.com/OHF-Voice/piper1-gpl)'s `ka_GE-natia-medium` voice.
+524 recordings and their slow versions, made with [Piper](https://github.com/OHF-Voice/piper1-gpl)'s `ka_GE-natia-medium` voice.
 `tools/make_audio.py` records up to sixteen takes of each and keeps the one that two Georgian speech recognisers
 ([1](https://huggingface.co/m3hrdadfi/wav2vec2-large-xlsr-georgian), [2](https://huggingface.co/xsway/wav2vec2-large-xlsr-georgian))
 write down best. For Twins, a take must also be likelier to be its own word than its twin; words whose recordings failed that

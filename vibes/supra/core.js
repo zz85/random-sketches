@@ -1,5 +1,5 @@
 // core.js - the parts with no DOM: numbers, the review schedule, lessons, exercises and the games' rules.
-import { NUM, UNITS, ITEMS, ALL, ALPHABET, DISHES, TWINS, TOWNS, latin, clipOf } from './data.js';
+import { NUM, UNITS, ITEMS, ALL, ALPHABET, DISHES, TWINS, TOWNS, SCENES, latin, clipOf } from './data.js';
 
 /* ---------- numbers ---------- */
 
@@ -173,6 +173,7 @@ export function allClips() {
   for (let h = 100; h < 1000; h += 100) { s.add(NUM[h][0]); s.add(stem(NUM[h][0])); }
   for (const f of TWINS) for (const set of f.sets) for (const w of set) s.add(w.ka);
   for (const t of TOWNS) s.add(t.ka);
+  for (const c of SCENES) for (const [npc, , , right] of c.turns) { s.add(npc); s.add(right[0]); }
   return [...s];
 }
-export { UNITS, ITEMS, ALL, TWINS, TOWNS, DISHES, ALPHABET, latin, clipOf };
+export { UNITS, ITEMS, ALL, TWINS, TOWNS, SCENES, DISHES, ALPHABET, latin, clipOf };

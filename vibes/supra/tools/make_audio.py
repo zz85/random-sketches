@@ -40,7 +40,7 @@ def record(model, clips, out, shard, of):
     os.makedirs(out, exist_ok=True)
 
     def say(ka, speed, noise):
-        a = np.concatenate([x.audio_float_array for x in voice.synthesize(ka if ka[-1] in '?!' else ka + '.', SynthesisConfig(length_scale=speed, noise_scale=noise, noise_w_scale=0.3))])
+        a = np.concatenate([x.audio_float_array for x in voice.synthesize(ka if ka[-1] in '.?!' else ka + '.', SynthesisConfig(length_scale=speed, noise_scale=noise, noise_w_scale=0.3))])
         n = RATE // 100                                                       # trim to the sound, with short fades
         env = np.array([np.sqrt(np.mean(a[i:i + n] ** 2)) for i in range(0, max(1, len(a) - n), n)])
         loud = np.nonzero(env > env.max() * 0.015)[0]
