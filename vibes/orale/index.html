@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Órale — Mexican Spanish you can use</title>
+<meta name="description" content="Learn Mexican Spanish by hearing it, saying it and playing: spaced reviews, lotería, a taco stand, a sentence machine and scenes to talk your way through. Works offline.">
+<meta name="theme-color" content="#c4175c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preload" href="font/sansita.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="../pwa/install.js"></script>
+</head>
+<body>
+<header id="top"><h1>¡Órale!</h1><button data-pwa-install style="display:none">Install</button></header>
+<div id="view"></div>
+<nav aria-label="Sections">
+  <button data-tab="home"><span class="emoji">🪅</span>Learn</button>
+  <button data-tab="games"><span class="emoji">🎴</span>Play</button>
+  <button data-tab="words"><span class="emoji">📖</span>Words</button>
+</nav>
+<script type="module" src="app.js"></script>
+</body>
+</html>
