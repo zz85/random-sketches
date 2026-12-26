@@ -1,10 +1,8 @@
 # Logs
 
 26 Dec 2026
-- Alefba (new): Persian for a complete beginner, on a phone. 24 units and 219 items (32 letters, words, numbers, spoken Tehrani phrases) on a star-and-cross tile wall; eight kinds of exercise, reviews on a 1 to 90 day ladder, a writing pad that judges a letter against the font's shape part by part (dots, the second stroke of گ), any number to 999,999 joined from recordings, and a bazaar stall to run. The voice is Piper `fa_IR-ganji` with phonemes made from the transliteration, best of up to eight takes by Whisper. `node --test` 13 tests, `node smoke.js`
-
-26 Dec 2026
 - Órale (new): Mexican Spanish. 17 units and 201 items, five kinds of exercise up to saying it aloud (self-checked, or the browser's speech recognition if turned on), a judge that forgives accents and slips but not endings or articles, reviews on a 1 to 90 day ladder; lotería, a taco stand, a sentence machine, prices by ear and six scenes. Voices are Piper `es_MX-claude-high` and `es_MX-ald-medium`, best of up to twelve takes by Whisper. `node --test` 11 tests, `node smoke.js`
+- Alefba (new): Persian for a complete beginner, on a phone. 24 units and 219 items (32 letters, words, numbers, spoken Tehrani phrases) on a star-and-cross tile wall; eight kinds of exercise, reviews on a 1 to 90 day ladder, a writing pad that judges a letter against the font's shape part by part (dots, the second stroke of گ), any number to 999,999 joined from recordings, and a bazaar stall to run. The voice is Piper `fa_IR-ganji` with phonemes made from the transliteration, best of up to eight takes by Whisper. `node --test` 13 tests, `node smoke.js`
 
 22 Dec 2026
 - SlateFS: design for file data in immutable segments (`DESIGN-segments.md`): extents packed into create-only segment objects, `e` pointers and `L` live-byte counters in SlateDB, chunks override pointers so partial writes stay blind, a packer, repacking with a grace period, and a sweep at mount; with the findings of the Membrain SlateDB experiments mapped onto it. Not built.
