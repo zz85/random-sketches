@@ -1,5 +1,9 @@
 # Logs
 
+28 Dec 2026
+- Photo Magnets (new): put words on a board and photos fly to the ones they match; piles are albums, saved as folders. SigLIP2 on Transformers.js, all on the device; 140 sample photos and 72 words ship with their vectors, so it opens with no download. A photo can be a magnet too. `node --test` 7 tests, `node smoke.js` (board, phone, mine)
+- Photo models (experiment): SigLIP2, EmbeddingGemma 2, MobileCLIP2 and CLIP on 500 captioned photos, and three small captioners. SigLIP2 base at `q4` is the pick for speed; `q8` image encoders lose 15 to 36 points
+
 26 Dec 2026
 - Supra: six scenes (taxi, restaurant, market, hotel, feast, pharmacy), five turns each, with three replies to choose from or said aloud from memory; wrong replies explain what they mean. 56 new recordings. `node --test` 15 tests, `node smoke.js` has a fourth part, `scenes`
 - Supra (new): Georgian for a complete beginner. 27 units and 293 items (33 letters, words, phrases, numbers in twenties) on wine jars that fill; the lesson engine, schedule and writing pad of Alefba, with a check that tells მ from ნ; games: the supra (orders and bills by ear), Twins (ejective, aspirated and voiced consonants, weak ones come up more) and Marshrutka (read signs against the clock). The voice is Piper `ka_GE-natia`, best of up to sixteen takes by two wav2vec2 recognisers; for Twins a take must be likelier to be its word than the twin. `node --test` 14 tests, `node smoke.js`

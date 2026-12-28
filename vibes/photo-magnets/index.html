@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Photo Magnets</title>
+<meta name="description" content="Put words on the board and your photos fly to the ones they match. Runs on your device.">
+<meta name="theme-color" content="#1d4a43">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Photo Magnets</h1>
+  <div class="actions">
+    <button id="save" class="plain" hidden>Save as folders</button>
+    <button id="mine" class="main">Use my photos</button>
+  </div>
+</header>
+<main id="board">
+  <canvas id="photos" aria-hidden="true"></canvas>
+  <div id="magnets"></div>
+  <p id="hint">Drag a word around. Add more from the tray.</p>
+  <div id="status" role="status" hidden><span></span><progress max="1"></progress></div>
+</main>
+<footer id="tray">
+  <div class="row">
+    <form id="own"><input id="word" maxlength="60" autocomplete="off" placeholder="Any word or phrase" aria-label="Any word or phrase"><button>Add</button></form>
+    <label class="picky">Loose <input id="picky" type="range" min="0.8" max="3.6" step="0.1" value="2" aria-label="How well a photo has to match"> Picky</label>
+  </div>
+  <div id="words" aria-label="Words to add"></div>
+  <p class="away" aria-hidden="true">Drop here to put it away</p>
+</footer>
+<dialog id="photo"><img alt=""><div class="side"><h2>Looks like</h2><ol></ol><button class="main">Find more like this</button><p class="credit"></p></div><button class="close" aria-label="Close">×</button></dialog>
+<dialog id="album"><h2></h2><div class="grid"></div><button class="plain">Put this magnet away</button><button class="close" aria-label="Close">×</button></dialog>
+<dialog id="ask"><h2></h2><p></p><div class="choices"></div><button class="close" aria-label="Close">×</button></dialog>
+<input id="files" type="file" accept="image/*" multiple hidden><input id="folder" type="file" webkitdirectory hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>
