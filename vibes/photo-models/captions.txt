@@ -1,0 +1,30 @@
+## LFM3-VL-2B
+0 2.1s in=216 out=36 {"caption": "two dogs playing in the snow", "tags": ["dog", "play", "snow", "outdoor"], "category": "pets"}
+17 2.3s in=216 out=47 {"caption": "a little boy holding a box over his head", "tags": ["child", "boy", "hands", "box", "cameromate", "shirt"], "category": "people"}
+42 2.3s in=248 out=36 {"caption": "a child sleeping on a flight", "tags": ["child", "sleeping", "airplane", "passenger"], "category": "people"}
+88 2.4s in=248 out=45 {"caption": "A dog is herding a group of cattle in a field.", "tags": ["dog", "cattle", "field", "herding", "grass"], "category": "other"}
+133 2.2s in=200 out=42 {"caption": "a man riding on a sled pulled by dogs", "tags": ["dog", "man", "snow", "winter", "sport"], "category": "sports"}
+210 2.3s in=216 out=45 {"caption": "two people riding dirt bikes on a dirt track", "tags": ["two", "people", "riding", "dirt", "bikes", "track"], "category": "sports"}
+305 2.3s in=248 out=39 {"caption": "two dogs playing outside a fence", "tags": ["dog", "fence", "grass", "play", "outdoor"], "category": "pets"}
+444 1.9s in=216 out=30 {"caption": "a person wearing a green and white shirt", "tags": ["people", "clothing"], "category": "people"}
+
+## LFM2.5-VL-450M
+0 3.2s in=313 out=52 {"caption": "Two Doberman Pinschers play in the snow", "tags": [5, "pets", "nature", "food", "city", "sports", "document"], "category": "pets"}
+17 2.7s in=313 out=48 {"caption": "A young boy holds a cardboard sign with the words 'PARTNER' on it.", "tags": [5, "people", "sign", "city", "other"], "category": "people"}
+42 3.1s in=313 out=58 {"caption": "A group of people, including a child, are seated in a vehicle, with one person wearing a cap and another holding a phone.", "tags": [5, "people", "vehicle", "cap", "phone"], "category": "people"}
+88 2.5s in=313 out=39 {"caption": "A dog is in a green field with several cows.", "tags": [5, "nature", "food", "other"], "category": "other"}
+133 3.0s in=313 out=54 {"caption": "A person with a dog sled in a snowy landscape.", "tags": [5, "people", "pets", "nature", "food", "city", "sports", "document"], "category": "people"}
+210 3.0s in=313 out=60 {"caption": "Motorbike racer in red and black gear on a dirt track", "tags": [5, "people", "sports", "nature", "food", "city", "sports", "document", "other"], "category": "people"}
+305 2.8s in=313 out=54 {"caption": "A small dog leaps over a chain link fence in a backyard.", "tags": [5, "pets", "nature", "food", "city", "sports", "document"], "category": "pets"}
+444 2.6s in=313 out=48 {"caption": "A man wearing a green striped shirt is looking at his phone while standing near a building with columns.", "tags": [5, "people", "city", "other"], "category": "people"}
+
+## Qwen3.5-0.8B
+0 6.4s in=215 out=50 ```json { "caption": "two dogs fighting in a snowy field", "tags": ["dogs", "fighting", "snowy", "field"], "category": "pets" } ```
+17 11.0s in=215 out=120 ```json { "caption": "A young boy holds a cardboard box above his head.", "tags": ["people", "cardboard", "box", "holding", "hands", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up", "up",
+42 8.4s in=247 out=75 ```json { "caption": "A family is sitting in the back of an airplane with a young child.", "tags": [ "family", "children", "airplane", "sitting", "backseat" ], "category": "people" } ```
+88 6.3s in=247 out=47 ```json { "caption": "A dog is playing with a herd of horses in a field.", "tags": ["pets", "nature"], "category": "pets" } ```
+133 6.4s in=199 out=58 ```json { "caption": "A man and two sled dogs are pulling a sled across a snowy landscape.", "tags": ["people", "dogs", "sled", "snow", "winter"], "category": "sports" } ```
+210 5.1s in=215 out=37  {"caption": "two riders on dirt bikes racing on a track", "tags": ["people", "bike", "racing", "track"], "category": "sports"}
+305 6.4s in=247 out=52 ```json { "caption": "A tan dog and a smaller dog are playing on a chain-link fence.", "tags": ["pets", "nature", "other"], "category": "pets" } ```
+444 7.3s in=215 out=62 ```json { "caption": "A group of people walking in a city, with one person in the center wearing a striped shirt and a light-colored scarf.", "tags": ["people", "walking", "city"], "category": "people" } ```
+
