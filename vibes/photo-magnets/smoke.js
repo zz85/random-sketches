@@ -1,7 +1,7 @@
-// node smoke.js [board] [phone] [mine]   the real page in headless Chromium; `mine` downloads SigLIP2 (350 MB) and runs it
+// node smoke.js [board] [phone] [mine] [captions]   the real page in headless Chromium; `mine` downloads SigLIP2 (350 MB) and runs it, `captions` LFM3-VL (1.5 GB) too
 import http from 'http'; import fs from 'fs'; import path from 'path'; import os from 'os';
 import { launch, waitFor, sleep } from './cdp.js';
-const DIR = import.meta.dirname, parts = process.argv.slice(2).length ? process.argv.slice(2) : ['board', 'phone', 'mine'];
+const DIR = import.meta.dirname, parts = process.argv.slice(2).length ? process.argv.slice(2) : ['board', 'phone', 'mine', 'captions'];
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', webp: 'image/webp' };
 const server = http.createServer((q, r) => {
   const f = path.join(DIR, path.normalize(decodeURIComponent(q.url.split('?')[0])).replace(/\/$/, '/index.html'));
@@ -22,6 +22,7 @@ async function page(size, port, fn, query = '') {
     const mouse = (type, x, y) => c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
     const drag = async (a, b) => { await mouse('mousePressed', ...a); for (let i = 1; i <= 8; i++) await mouse('mouseMoved', a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8); await mouse('mouseReleased', ...b); };
     const mid = (js) => c.evaluate(`(() => { const r = (${js}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await c.send('Inspector.enable'); const crash = setInterval(() => { if (c.events.some((e) => e.method === 'Inspector.targetCrashed')) { console.log('FAIL the tab crashed'); process.exit(1); } }, 500); crash.unref();
     await sleep(3200); await settle(); await fn({ ...c, settle, shot, drag, mid, mouse });
     const errs = c.events.filter((e) => e.method === 'Runtime.exceptionThrown').map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text); check(!errs.length, 'no errors on the page', errs.join('\n'));
   } finally { c.kill(); }
@@ -36,7 +37,7 @@ const run = {
     check(!(await p.evaluate(`document.querySelector('#album').open`)), 'a drag does not open the album');
     await p.drag(await p.mid(tile('bird')), [640, 330]); await p.settle(); check(await p.evaluate(`__pm.magnets.some((m) => m.name === 'bird' && Math.abs(m.x - .5) < .02)`), 'a word dragged out of the tray lands where it is dropped');
     await p.drag(await p.mid(mag('bird')), [640, 820]); await p.settle(); check(!(await p.evaluate(`__pm.magnets.some((m) => m.name === 'bird')`)), 'dropped on the tray, it is put away');
-    await p.evaluate(`${mag('coffee')}.click()`); await sleep(200); check(await p.evaluate(`document.querySelector('#album').open && document.querySelectorAll('#album .grid canvas').length > 3`), 'album opens'); await p.shot('album');
+    await p.evaluate(`${mag('coffee')}.click()`); await sleep(200); check(await p.evaluate(`document.querySelector('#album').open && document.querySelectorAll('#album .grid canvas').length > 3 && [...document.querySelectorAll('#album .grid span')].every((s) => s.textContent)`), 'album opens, with captions'); await p.shot('album');
     await p.evaluate(`document.querySelector('#album .close').click()`); const [bx, by] = await p.evaluate(`(() => { const m = __pm.magnets.find((m) => m.name === 'dog'), q = __pm.piles.get(m.id).at(-1).photo, r = document.querySelector('#photos').getBoundingClientRect(); return [q.x + r.x, q.y + r.y]; })()`);
     await p.mouse('mousePressed', bx, by); await p.mouse('mouseReleased', bx, by); await sleep(300); check(await p.evaluate(`document.querySelector('#photo').open && document.querySelectorAll('#photo li').length === 5`), 'a tapped photo says what it looks like', await p.evaluate(`document.querySelector('#photo ol').innerText.replace(/\\n/g, ', ')`)); await p.shot('photo');
     await p.evaluate(`document.querySelector('#photo .main').click()`); await p.settle(); check(await p.evaluate(`(() => { const m = __pm.magnets.at(-1); return m.of && __pm.piles.get(m.id)[0].photo.id === m.of; })()`), 'a photo becomes a magnet', await p.evaluate(`__pm.piles.get(__pm.magnets.at(-1).id).length + ' photos on it'`)); await p.shot('photo_magnet');
@@ -46,6 +47,24 @@ const run = {
     await p.evaluate(`${tile('mountains')}.click()`); await p.settle(); check(await p.evaluate(`__pm.magnets.length`) === 6, 'a tapped word goes on the board');
     await p.evaluate(`document.querySelector('#mine').click()`); await sleep(200); await p.shot('phone_ask');
   }),
+  captions: async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-')), sub = path.join(dir, 'trip/day one'); fs.mkdirSync(sub, { recursive: true });
+    await page({ width: 1280, height: 860 }, 9354, async (p) => {
+      const urls = await p.evaluate(`(async () => { const i = new Image(); i.src = 'samples/photos.webp'; await i.decode(); return [0, 15, 6].map((n) => { const c = document.createElement('canvas'); c.width = 320; c.height = 240; c.getContext('2d').drawImage(i, -(n % 14) * 320, -Math.floor(n / 14) * 240); return c.toDataURL('image/jpeg', .92); }); })()`);
+      const put = (f, u) => { fs.writeFileSync(f, Buffer.from(u.split(',')[1], 'base64')); return f; }; const loose = put(path.join(dir, 'loose.jpg'), urls[2]); put(path.join(sub, 'a.jpg'), urls[0]); put(path.join(sub, 'b.jpg'), urls[1]); fs.writeFileSync(path.join(sub, 'notes.txt'), 'x');
+      const data = { items: [], files: [loose, path.join(dir, 'trip')], dragOperationsMask: 1 }, drop = (type) => p.send('Input.dispatchDragEvent', { type, x: 640, y: 400, data });
+      await drop('dragEnter'); await drop('dragOver'); await sleep(150); check(await p.evaluate(`getComputedStyle(document.querySelector('#drop')).display === 'grid'`), 'the board shows where to drop'); await p.shot('drop'); await drop('drop');
+      await waitFor(() => p.evaluate('__pm.photos.length === 3 && !__pm.reading'), 200000); await p.settle(); check(!(await p.evaluate(`document.body.classList.contains('dropping')`)), 'a photo and a folder inside a folder, dropped together', await p.evaluate(`__pm.photos.map((x) => x.file.name).join(' ')`));
+      await p.evaluate(`${mag('dog')}.click(); document.querySelector('#write').click()`); await waitFor(() => p.evaluate(`[...document.querySelectorAll('#album .grid span')].every((s) => s.textContent) && document.querySelector('.writing').hidden`), 400000);
+      const said = await p.evaluate(`[...document.querySelectorAll('#album .grid span')].map((s) => s.textContent)`); check(said.length === 1 && said.every((s) => /dog|puppy/i.test(s)), 'captions are written in the album', said.join(' / ')); console.log('     ', await p.evaluate(`document.body.dataset.wrote + ', ' + document.body.dataset.each + ' ms a photo'`)); await p.shot('captions');
+      check(await p.evaluate(`document.querySelector('#write').hidden`), 'nothing left to write'); await p.evaluate(`document.querySelector('#album .grid button').click()`); await sleep(200); check(await p.evaluate(`document.querySelectorAll('#photo .tags button').length > 1`), 'the photo shows its tags'); await p.shot('tags'); await p.evaluate(`document.querySelector('#photo .close').click(); document.querySelector('#album .close').click()`);
+      await p.evaluate(`${mag('coffee')}.click(); document.querySelector('#write').click()`); await sleep(400); await p.evaluate(`document.querySelector('#write').click()`); await waitFor(() => p.evaluate(`document.querySelector('.writing').hidden`), 5000); check(await p.evaluate(`!__pm.photos.find((x) => x.file.name === 'loose.jpg').note && !document.querySelector('#write').disabled`), 'stopping stops, and it can be started again');
+      await p.evaluate(`window.showDirectoryPicker = () => navigator.storage.getDirectory(); document.querySelector('#album .close').click(); document.querySelector('#save').click(); document.querySelector('#ask .main').click()`); await waitFor(() => p.evaluate(`/^Copied/.test(document.querySelector('#status').innerText)`), 10000);
+      const text = await p.evaluate(`(async () => (await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('dog')).getFileHandle('captions.txt')).getFile()).text())()`); check(text.includes(said[0]) && text.includes('a.jpg'), 'saved folders carry captions.txt');
+      // the same photos after a reload: read from the browser's store
+      await p.send('Page.navigate', { url: `${URL_}?yes&ep=wasm&again` }); await sleep(3500); await p.settle(); await drop('dragEnter'); await drop('dragOver'); await drop('drop'); await waitFor(() => p.evaluate('__pm.photos.length === 3 && !__pm.reading'), 60000); check(await p.evaluate(`__pm.photos.filter((x) => x.note).length === 1 && document.body.dataset.ms === '0'`), 'vectors and captions are remembered');
+    }, '?yes&ep=wasm'); fs.rmSync(dir, { recursive: true, force: true });
+  },
   mine: async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-'));
     await page({ width: 1280, height: 860 }, 9353, async (p) => {

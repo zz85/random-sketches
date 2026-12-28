@@ -16,6 +16,7 @@
 - Tatame (new): Brazilian jiu-jitsu for a beginner, on two realistic 3D athletes. 11 lessons in four steps each (escapes, sweeps, guard passes, back take, choke, armbar, triangle), your partner as glass, a view from your own eyes, the other side, and a round that asks what comes next. The positions come from GrappleMap's stick figures, solved onto MakeHuman bodies with contacts, joint limits and collisions; 1.4 MB of data. `node --test` 9 tests, `node smoke.js` (desk, views, round, phone)
 
 28 Dec 2026
+- Photo Magnets: captions and tags for an album with LFM3-VL-2B, kept in the browser and saved as `captions.txt`; the samples come with theirs. Drop whole folders, with a sign showing where. Only one model is loaded at a time, as two crash the tab. `node --test` 8 tests, `node smoke.js` has a `captions` part
 - Photo Magnets (new): put words on a board and photos fly to the ones they match; piles are albums, saved as folders. SigLIP2 on Transformers.js, all on the device; 140 sample photos and 72 words ship with their vectors, so it opens with no download. A photo can be a magnet too. `node --test` 7 tests, `node smoke.js` (board, phone, mine)
 - Photo models (experiment): SigLIP2, EmbeddingGemma 2, MobileCLIP2 and CLIP on 500 captioned photos, and three small captioners. SigLIP2 base at `q4` is the pick for speed; `q8` image encoders lose 15 to 36 points
 

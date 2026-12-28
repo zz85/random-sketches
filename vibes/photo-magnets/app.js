@@ -1,6 +1,6 @@
 // app.js - the board: magnets are buttons over a canvas of photos that spring to their piles.
 import { WORDS } from './words.js';
-import { MODEL } from './assets.js';
+import { MODEL, CAPTIONER } from './assets.js';
 import { unpack, calibrate, pull, sortPhotos, pilePlace, freeSpot, hash, folderName, uniqueName, dot } from './core.js';
 
 const $ = (s) => document.querySelector(s);
@@ -137,6 +137,8 @@ function openPhoto(p) {
   const top = WORDS.map((w) => [w, pull(vocab.get(w).vec, vocab.get(w).cal, p.vec)]).sort((a, b) => b[1] - a[1]).slice(0, 5);
   d.querySelector('ol').replaceChildren(...top.map(([w]) => el('li', '', w))); img.alt = `Photo that looks like: ${top.map((t) => t[0]).join(', ')}`;
   d.querySelector('.main').onclick = () => { d.close(); $('#album').close(); addMagnet({ name: p.file ? p.file.name.replace(/\.[^.]+$/, '') : `like this ${top[0][0]}`, vec: p.vec, of: p.id }); };
+  d.querySelector('.caption').textContent = p.note?.caption || '';
+  d.querySelector('.tags').replaceChildren(...(p.note?.tags || []).map((t) => { const b = el('button', '', t); b.onclick = () => { d.close(); $('#album').close(); addWord(t); }; return b; }));
   const c = d.querySelector('.credit'); c.replaceChildren();
   if (p.by) { c.append(`Photo: ${p.by}, `); if (/^https:\/\/unsplash\.com\//.test(p.url)) { const a = el('a', '', 'Unsplash'); a.href = p.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; c.append(a); } } else c.append(p.file?.name || '');
   d.showModal();
@@ -144,8 +146,8 @@ function openPhoto(p) {
 function openAlbum(m) {
   const d = $('#album'), list = piles.get(m.id) || [];
   d.querySelector('h2').textContent = `${m.name}: ${list.length} photo${list.length === 1 ? '' : 's'}`;
-  d.querySelector('.grid').replaceChildren(...(list.length ? list.map(({ photo }, i) => { const b = el('button'); b.setAttribute('aria-label', `Open photo ${i + 1}`); b.append(paint(el('canvas'), photo)); b.onclick = () => openPhoto(photo); return b; }) : [el('p', '', 'Nothing matches yet. Slide towards Loose, or try another word.')]));
-  d.querySelector('.plain').onclick = () => { d.close(); removeMagnet(m); }; d.showModal();
+  d.querySelector('.grid').replaceChildren(...(list.length ? list.map(({ photo }, i) => { const b = el('button'); b.setAttribute('aria-label', `Open photo ${i + 1}${photo.note ? `: ${photo.note.caption}` : ''}`); b.dataset.photo = photo.id; b.append(paint(el('canvas'), photo), el('span', '', photo.note?.caption || '')); b.onclick = () => openPhoto(photo); return b; }) : [el('p', '', 'Nothing matches yet. Slide towards Loose, or try another word.')]));
+  d.querySelector('.plain').onclick = () => { d.close(); removeMagnet(m); }; writeButton(list.map((x) => x.photo)); d.showModal();
 }
 function ask(title, body, choices) {
   const d = $('#ask'); d.querySelector('h2').textContent = title; d.querySelector('p').textContent = body;
@@ -155,8 +157,11 @@ function status(text, value) { const s = $('#status'); s.hidden = text == null; 
 let noteTimer; function note(text) { status(text, false); clearTimeout(noteTimer); noteTimer = setTimeout(() => status(null), 6000); }
 
 /* ---------- the model ---------- */
+// A tab has room for SigLIP2 or the captioner, not both (Chromium kills it), so each one ends the other's worker first.
 let worker, seq = 0; const waiting = new Map();
+function endSiglip() { worker?.terminate(); worker = null; }
 function call(job, data = {}, transfer = []) {
+  endScribe();
   if (!worker) {
     worker = new Worker(`worker.js${params.get('ep') ? `?ep=${encodeURIComponent(params.get('ep'))}` : ''}`, { type: 'module' });
     worker.onmessage = ({ data: m }) => {
@@ -171,6 +176,7 @@ let wordsReady = false;
 async function addWord(raw) {
   const w = raw.trim().toLowerCase().replace(/\s+/g, ' '); if (!w) return;
   if (vocab.has(w)) { addMagnet({ name: w, ...vocab.get(w) }); return; }
+  if (writing) { note('Captions are being written. Stop them, or wait, to add your own words.'); return; }
   const go = async () => {
     clearTimeout(noteTimer); status(wordsReady ? `Reading “${w}”` : 'Starting the word model');
     try { const { vec } = await call('word', { word: w }); wordsReady = true; vocab.set(w, { vec, cal: calibrate(vec, background) }); status(null); addMagnet({ name: w, ...vocab.get(w) }); }
@@ -180,16 +186,61 @@ async function addWord(raw) {
   ask(`Add “${w}”?`, `Words that aren't in the tray need the word model, a ${MODEL.textMB} MB download. It is kept for next time, and nothing you type leaves this device.`, [['Download and add', go], ['Not now']]);
 }
 
+/* ---------- captions ---------- */
+let scribe, writing = null, restTimer;   // writing: { name, stop }
+function writeButton(list) {
+  const b = $('#write'), todo = list.filter((p) => p.file && !p.note);
+  b.hidden = !todo.length && !writing; b.className = writing ? 'plain' : 'main';
+  b.textContent = writing ? `Stop writing captions${writing.stop ? '…' : ''}` : todo.length === list.length ? 'Write captions' : `Write ${todo.length} more caption${todo.length === 1 ? '' : 's'}`;
+  b.disabled = !!writing?.stop; $('.writing').hidden = !writing; b.onclick = () => (writing ? stopWriting() : askCaptions(todo));
+}
+const say = (text) => { $('.writing').textContent = text; if (!reading) status(text, false); };
+async function askCaptions(todo) {
+  if (reading || waiting.size) { $('.writing').hidden = false; $('.writing').textContent = 'Still busy with photos or words. Try again when that is done.'; return; }
+  if (params.has('yes') || scribe) { writeCaptions(todo); return; }
+  const gpu = params.get('ep') !== 'wasm' && !!(await navigator.gpu?.requestAdapter().catch(() => null));
+  ask(`Write captions for ${todo.length} photo${todo.length === 1 ? '' : 's'}?`, `A small model on this device looks at each one and writes a sentence and a few tags. The first time it is a ${gpu ? CAPTIONER.gpuGB : CAPTIONER.cpuGB} GB download.${gpu ? '' : ' This browser can\'t use a graphics card here, so expect minutes for each photo.'}`, [['Download and write', () => writeCaptions(todo)], ['Not now']]);
+}
+function endScribe() { scribe?.worker.terminate(); scribe?.fail?.(new Error('stopped')); scribe = null; }
+function stopWriting() { if (writing) { writing.stop = true; endScribe(); } }
+function captionOf(file) {
+  if (!scribe) {
+    const worker = new Worker(`captioner.js${params.get('ep') ? `?ep=${encodeURIComponent(params.get('ep'))}` : ''}`, { type: 'module' }), s = scribe = { worker };
+    worker.onmessage = ({ data: m }) => { if (m.type === 'load') say(`Getting the caption model: ${(m.loaded / 1e9).toFixed(2)} of ${(m.total / 1e9).toFixed(2)} GB`); else if (m.type === 'fail') s.fail(new Error(m.error)); else s.done(m); };
+    worker.onerror = (e) => { s.fail?.(new Error(e.message || 'it could not start')); if (scribe === s) endScribe(); };
+  }
+  const s = scribe; return new Promise((done, fail) => { s.done = done; s.fail = fail; s.worker.postMessage({ file, id: ++seq }); });
+}
+async function writeCaptions(todo) {
+  if (writing) return; endSiglip(); const job = writing = { stop: false }; clearTimeout(restTimer); clearTimeout(noteTimer); let n = 0, missed = 0, end = null;
+  const shown = () => [...$('#album').querySelectorAll('.grid button')].map((b) => photos.find((p) => p.id === +b.dataset.photo)).filter(Boolean);
+  say('Starting the caption model'); writeButton(shown());
+  try {
+    await captionOf(null); const t0 = performance.now();   // loads the model, so the time per photo is only the writing
+    for (const p of todo) {
+      if (job.stop) break; const each = n ? (performance.now() - t0) / n / 1000 : 0, left = each * (todo.length - n);
+      say(`Writing caption ${n + 1} of ${todo.length}${left > 5 ? `, about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.round(left)} s`} left` : ''}`);
+      let r = null; try { r = await captionOf(p.file); } catch (e) { if (job.stop || !scribe) throw e; console.warn(p.file.name, e.message); }
+      n++; document.body.dataset.each = Math.round((performance.now() - t0) / n); if (!r?.note) { missed++; continue; }
+      document.body.dataset.wrote = r.on; p.note = r.note; keep(p.key, r.note, 'note');
+      const b = $(`#album .grid button[data-photo="${p.id}"]`); if (b) { b.querySelector('span').textContent = r.note.caption; b.setAttribute('aria-label', `Open photo: ${r.note.caption}`); }
+    }
+  } catch (e) { if (!job.stop) { end = `The captions stopped: ${e.message}`; endScribe(); } }
+  writing = null; writeButton(shown()); if (end) { $('.writing').hidden = false; $('.writing').textContent = end; } if (!reading) { if (end) note(end); else if (missed) note(`${missed} photo${missed === 1 ? '' : 's'} got no caption.`); else status(null); }
+  restTimer = setTimeout(() => { if (!writing) endScribe(); }, 60000);   // give the memory back when it is not being used
+}
+
 /* ---------- your photos ---------- */
-const db = new Promise((res) => { try { const r = indexedDB.open('photo-magnets', 1); r.onupgradeneeded = () => r.result.createObjectStore('vec'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch { res(null); } });
+const db = new Promise((res) => { try { const r = indexedDB.open('photo-magnets', 2); r.onupgradeneeded = () => { for (const s of ['vec', 'note']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); }; r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch { res(null); } });
 const keyOf = (f) => `${MODEL.revision.slice(0, 8)}|${f.name}|${f.size}|${f.lastModified}`;
-const cached = async (k) => { const d = await db; return d && new Promise((r) => { const q = d.transaction('vec').objectStore('vec').get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(null); }); };
-const keep = async (k, v) => { const d = await db; try { d?.transaction('vec', 'readwrite').objectStore('vec').put(v, k); } catch { /* full or private: it will be read again */ } };
+const cached = async (k, store = 'vec') => { const d = await db; return d && new Promise((r) => { const q = d.transaction(store).objectStore(store).get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(null); }); };
+const keep = async (k, v, store = 'vec') => { const d = await db; try { d?.transaction(store, 'readwrite').objectStore(store).put(v, k); } catch { /* full or private: it will be read again */ } };
 let reading = false;
 async function usePhotos(files) {
   const list = [...files].filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|avif|gif|heic|heif)$/i.test(f.name));
   if (!list.length) { note('No photos in there.'); return; }
   if (reading) { note('Still reading the last ones.'); return; }
+  if (writing) { note('Captions are being written. Stop them, or wait, to add photos.'); return; }
   reading = true; $('#mine').disabled = true; clearTimeout(noteTimer); $('#hint').classList.add('gone'); let bad = 0, done = 0;
   try {
     status('Starting the photo model');
@@ -202,7 +253,7 @@ async function usePhotos(files) {
       const known = await cached(key);
       try {
         const { vec, thumb } = await call('photo', { file, known }); if (!known) { keep(key, vec); fresh++; }
-        photos.push(makePhoto({ id: nextId++, key, file, vec, src: thumb, sx: 0, sy: 0, sw: thumb.width, sh: thumb.height }));
+        photos.push(makePhoto({ id: nextId++, key, file, vec, note: await cached(key, 'note'), src: thumb, sx: 0, sy: 0, sw: thumb.width, sh: thumb.height }));
       } catch (e) { bad++; console.warn(file.name, e.message); }
       done++; const left = Math.round(((performance.now() - t0) / done) * (list.length - done) / 1000);
       status(`Reading photo ${done} of ${list.length}${done > 4 && left > 3 ? `, about ${left > 90 ? `${Math.round(left / 60)} min` : `${left} s`} left` : ''}`, done / list.length); resort();
@@ -214,7 +265,7 @@ async function usePhotos(files) {
   reading = false; $('#mine').disabled = false;
 }
 async function saveFolders() {
-  const albums = magnets.map((m) => ({ name: folderName(m.name), files: (piles.get(m.id) || []).map((x) => x.photo.file) })).filter((a) => a.files.length), n = albums.reduce((s, a) => s + a.files.length, 0);
+  const albums = magnets.map((m) => ({ name: folderName(m.name), files: (piles.get(m.id) || []).map((x) => x.photo.file), notes: new Map((piles.get(m.id) || []).map((x) => [x.photo.file, x.photo.note])) })).filter((a) => a.files.length), n = albums.reduce((s, a) => s + a.files.length, 0);
   if (!n) { note('No photo is on a magnet yet.'); return; }
   if (!window.showDirectoryPicker) {
     const text = albums.map((a) => `${a.name}\n${a.files.map((f) => `  ${f.webkitRelativePath || f.name}`).join('\n')}`).join('\n\n');
@@ -227,7 +278,9 @@ async function saveFolders() {
       const used = new Set();
       for (const a of albums) {
         const dir = await root.getDirectoryHandle(uniqueName(a.name, used), { create: true }), taken = new Set(); for await (const name of dir.keys()) taken.add(name.toLowerCase());
-        for (const f of a.files) { const out = await (await dir.getFileHandle(uniqueName(f.name, taken), { create: true })).createWritable(); await out.write(f); await out.close(); status(`Copying ${++done} of ${n}`, done / n); }
+        const put = async (name, data) => { const as = uniqueName(name, taken), out = await (await dir.getFileHandle(as, { create: true })).createWritable(); await out.write(data); await out.close(); return as; }, lines = [];
+        for (const f of a.files) { const as = await put(f.name, f), c = a.notes.get(f); if (c) lines.push(`${as}\n  ${c.caption}\n  ${c.tags.join(', ')}`); status(`Copying ${++done} of ${n}`, done / n); }
+        if (lines.length) await put('captions.txt', `${lines.join('\n\n')}\n`);
       }
       note(`Copied ${done} photos into ${albums.length} folder${albums.length === 1 ? '' : 's'}.`);
     } catch (e) { note(`Stopped after ${done} of ${n}: ${e.message}`); }
@@ -235,13 +288,26 @@ async function saveFolders() {
 }
 
 /* ---------- start ---------- */
-$('#mine').onclick = () => ask('Use your own photos', `They stay on this device. The first time, a ${MODEL.imageMB} MB model is downloaded to look at them.`, [['Choose photos', () => $('#files').click()], ...(matchMedia('(pointer: fine)').matches ? [['Choose a folder', () => $('#folder').click()]] : [])]);
+$('#mine').onclick = () => ask('Use your own photos', `Pick them here, or drop photos or a folder on the board. They stay on this device. The first time, a ${MODEL.imageMB} MB model is downloaded to look at them.`, [['Choose photos', () => $('#files').click()], ...(matchMedia('(pointer: fine)').matches ? [['Choose a folder', () => $('#folder').click()]] : [])]);
 for (const s of ['#files', '#folder']) $(s).onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; usePhotos(f); };
 $('#save').onclick = saveFolders;
 $('#own').onsubmit = (e) => { e.preventDefault(); addWord($('#word').value); $('#word').value = ''; };
 $('#picky').oninput = (e) => { threshold = +e.target.value; resort(); };
-addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) usePhotos(e.dataTransfer.files); });
+// photos and whole folders dropped anywhere on the page
+async function inside(entry) {
+  if (entry.isFile) return [await new Promise((r) => entry.file(r, () => r(null)))];
+  const reader = entry.createReader(), all = [];   // a folder is handed over about 100 names at a time
+  for (;;) { const some = await new Promise((r) => reader.readEntries(r, () => r([]))); if (!some.length) break; for (const e of some) all.push(...await inside(e)); }
+  return all;
+}
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; for (const d of document.querySelectorAll('dialog[open]')) d.close(); document.body.classList.add('dropping'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+addEventListener('drop', async (e) => {
+  if (!hasFiles(e)) return; e.preventDefault(); document.body.classList.remove('dropping');
+  const plain = [...e.dataTransfer.files], entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);   // both are gone after the first await
+  usePhotos(entries.length ? (await Promise.all(entries.map(inside))).flat().filter(Boolean) : plain);
+});
 let tap = null;
 canvas.addEventListener('pointerdown', (e) => (tap = { x: e.clientX, y: e.clientY }));
 canvas.addEventListener('pointerup', (e) => { if (!tap || Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) return; const r = board.getBoundingClientRect(), p = photoAt(e.clientX - r.left, e.clientY - r.top); if (p) openPhoto(p); });
@@ -250,10 +316,11 @@ const bin = (f) => fetch(`samples/${f}`).then((r) => { if (!r.ok) throw new Erro
 try {
   const load = async () => { const i = new Image(); i.src = 'samples/photos.webp'; await i.decode(); return i; };
   let vecs, words, bg; [vecs, words, bg, sampleInfo, atlas] = await Promise.all([bin('photos.bin'), bin('words.bin'), bin('background.bin'), fetch('samples/photos.json').then((r) => r.json()), load()]);
+  const notes = await fetch('samples/captions.json').then((r) => r.json()).catch(() => []);
   sampleVecs = unpack(vecs); background = unpack(bg); wordVecs = unpack(words);
   WORDS.forEach((w, i) => vocab.set(w, { vec: wordVecs[i], cal: calibrate(wordVecs[i], background) }));
   const { cols, tw, th } = sampleInfo; W = board.clientWidth; H = board.clientHeight;
-  photos = sampleInfo.photos.map((p, i) => makePhoto({ id: nextId++, vec: sampleVecs[i], src: atlas, sx: (i % cols) * tw, sy: Math.floor(i / cols) * th, sw: tw, sh: th, by: p.by, url: p.url }));
+  photos = sampleInfo.photos.map((p, i) => makePhoto({ id: nextId++, vec: sampleVecs[i], src: atlas, sx: (i % cols) * tw, sy: Math.floor(i / cols) * th, sw: tw, sh: th, by: p.by, url: p.url, note: notes[i] }));
   fillTray(); new ResizeObserver(resize).observe(board); resize();
   const wide = W > H, first = wide ? [['dog', 0.13, 0.27], ['coffee', 0.41, 0.24], ['snow', 0.7, 0.26], ['street at night', 0.25, 0.74], ['beach', 0.55, 0.72], ['forest', 0.86, 0.7]] : [['dog', 0.27, 0.17], ['snow', 0.72, 0.3], ['coffee', 0.26, 0.5], ['beach', 0.7, 0.68], ['street at night', 0.3, 0.84]];
   first.forEach(([w, x, y], i) => setTimeout(() => addMagnet({ name: w, ...vocab.get(w), at: { x, y } }), calm.matches ? 0 : 700 + i * 350));

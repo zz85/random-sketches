@@ -54,6 +54,15 @@ export function freeSpot(taken, aspect = 1) {
 /** Same number for the same photo every time, 0..1 */
 export function hash(i, salt = 0) { const s = Math.sin((i + 1) * 127.1 + salt * 311.7) * 43758.5453; return s - Math.floor(s); }
 
+/** What the captioner wrote, as { caption, tags }, or null. It is asked for JSON; a cut-off or fenced answer is still read. */
+export function readCaption(text) {
+  let o = null; const m = /\{[\s\S]*\}/.exec(text); try { o = m && JSON.parse(m[0]); } catch { /* try by hand */ }
+  if (!o) { const c = /"caption"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text); if (!c) return null; try { o = { caption: JSON.parse(`"${c[1]}"`), tags: [...(text.split(/"tags"\s*:/)[1] || '').matchAll(/"([^"]+)"/g)].map((t) => t[1]) }; } catch { return null; } }
+  if (typeof o.caption !== 'string' || !o.caption.trim()) return null;
+  const c = o.caption.replace(/\s+/g, ' ').trim().slice(0, 240), tags = (Array.isArray(o.tags) ? o.tags : []).filter((t) => typeof t === 'string').map((t) => t.toLowerCase().replace(/[_\s]+/g, ' ').trim()).filter((t) => t && t.length <= 40);
+  return { caption: c[0].toUpperCase() + c.slice(1).replace(/\.$/, ''), tags: [...new Set(tags)].slice(0, 6) };
+}
+
 export function folderName(label) {
   const s = label.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 60).trim();
   return !s || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s) ? `album ${s}`.trim() : s;

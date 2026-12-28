@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { DIM, unpack, dot, unit, calibrate, pull, sortPhotos, pilePlace, freeSpot, folderName, uniqueName } from './core.js';
+import { DIM, unpack, dot, unit, calibrate, pull, sortPhotos, pilePlace, freeSpot, folderName, uniqueName, readCaption } from './core.js';
 import { WORDS } from './words.js';
 const bin = (f) => { const b = fs.readFileSync(new URL(`samples/${f}`, import.meta.url)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
 const photos = unpack(bin('photos.bin')).map((vec, i) => ({ id: i, vec })), words = unpack(bin('words.bin')), bg = unpack(bin('background.bin'));
@@ -35,5 +35,12 @@ test('piles grow outwards; a new magnet keeps its distance', () => {
 test('folder and file names are safe and never collide', () => {
   assert.equal(folderName('../a/b:c'), 'a b c'); assert.equal(folderName('..'), 'album'); assert.equal(folderName('CON'), 'album CON'); assert.equal(folderName('海 beach '), '海 beach');
   const t = new Set(['img.jpg']); assert.equal(uniqueName('IMG.jpg', t), 'IMG (2).jpg'); assert.equal(uniqueName('img.jpg', t), 'img (3).jpg'); assert.equal(uniqueName('raw', t), 'raw');
+});
+test('captions are read from clean, fenced, cut-off and useless answers', () => {
+  assert.deepEqual(readCaption('{"caption": "two dogs  in snow.", "tags": ["Dog", "dog", "snow_day", 5]}'), { caption: 'Two dogs in snow', tags: ['dog', 'snow day'] });
+  assert.equal(readCaption('```json\n{"caption": "A \\"big\\" cat", "tags": []}\n```').caption, 'A "big" cat');
+  assert.deepEqual(readCaption('{"caption": "A boy", "tags": ["box", "up", "up", "u'), { caption: 'A boy', tags: ['box', 'up'] });
+  for (const t of ['', 'I cannot help', '{"tags": ["a"]}', '{"caption": ""}', '{"caption": 4}']) assert.equal(readCaption(t), null);
+  const notes = JSON.parse(fs.readFileSync(new URL('samples/captions.json', import.meta.url))); assert.equal(notes.length, photos.length); assert.ok(notes.every((n) => n.caption && n.tags.length));
 });
 test('unit copes with zeros', () => assert.ok(unit(new Float32Array(4)).every((x) => x === 0)));

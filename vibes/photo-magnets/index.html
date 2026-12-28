@@ -21,6 +21,7 @@
   <canvas id="photos" aria-hidden="true"></canvas>
   <div id="magnets"></div>
   <p id="hint">Drag a word around. Add more from the tray.</p>
+  <p id="drop" aria-hidden="true">Drop photos or a folder here</p>
   <div id="status" role="status" hidden><span></span><progress max="1"></progress></div>
 </main>
 <footer id="tray">
@@ -31,8 +32,8 @@
   <div id="words" aria-label="Words to add"></div>
   <p class="away" aria-hidden="true">Drop here to put it away</p>
 </footer>
-<dialog id="photo"><img alt=""><div class="side"><h2>Looks like</h2><ol></ol><button class="main">Find more like this</button><p class="credit"></p></div><button class="close" aria-label="Close">×</button></dialog>
-<dialog id="album"><h2></h2><div class="grid"></div><button class="plain">Put this magnet away</button><button class="close" aria-label="Close">×</button></dialog>
+<dialog id="photo"><img alt="" draggable="false"><div class="side"><p class="caption"></p><div class="tags" aria-label="Tags: tap one to make it a magnet"></div><h3>Looks like</h3><ol></ol><button class="main">Find more like this</button><p class="credit"></p></div><button class="close" aria-label="Close">×</button></dialog>
+<dialog id="album"><h2></h2><div class="grid"></div><p class="writing" role="status" hidden></p><button id="write" class="main">Write captions</button> <button class="plain">Put this magnet away</button><button class="close" aria-label="Close">×</button></dialog>
 <dialog id="ask"><h2></h2><p></p><div class="choices"></div><button class="close" aria-label="Close">×</button></dialog>
 <input id="files" type="file" accept="image/*" multiple hidden><input id="folder" type="file" webkitdirectory hidden>
 <script type="module" src="app.js"></script>
