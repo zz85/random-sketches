@@ -1,18 +1,19 @@
 # Tatame
 
-Brazilian jiu-jitsu for a beginner: 11 techniques in short steps, shown by two realistic 3D athletes
+Brazilian jiu-jitsu for a beginner: 12 techniques in short steps, shown by two realistic 3D athletes
 who hold, sweep and choke each other. You are the one in blue.
 
 ```
 python3 -m http.server --bind 127.0.0.1            # from here, then open http://127.0.0.1:8000/
 node --test                                        # lessons, poses, clocks (9 tests)
-node smoke.js [desk] [views] [round] [phone]       # headless Chromium; also `face`, and `all` for every step
+node smoke.js [desk] [views] [round] [phone]       # headless Chromium (`phone`: three sizes, one on its side); also `face`, and `all` for every step
 ```
 
 - **Steps:** each one plays, stops at its end and repeats. It says what to do and the usual mistake. The parts
   of the body that matter are lit in yellow, and an arrow shows the way one of them moves.
 - **Views:** drag to walk around them. *Your eyes* looks out of your own head, *See through him* makes your
   partner glass, *Other side* mirrors the technique, *Read aloud* speaks the step.
+- **On a phone:** the text sits under the athletes, or beside them when the phone is on its side.
 - **Roll one round:** a round from start to tap that stops seven times to ask what comes next.
 - **The belt** gets stripes for finished lessons, and turns blue after all of them and a round with no mistakes.
   Progress stays in the browser.

@@ -129,7 +129,7 @@ export class Stage {
     // Both bodies in the middle of the picture.
     const box = new THREE.Box3(); for (const who of [0, 1]) for (const b of ['head', 'hips', 'chest', 'shinL', 'shinR']) box.expandByPoint(V(M.point(who, b))); const c = box.getCenter(new THREE.Vector3()); c.y = Math.max(.24, c.y * .85); const ease = this.first ? 1 : 1 - Math.exp(-dt * 3.2), before = this.centre.clone(); this.centre.lerp(c, ease);
     this.sun.target.position.copy(this.centre).setY(0); this.sun.position.copy(this.centre).add(new THREE.Vector3(2.2, 4.4, 1.9));
-    const tall = Math.max(1, 1.12 / cam.aspect) * h / Math.max(1, h - .8 * under); if (cam.aspect !== w / h) { cam.aspect = w / h; cam.updateProjectionMatrix(); this.first = true; }
+    const tall = Math.max(1, 1.25 / cam.aspect) * h / Math.max(1, h - .8 * under); if (cam.aspect !== w / h) { cam.aspect = w / h; cam.updateProjectionMatrix(); this.first = true; }
     if (eyes) {
       const e = M.body.extra, r = M.body.rest[M.index.head], eye = [0, r[1] + .075, r[2] + .10], p = V(M.point(0, 'head', eye)), f = V(M.point(0, 'head', [0, eye[1], eye[2] + 1])).sub(p), t = V(M.spot(1, 'chest')).sub(p).normalize(), up = V(M.point(0, 'head', [0, eye[1] + 1, eye[2]])).sub(p); f.normalize().multiplyScalar(.55).addScaledVector(t, .45).normalize();
       if (cam.fov !== 82) { cam.fov = 82; cam.near = .02; cam.updateProjectionMatrix(); this.gaze = f.clone(); this.top = up.clone(); } const k = 1 - Math.exp(-dt * 6); this.gaze.lerp(f, k).normalize(); this.top.lerp(up, k).normalize(); cam.position.copy(p); cam.up.copy(this.top); cam.lookAt(p.clone().add(this.gaze)); cam.updateMatrixWorld(); this.controls.enabled = false;
