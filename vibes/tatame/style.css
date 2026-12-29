@@ -1,0 +1,34 @@
+:root { --ink: #17201d; --soft: #55625d; --paper: #f4f2ea; --line: #d8d5c8; --you: #1f4fc4; --him: #8e2f22; --mark: #ffb01f; --head: 'Barlow Semi Condensed', 'Arial Narrow', sans-serif; font: 16px/1.45 Barlow, system-ui, sans-serif; color: var(--ink); }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: #cfd2cb; }
+body { display: grid; grid-template-columns: 288px 1fr; }
+button, input { font: inherit; color: inherit; } button { cursor: pointer; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; min-height: 40px; padding: 0 14px; font-weight: 500; } button:hover { border-color: var(--soft); }
+:focus-visible { outline: 3px solid var(--you); outline-offset: 2px; } [hidden] { display: none !important; }
+.icon { width: 40px; padding: 0; font-size: 22px; line-height: 1; } .main { background: var(--you); border-color: var(--you); color: #fff; } .main:hover { background: #173f9f; border-color: #173f9f; }
+button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
+#menu { background: var(--paper); overflow: auto; padding: 18px 14px 20px; border-right: 1px solid var(--line); z-index: 5; } #menu header { display: flex; justify-content: space-between; align-items: center; padding: 0 6px; }
+h1 { font: 700 30px/1 var(--head); } #shut, #open { display: none; }
+#belt { margin: 14px 6px 6px; } #belt svg { display: block; width: 100%; height: auto; } #belt p { font-size: 13px; color: var(--soft); margin-top: 6px; }
+#list h2 { font: 600 15px/1 var(--head); color: var(--soft); margin: 20px 6px 6px; } #list button { display: grid; grid-template-columns: 1fr auto; align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: 7px 8px; min-height: 40px; line-height: 1.2; border-radius: 6px; } #list button:hover { background: #e9e6da; } #list button[aria-current=true] { background: var(--you); color: #fff; } #list i { font-style: normal; font-size: 13px; color: var(--soft); } #list [aria-current=true] i { color: #dfe7ff; }
+#list .round { margin-top: 14px; border: 1px solid var(--ink); padding: 10px 12px; font-weight: 600; } .safe { font-size: 13px; color: var(--soft); margin: 18px 6px 0; }
+
+main { position: relative; min-width: 0; min-height: 0; } #view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; } #view:active { cursor: grabbing; }
+#top { position: absolute; left: 24px; top: 20px; pointer-events: none; } #title b { display: block; font: 700 34px/1.05 var(--head); } #title span { color: #35423d; font-weight: 500; }
+#views { position: absolute; right: 20px; top: 20px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; } #views button { background: rgba(244, 242, 234, .9); } #views button[aria-pressed=true] { background: var(--ink); }
+#wait { position: absolute; inset: 0; display: grid; place-content: center; font: 600 22px var(--head); background: #cfd2cb; transition: opacity .4s; } #wait.gone { opacity: 0; pointer-events: none; }
+#card { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(720px, calc(100% - 40px)); background: var(--paper); border-radius: 12px; padding: 14px 18px; box-shadow: 0 10px 34px rgba(20, 35, 30, .22); }
+#steps { display: flex; gap: 6px; margin-bottom: 10px; } #steps button { flex: 1; min-width: 0; min-height: 34px; padding: 0 8px; font: 600 14px/1.1 var(--head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; border-bottom: 3px solid var(--line); border-radius: 0; color: var(--soft); } #steps button.seen { border-color: #8ea5df; } #steps button[aria-current=true] { border-color: var(--you); color: var(--ink); }
+#text { min-height: 92px; } #text h3 { font: 600 21px/1.2 var(--head); margin-bottom: 2px; } #text p { max-width: 64ch; } #text .not { color: var(--him); margin-top: 4px; font-size: 15px; } #text .not b { font-weight: 600; }
+#bar { display: flex; gap: 8px; align-items: center; margin-top: 12px; } #time { flex: 1; min-width: 60px; accent-color: var(--you); height: 28px; } #speed { width: 62px; padding: 0; } #play svg { width: 16px; height: 16px; display: block; margin: auto; fill: currentColor; }
+.answers { display: grid; gap: 6px; margin-top: 10px; } .answers button { text-align: left; padding: 9px 14px; line-height: 1.25; } .answers button.right { background: #dcead9; border-color: #3d7a43; } .answers button.wrong { background: #f3ddd6; border-color: var(--him); } .answers small { display: block; font-size: 14px; font-weight: 400; color: var(--soft); margin-top: 2px; }
+
+@media (max-width: 860px) {
+  body { display: block; } main { height: 100dvh; display: grid; grid-template-rows: minmax(0, 1fr) auto; } #view { position: relative; grid-column: 1; grid-row: 1; min-height: 0; }
+  #menu { position: fixed; inset: 0; border: 0; visibility: hidden; transform: translateX(-100%); transition: transform .22s, visibility .22s; } #menu.open { visibility: visible; transform: none; } #shut, #open { display: block; } #open { pointer-events: auto; background: rgba(244, 242, 234, .92); padding: 0 12px; }
+  #top { left: 12px; right: 12px; top: 12px; display: flex; gap: 12px; align-items: center; } #title b { font-size: 23px; } #title span { font-size: 13px; line-height: 1.2; display: block; }
+  #views { grid-column: 1; grid-row: 1; align-self: end; justify-self: center; position: relative; inset: auto; margin: 0 0 8px; flex-direction: row; gap: 5px; } #views button { min-height: 36px; padding: 0 9px; font-size: 13px; white-space: nowrap; }
+  #card { grid-column: 1; grid-row: 2; position: static; transform: none; width: 100%; border-radius: 14px 14px 0 0; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); } #steps button { font-size: 12.5px; white-space: normal; padding: 0 3px 3px; } #text { min-height: 122px; font-size: 15px; line-height: 1.38; } #text h3 { font-size: 19px; } #bar { gap: 6px; margin-top: 8px; } #flow, #next { padding: 0 11px; } #speed { width: 48px; }
+}
+@media (max-height: 640px) and (min-width: 861px) { #text { min-height: 60px; } #card { padding: 10px 14px; bottom: 10px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

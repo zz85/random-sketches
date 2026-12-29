@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tatame</title>
+<meta name="description" content="Brazilian jiu-jitsu for beginners, on two realistic 3D athletes you can walk around, look through, or see from your own eyes.">
+<meta name="theme-color" content="#cfd2cb">
+<link rel="icon" href="icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.187.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.187.0/examples/jsm/" } }</script>
+</head>
+<body>
+<nav id="menu" aria-label="Lessons">
+  <header><h1>Tatame</h1><button id="shut" class="icon" aria-label="Close the list">×</button></header>
+  <div id="belt" role="img"></div>
+  <div id="list"></div>
+  <p class="safe">Learn the shapes here, then drill them slowly with a partner and a coach. Tap early, and let go when he taps.</p>
+</nav>
+<main>
+  <canvas id="view" aria-label="Two athletes on a mat. Drag to walk around them."></canvas>
+  <div id="top"><button id="open">Lessons</button><div id="title"><b></b><span></span></div></div>
+  <div id="views" role="group" aria-label="View">
+    <button data-view="eyes" aria-pressed="false">Your eyes</button>
+    <button data-view="ghost" aria-pressed="false">See through him</button>
+    <button data-view="mirror" aria-pressed="false">Other side</button>
+    <button data-view="voice" aria-pressed="false">Read aloud</button>
+  </div>
+  <p id="wait" role="status">Rolling out the mat…</p>
+  <section id="card" aria-live="polite">
+    <div id="steps" role="group" aria-label="Steps"></div>
+    <div id="text"></div>
+    <div id="bar">
+      <button id="play" class="icon" aria-label="Pause"></button>
+      <input id="time" type="range" min="0" max="1" step="0.001" value="0" aria-label="Position in the movement">
+      <button id="speed" aria-label="Speed">1×</button>
+      <button id="flow" aria-pressed="false">All steps</button>
+      <button id="next" class="main">Next</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
