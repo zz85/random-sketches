@@ -1,3 +1,9 @@
+@font-face { font-family: 'Barlow'; font-weight: 400; font-display: swap; src: url(font/barlow-400.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow'; font-weight: 500; font-display: swap; src: url(font/barlow-500.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow'; font-weight: 600; font-display: swap; src: url(font/barlow-600.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow Semi Condensed'; font-weight: 500; font-display: swap; src: url(font/condensed-500.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow Semi Condensed'; font-weight: 600; font-display: swap; src: url(font/condensed-600.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow Semi Condensed'; font-weight: 700; font-display: swap; src: url(font/condensed-700.woff2) format('woff2'); }
 :root { --ink: #17201d; --soft: #55625d; --paper: #f4f2ea; --line: #d8d5c8; --you: #1f4fc4; --him: #8e2f22; --mark: #ffb01f; --head: 'Barlow Semi Condensed', 'Arial Narrow', sans-serif; font: 16px/1.45 Barlow, system-ui, sans-serif; color: var(--ink); }
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; overflow: hidden; background: #cfd2cb; }
@@ -11,7 +17,7 @@ button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); co
 h1 { font: 700 30px/1 var(--head); } #shut, #open { display: none; }
 #belt { margin: 14px 6px 6px; } #belt svg { display: block; width: 100%; height: auto; } #belt p { font-size: 13px; color: var(--soft); margin-top: 6px; }
 #list h2 { font: 600 15px/1 var(--head); color: var(--soft); margin: 20px 6px 6px; } #list button { display: grid; grid-template-columns: 1fr auto; align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: 7px 8px; min-height: 40px; line-height: 1.2; border-radius: 6px; } #list button:hover { background: #e9e6da; } #list button[aria-current=true] { background: var(--you); color: #fff; } #list i { font-style: normal; font-size: 13px; color: var(--soft); } #list [aria-current=true] i { color: #dfe7ff; }
-#list .round { margin-top: 14px; border: 1px solid var(--ink); padding: 10px 12px; font-weight: 600; } .safe { font-size: 13px; color: var(--soft); margin: 18px 6px 0; }
+#list .round { margin-top: 14px; border: 1px solid var(--ink); padding: 10px 12px; font-weight: 600; } .safe { font-size: 13px; color: var(--soft); margin: 18px 6px 0; } #offline { margin-top: 8px; } #offline:empty { display: none; } #install { margin: 12px 6px 0; }
 
 main { position: relative; min-width: 0; min-height: 0; } #view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; } #view:active { cursor: grabbing; }
 #top { position: absolute; left: 24px; top: 20px; pointer-events: none; } #title b { display: block; font: 700 34px/1.05 var(--head); } #title span { color: #35423d; font-weight: 500; }

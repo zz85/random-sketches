@@ -1,12 +1,12 @@
 # Tatame
 
-Brazilian jiu-jitsu for a beginner: 12 techniques in short steps, shown by two realistic 3D athletes
+Brazilian jiu-jitsu for a beginner: 13 techniques in short steps, shown by two realistic 3D athletes
 who hold, sweep and choke each other. You are the one in blue.
 
 ```
 python3 -m http.server --bind 127.0.0.1            # from here, then open http://127.0.0.1:8000/
-node --test                                        # lessons, poses, clocks (9 tests)
-node smoke.js [desk] [views] [round] [phone]       # headless Chromium (`phone`: three sizes, one on its side); also `face`, and `all` for every step
+node --test                                        # lessons, poses, clocks, stored files (10 tests)
+node smoke.js [desk] [views] [round] [phone] [offline]   # headless Chromium (`phone`: three sizes, one on its side); also `face`, and `all` for every step
 ```
 
 - **Steps:** each one plays, stops at its end and repeats. It says what to do and the usual mistake. The parts
@@ -14,11 +14,15 @@ node smoke.js [desk] [views] [round] [phone]       # headless Chromium (`phone`:
 - **Views:** drag to walk around them. *Your eyes* looks out of your own head, *See through him* makes your
   partner glass, *Other side* mirrors the technique, *Read aloud* speaks the step.
 - **On a phone:** the text sits under the athletes, or beside them when the phone is on its side.
-- **Roll one round:** a round from start to tap that stops seven times to ask what comes next.
+- **Roll one round:** a round from start to tap that stops eight times to ask what comes next.
 - **The belt** gets stripes for finished lessons, and turns blue after all of them and a round with no mistakes.
   Progress stays in the browser.
 
-It needs a network connection the first time, for three.js (unpkg) and the font.
+**Offline:** the first visit stores everything (about 4 MB with three.js), and the list of lessons says when that is done.
+After that it opens without a connection, and it can be installed as an app. Read aloud needs a voice on the device.
+
+After changing any file of the page, run `node tools/version.mjs`: it writes a new version into `sw.js`, and browsers
+fetch the new set. Without it, visitors keep the old one; `node --test` fails until it is done.
 
 ## Limits
 
@@ -54,5 +58,6 @@ python tools/make_motion.py x <work folder> pack
 - GrappleMap by Eelis: public domain.
 - MakeHuman base mesh, targets, rig, skins, eyes and eyebrows: CC0.
 - three.js: MIT, loaded from unpkg.
+- Barlow and Barlow Semi Condensed: SIL Open Font License (`font/OFL.txt`).
 - [talktofit-3d-exercises](https://github.com/cihataykas/talktofit-3d-exercises) gave the idea of steps with a right
   and a wrong form. None of its models or clips are used: they are solo gym exercises.

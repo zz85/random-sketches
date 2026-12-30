@@ -12,7 +12,7 @@ const done = (l) => (saved.seen[l.id]?.length || 0) >= l.steps.length;
 const say = (t) => { if (!('speechSynthesis' in window)) return; speechSynthesis.cancel(); if (S.voice && t) { const u = new SpeechSynthesisUtterance(t); u.lang = 'en'; u.rate = .95; speechSynthesis.speak(u); } };
 
 function drawBelt() {
-  const b = belt(LESSONS.filter(done).length, LESSONS.length, saved.round), c = b.blue ? '#1f4fc4' : '#fffdf6';
+  const b = belt(LESSONS.filter(done).length, LESSONS.length, saved.round, ROUND.stops.length), c = b.blue ? '#1f4fc4' : '#fffdf6';
   $('#belt').innerHTML = `<svg viewBox="0 0 240 26" aria-hidden="true"><rect x=".5" y="3.5" width="239" height="19" rx="2" fill="${c}" stroke="#b9b5a5"/><path d="M1 8.5h238M1 13h238M1 17.500h238" stroke="${b.blue ? '#1a43a6' : '#e6e2d3'}"/><rect x="168" y="3" width="56" height="20" fill="#15171c"/>${Array.from({ length: b.stripes }, (_, i) => `<rect x="${176 + i * 11}" y="3" width="5" height="20" fill="#fffdf6"/>`).join('')}</svg>`;
   $('#belt').append(el('p', { textContent: b.text })); $('#belt').setAttribute('aria-label', b.text);
 }
@@ -81,3 +81,6 @@ const route = () => { const [id, n] = location.hash.slice(1).split('/'); if (id 
 addEventListener('hashchange', route); const room = () => { const c = $('#card'); if (stage) stage.under = getComputedStyle(c).position === 'absolute' ? c.offsetHeight + 20 : 0; };
 
 try { motion = await Motion.load(); stage = new Stage($('#view'), motion); new ResizeObserver(room).observe($('#card')); addEventListener('resize', room); route(); room(); requestAnimationFrame((t) => { last = t; frame(t); $('#wait').classList.add('gone'); }); window.__t = { S, stage, motion, saved }; } catch (e) { console.error(e); $('#wait').textContent = /webgl/i.test(e.message) ? 'This needs WebGL, which is turned off here.' : 'The athletes did not load. Check the connection and reload.'; }
+
+// Everything is stored on the first visit; after that it opens without a connection.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { $('#offline').textContent = 'Stored on this device. It works without a connection.'; }).catch(() => { /* a private window, or no room: it still works online */ });

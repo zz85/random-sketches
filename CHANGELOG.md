@@ -1,6 +1,7 @@
 # Logs
 
 29 Dec 2026
+- Tatame: "Guard against a standing pass" (he throws your legs aside and drops a knee; hands to the knee, turn away, legs over and in). The round has an eighth question, guard retention: after the shrimp he dives under your legs, in one unbroken roll. Works offline and installs: the page, the poses, the fonts and three.js are stored as one set, versioned by a hash (`node tools/version.mjs`, checked by `node --test`, 10 tests). `node smoke.js offline` opens it with the server stopped and the network cut
 - Tatame: a guard retention lesson, "Keep your guard" (he passes your legs; hands in, hold him off, knee back in, both shins in). Phones: nothing is cut off below 390 px, the card goes beside the athletes when the phone is on its side, 44 px buttons, a slider as wide as the screen, room for the notch. `node smoke.js phone` checks 390x844, 320x568 and 844x390
 - Tatame (new): Brazilian jiu-jitsu for a beginner, on two realistic 3D athletes. 11 lessons in four steps each (escapes, sweeps, guard passes, back take, choke, armbar, triangle), your partner as glass, a view from your own eyes, the other side, and a round that asks what comes next. The positions come from GrappleMap's stick figures, solved onto MakeHuman bodies with contacts, joint limits and collisions; 1.4 MB of data. `node --test` 9 tests, `node smoke.js` (desk, views, round, phone)
 

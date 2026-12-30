@@ -18,9 +18,9 @@ function connect(wsUrl) {
 }
 
 // Launch headless Chromium and attach to its first page.
-export async function launch({ port = 9341, width = 1280, height = 900, args = [] } = {}) {
+export async function launch({ port = 9341, width = 1280, height = 900, args = [], keep } = {}) {
   // fresh profile per launch: a shared one keeps service-worker caches (stale code) between runs
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-chrome-'));
+  const profile = keep || fs.mkdtempSync(path.join(os.tmpdir(), 'ss-chrome-'));
   const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--autoplay-policy=no-user-gesture-required', `--window-size=${width},${height}`, `--remote-debugging-port=${port}`, ...args, 'about:blank'], { stdio: 'ignore' });
   const list = await waitFor(() => getJson(`http://127.0.0.1:${port}/json`), 15000);
   const page = list.find((t) => t.type === 'page');
@@ -31,5 +31,5 @@ export async function launch({ port = 9341, width = 1280, height = 900, args = [
     if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text);
     return r.result.result.value;
   };
-  return { ...c, evaluate, kill: () => { c.close(); chrome.kill('SIGKILL'); setTimeout(() => fs.rmSync(profile, { recursive: true, force: true }), 300); } };
+  return { ...c, evaluate, kill: () => { c.close(); chrome.kill('SIGKILL'); if (!keep) setTimeout(() => fs.rmSync(profile, { recursive: true, force: true }), 300); } };
 }

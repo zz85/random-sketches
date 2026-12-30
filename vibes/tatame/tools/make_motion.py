@@ -16,6 +16,7 @@ import grapplemap as gm
 
 SUB = 4          # solved poses from one pose of the map to the next
 # name: edges, by their line in GrappleMap.txt. `you` is the player (0 top, 1 bottom in the first edge) the lesson is about.
+# `like`: [chain, i, j] turns and moves the whole chain so that its pose i lies on pose j of the other one.
 CHAINS = json.loads((Path(__file__).parent / 'chains.json').read_text())
 torch.set_default_dtype(torch.float32)
 T = lambda a: torch.as_tensor(np.asarray(a), dtype=torch.float32)
@@ -187,5 +188,6 @@ if __name__ == '__main__':
     edges = [s for s in gm.load(src) if len(s['pos']) > 1]
     for name in todo:
         c = CHAINS[name]; X, marks = chain(edges, c['edges'], c['you']); 
+        if 'like' in c: other, i, j = c['like']; o = CHAINS[other]; e, R, t = gm.fit(X[i], chain(edges, o['edges'], o['you'])[0][j]); assert e < .06, e; X = X @ R.T + t
         t = np.arange(len(X)); fine = np.linspace(0, len(X) - 1, (len(X) - 1) * SUB + 1); Y = PchipInterpolator(t, X, axis=0)(fine); print(name, len(X), 'poses of the map,', len(Y), 'solved; edges start at', marks, flush=True)
         R, P, info = solve(b, Y, int(__import__('os').environ.get('ITERS', 900))); np.savez(work / f'motion_{name}.npz', q=quat(R).astype(np.float32), p=P.astype(np.float32), R=R.astype(np.float32), Y=Y, marks=np.array(marks) * SUB, pen=info['pen']); print(name, 'off', round(info['off'] * 100, 1), 'cm, deepest', (info['pen'].max() * 100).round(1), 'cm, limits', round(np.degrees(info['limits']), 1), flush=True)

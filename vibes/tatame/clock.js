@@ -20,7 +20,7 @@ export class FlowClock {
   seek(p) { this.t = this.a + (this.b - this.a) * p; this.wait = 0; this.part = p; }
 }
 /** A white belt gets its stripes from lessons, and turns blue after a round without a wrong answer. */
-export function belt(done, all, round, questions = 7) {
+export function belt(done, all, round, questions) {
   const stripes = Math.min(4, Math.floor((done / all) * 4 + 1e-9)), blue = stripes === 4 && round >= questions, left = Math.ceil(((stripes + 1) / 4) * all) - done;
   return { stripes: blue ? 0 : stripes, blue, text: blue ? 'Blue belt. Now find a real mat.' : stripes === 4 ? 'Four stripes. A round without a mistake turns it blue.' : `White belt, ${stripes === 1 ? '1 stripe' : `${stripes} stripes`}. ${left} more ${left === 1 ? 'lesson' : 'lessons'} to the next.` };
 }
