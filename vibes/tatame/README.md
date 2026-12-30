@@ -1,6 +1,6 @@
 # Tatame
 
-Brazilian jiu-jitsu for a beginner: 15 techniques in short steps, shown by two realistic 3D athletes
+Brazilian jiu-jitsu for a beginner: 16 techniques in short steps, shown by two realistic 3D athletes
 who hold, sweep and choke each other. You are the one in blue.
 
 ```
@@ -14,7 +14,7 @@ node smoke.js [desk] [views] [round] [phone] [offline]   # headless Chromium (`p
 - **Views:** drag to walk around them. *Your eyes* looks out of your own head, *See through him* makes your
   partner glass, *Other side* mirrors the technique, *Read aloud* speaks the step.
 - **On a phone:** the text sits under the athletes, or beside them when the phone is on its side.
-- **Roll one round:** a round from start to tap that stops eight times to ask what comes next.
+- **Roll one round:** a round from start to tap that stops nine times to ask what comes next.
 - **The belt** gets stripes for finished lessons, and turns blue after all of them and a round with no mistakes.
   Progress stays in the browser.
 
