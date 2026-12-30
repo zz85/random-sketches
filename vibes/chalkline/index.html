@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chalkline</title>
+<meta name="description" content="Learn to see a boulder problem before you climb it: techniques in 3D, problems to plan and then watch, and a way up a photo of your own wall.">
+<meta name="theme-color" content="#1d2328">
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="../pwa/install.js"></script>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.187.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.187.0/examples/jsm/" } }</script>
+</head>
+<body>
+<nav id="menu" aria-label="Contents">
+  <header><h1>Chalkline</h1><button id="shut" class="icon" aria-label="Close the list">×</button></header>
+  <div id="list"></div>
+  <label class="field">Your height <output id="tall"></output><input id="height" type="range" min="145" max="200" step="1"></label>
+  <p class="note" id="offline" role="status"></p>
+  <button id="install" data-pwa-install style="display:none">Install the app</button>
+</nav>
+<main>
+  <canvas id="view" aria-label="A climbing wall. Drag to look around, tap a hold to choose it."></canvas>
+  <div id="tags"></div>
+  <div id="top"><button id="open">List</button><div id="title"><b></b><span></span></div></div>
+  <div id="views" role="group" aria-label="View">
+    <button data-view="back">Behind</button><button data-view="side">Side</button><button data-view="eyes">Your eyes</button><button data-view="forces" aria-pressed="true">Weight</button>
+  </div>
+  <p id="wait" role="status">Setting the holds…</p>
+  <section id="card" aria-live="polite"></section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
