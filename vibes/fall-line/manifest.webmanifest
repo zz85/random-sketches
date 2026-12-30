@@ -1,0 +1,16 @@
+{
+  "name": "Fall Line: snowboard lessons",
+  "short_name": "Fall Line",
+  "description": "Snowboard lessons in 3D: a refresher, the next steps, and a slope to try them on. Works offline.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#12263a",
+  "theme_color": "#12263a",
+  "categories": ["education", "sports"],
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

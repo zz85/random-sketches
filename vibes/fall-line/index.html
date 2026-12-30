@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fall Line</title>
+<meta name="description" content="Snowboard lessons in 3D: a refresher for the first day back and the next steps after it. Good form, the usual mistake, and a slope to try it on.">
+<meta name="theme-color" content="#12263a">
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="../pwa/install.js"></script>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.187.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.187.0/examples/jsm/" } }</script>
+</head>
+<body>
+<nav id="menu" aria-label="Lessons">
+  <header><h1>Fall Line</h1><button id="shut" class="icon" aria-label="Close the list">×</button></header>
+  <div id="list"></div>
+  <fieldset id="stance"><legend>Front foot</legend><button data-goofy="">Left (regular)</button><button data-goofy="1">Right (goofy)</button></fieldset>
+  <p class="note" id="offline" role="status"></p>
+  <button id="install" data-pwa-install style="display:none">Install the app</button>
+</nav>
+<main>
+  <canvas id="view" aria-label="A snowboarder on a slope. Drag to look around."></canvas>
+  <div id="top"><button id="open">Lessons</button><h2 id="title"></h2></div>
+  <div id="views" role="group" aria-label="View">
+    <button data-view="best">Best view</button><button data-view="behind">Behind</button><button data-view="above">Above</button><button data-view="eyes">Your eyes</button><button data-view="lines">Balance</button>
+  </div>
+  <div id="pad" aria-label="The board from above: which edge is down and where the weight is"></div>
+  <section id="card" aria-live="polite"></section>
+  <p id="wait" role="status">Grooming the slope…</p>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
