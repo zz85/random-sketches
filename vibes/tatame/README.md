@@ -1,6 +1,6 @@
 # Tatame
 
-Brazilian jiu-jitsu for a beginner: 13 techniques in short steps, shown by two realistic 3D athletes
+Brazilian jiu-jitsu for a beginner: 15 techniques in short steps, shown by two realistic 3D athletes
 who hold, sweep and choke each other. You are the one in blue.
 
 ```

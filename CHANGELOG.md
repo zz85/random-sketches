@@ -2,6 +2,7 @@
 
 30 Dec 2026
 - Chalkline (new): climbing techniques and route reading in 3D. A solver finds how a body hangs on any four holds with the least effort (about 5 ms a pose), an A* search finds a way up in 4 to 6 s. 11 techniques in two ways each, five problems to plan and test, your own wall from a photo, your height, views from the side and from your eyes. Works offline. `node --test` 22 tests, `node smoke.js` (moves, route, mine, phone, offline)
+- Tatame: two lessons, 15 now. "Get up from guard" (hand behind, feet down, leg back, stand with your hands first) and "Half guard to the back" (on your side, arm under, up on your knees, seat belt from behind)
 
 29 Dec 2026
 - Tatame: "Guard against a standing pass" (he throws your legs aside and drops a knee; hands to the knee, turn away, legs over and in). The round has an eighth question, guard retention: after the shrimp he dives under your legs, in one unbroken roll. Works offline and installs: the page, the poses, the fonts and three.js are stored as one set, versioned by a hash (`node tools/version.mjs`, checked by `node --test`, 10 tests). `node smoke.js offline` opens it with the server stopped and the network cut

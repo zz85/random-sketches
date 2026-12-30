@@ -4,7 +4,7 @@
  * files are only ever replaced as a set: VERSION holds a hash of them, `node --test` says when it is
  * out of date, and `node tools/version.mjs` writes the new one.
  */
-const VERSION = 'tatame-0e29fb71';
+const VERSION = 'tatame-e7a2e9ff';
 const SHELL = ['./', './index.html', './style.css', './app.js', './stage.js', './motion.js', './clock.js', './lessons.js',
   './data/body.json', './data/body.bin', './data/motion.json', './data/motion.bin', './data/you.webp', './data/partner.webp', './data/eye.webp', './data/brow.webp',
   './font/barlow-400.woff2', './font/barlow-500.woff2', './font/barlow-600.woff2', './font/condensed-500.woff2', './font/condensed-600.woff2', './font/condensed-700.woff2',
