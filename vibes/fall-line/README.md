@@ -4,8 +4,8 @@ Snowboard lessons in 3D: a refresher for the first day back, and the next steps 
 
 ```
 python3 -m http.server --bind 127.0.0.1 --directory ..     # from here, then open http://127.0.0.1:8000/fall-line/
-node --test                                                # simulation, lessons, body, exercises, stored files (30 tests, about 1 s)
-node smoke.js [lesson] [mistake] [ride] [spot] [phone] [offline]     # headless Chromium; also `all`, a picture of every step
+node --test                                                # simulation, lessons, body, exercises, stored files (33 tests, about 1 s)
+node smoke.js [lesson] [mistake] [ride] [powder] [moguls] [jump] [spot] [phone] [offline]     # headless Chromium; also `all`, a picture of every step
 ```
 
 - **Refresher:** off the lift, stance, heel side slip, toe side slip, falling leaf, a turn onto the toes, a turn onto the heels, linked turns.
@@ -13,8 +13,10 @@ node smoke.js [lesson] [mistake] [ride] [spot] [phone] [offline]     # headless 
 - Every lesson has three or four steps (what to do, what you feel) and the **usual mistake**, ridden to its end.
 - **The board from above** shows which edge is down, the weight on each foot, and in stripes the edge that would catch right now.
 - **Spot the mistake:** a ride goes wrong, you say why.
-- **Your turn:** the same board is the control. Move the point to tilt the board and to load a foot. Free ride and four exercises:
-  slip and stop, six linked turns, steep and slow, three carved turns.
+- **Your turn:** the same board is the control. Move the point to tilt the board and to load a foot. Free ride and seven exercises:
+  slip and stop, six linked turns, steep and slow, three carved turns, a powder run,
+  a mogul run (there the knees bend by themselves, and weight in front helps the legs to turn the board), three small jumps (in the
+  air the point turns the body; a landing counts when the board is straight and the weight in the middle).
 - **Views:** best view, behind, above, your own eyes; *Balance* draws the line the snow pushes along. Regular or goofy.
 
 Works offline after the first visit. After changing any file of the page, run `node tools/version.mjs`.

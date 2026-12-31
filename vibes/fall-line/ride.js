@@ -15,9 +15,13 @@ const LEG = .87, LEGMAX = 1.05;                                  // height of th
  *  out (rad/s). spin: turn in the air (rad/s, + = towards the toes). pitch: nose up. open: chest towards the nose. */
 export const REST = { edge: 0, fore: 0, leg: 0, absorb: 0, stiff: 380, steer: 0, spin: 0, pitch: 0, open: .35, bow: 0, look: 0, arms: 0 };
 
+/** Kickers: each { at: z of the lip, high, long }. Height and steepness at a place; behind the lip the snow drops away. */
+export const KICK = 2.2;
+export const kicker = (list, x, z) => { for (const k of list) { const s = 1 - (k.at - z) / k.long; if (s < 0 || s > 1) continue; const w = clamp((KICK + .5 - Math.abs(x)) / .5, 0, 1); return [w * k.high * s ** 1.6, w * k.high * 1.6 * s ** .6 / k.long]; } return [0, 0]; };
+
 export class Ride {
   constructor({ slope = 12, ground = () => 0, speed = 0, deep = 0, ...at } = {}) {
-    this.slope = slope * RAD; this.ground = ground; this.deep = deep; this.sink = deep * .3; this.dive = 0;   // deep: metres of soft snow
+    this.slope = slope * RAD; this.ground = ground; this.deep = deep; this.sink = deep * .3; this.dive = 0; this.ahead = 1;   // deep: metres of soft snow
     Object.assign(this, { t: 0, x: 0, z: 0, vx: 0, vz: 0, psi: 0, rate: 0, tilt: 0, fore: 0, pitch: 0, leg: LEG, vy: 0, air: false, airTime: 0, side: 0, load: 1, fell: 0, fallT: 0, risk: 0, tip: 0, ...at });
     if (speed) { const n = nose(this.psi); this.vx = n[0] * speed; this.vz = n[1] * speed; } this.y = ground(this.x, this.z); this.Y = this.y + LEG; this.cmd = { ...REST };
   }
@@ -29,7 +33,8 @@ export class Ride {
   step(c, dt = DT) {
     this.t += dt; this.cmd = c; const gn = G * Math.cos(this.slope), gs = G * Math.sin(this.slope), top = this.ground(this.x, this.z);
     if (this.deep) {   // speed carries the board up, weight in front pushes the nose under
-      const v = this.speed, front = Math.max(0, this.fore - .1) * 1.5 * Math.min(1, v / 2); this.dive += (front - this.dive) * Math.min(1, dt / .45); this.sink += (this.deep * clamp(1.05 - v / 11, .42, 1) + .05 * (Math.min(2, this.load) - 1) + .12 * this.dive - this.sink) * Math.min(1, dt / .35);
+      const v = this.speed, u = this.along; if (Math.abs(u) > .5) this.ahead += (Math.sign(u) - this.ahead) * Math.min(1, dt / .2);   // which end leads
+      const front = Math.max(0, this.fore * this.ahead - .1) * 1.5 * Math.min(1, v / 2); this.dive += (front - this.dive) * Math.min(1, dt / .45); this.sink += (this.deep * clamp(1.05 - v / 11, .42, 1) + .05 * (Math.min(2, this.load) - 1) + .12 * this.dive - this.sink) * Math.min(1, dt / .35);
     }
     const h = top - this.sink;
     if (this.fell) return this.slide(dt, gs, gn, h);
@@ -37,8 +42,8 @@ export class Ride {
     // legs: a spring between board and body, which can only push
     const want = clamp(LEG + c.leg - c.absorb * top, .42, LEGMAX + .02), v0 = this.vb || 0;
     if (!this.air) {
-      const vb = (h - this.y) / dt; this.y = h; const rel = this.vy - vb - clamp((want - (this.want ?? want)) / dt, -3, 3), ext = this.Y - h, push = clamp(gn + c.stiff * (want - ext) - 2 * .8 * Math.sqrt(c.stiff) * rel, 0, 5.5 * G);
-      this.vy += (push - gn) * dt; this.Y += this.vy * dt; this.load = push / gn; this.vb = vb; this.want = want; if (this.Y - h > LEGMAX) { this.air = true; this.airTime = 0; this.up = this.y; }
+      const y0 = this.y, drop = y0 - h > .06; let vb = (h - y0) / dt; if (drop) vb = v0; this.y = h; const rel = this.vy - vb - clamp((want - (this.want ?? want)) / dt, -3, 3), ext = this.Y - h, push = clamp(gn + c.stiff * (want - ext) - 2 * .8 * Math.sqrt(c.stiff) * rel, 0, 5.5 * G);
+      this.vy += (push - gn) * dt; this.Y += this.vy * dt; this.load = push / gn; this.vb = vb; this.want = want; if (this.Y - h > LEGMAX) { this.air = true; this.airTime = 0; this.up = this.y; if (drop) { this.ext = Math.min(LEGMAX, this.Y - y0); this.y = this.Y - this.ext; this.vb = 0; this.pitch += Math.atan2(v0, Math.max(1, this.speed)) * Math.sign(this.along || 1); } }   // over a lip: the board keeps the tilt of the ramp
     } else {
       this.airTime += dt; this.vy -= gn * dt; this.Y += this.vy * dt; const tuck = clamp(LEG + c.leg, .5, LEGMAX); this.ext = (this.ext ?? LEGMAX) + (tuck - (this.ext ?? LEGMAX)) * Math.min(1, dt / .07); this.y = this.Y - this.ext; this.load = 0;
       if (this.y <= h && this.vy < (v0 || 0) + .5) { this.air = false; this.y = h; this.ext = undefined; this.landed = this.t; } else if (this.y < h) { this.y = h; this.ext = this.Y - h; }
@@ -48,9 +53,9 @@ export class Ride {
     if (this.air) r = c.spin;
     else {
       const side = s * on * u / (BOARD.radius * Math.cos(Math.min(a, 1.05)));                                    // the curved edge runs on its circle
-      const lead = this.fore + (this.deep ? .3 : 0), fall = 2.5 * lead * Math.sin(this.psi) * Math.sin(this.slope) / .21 / (1 + (a / .30) ** 2) * Math.min(1, .55 + .45 / (.3 + Math.abs(u) / 3));   // the weighted end drops down the hill
+      const lead = this.fore + (this.deep ? .3 * this.ahead : 0), fall = 2.5 * lead * Math.sin(this.psi) * Math.sin(this.slope) / .21 / (1 + (a / .30) ** 2) * Math.min(1, .55 + .45 / (.3 + Math.abs(u) / 3));   // the weighted end drops down the hill
       const tail = s * on * Math.max(0, lead * Math.sign(u || 1)) * 1.7 * Math.max(0, Math.cos(this.psi) * Math.sign(u || 1)) * Math.sign(u || 1);   // weight in front: the light tail slides out
-      r = side + fall + tail + s * on * c.steer + c.spin;
+      r = side + fall + tail + s * on * c.steer + c.spin; if (this.deep) r *= Math.min(1, this.speed / 1.5);   // deep snow holds a board that does not move
     }
     this.rate += (r - this.rate) * Math.min(1, dt / (this.air ? .10 : .14)); this.psi = turnTo(this.psi - this.rate * dt);
     // sliding
@@ -72,7 +77,7 @@ export class Ride {
   }
   /** Numbers of this moment, for the body, the camera and the track. */
   frame() {
-    const c = this.cmd; return { t: this.t, x: this.x, y: this.y, z: this.z, vx: this.vx, vz: this.vz, psi: this.psi, tilt: this.tilt, fore: this.fore, pitch: this.pitch, leg: this.Y - this.y, side: this.side / (G * Math.cos(this.slope)), load: this.load, air: this.air ? 1 : 0, fell: this.fell, fallT: this.fallT, along: this.along, slip: this.slip, rate: this.rate, open: c.open, bow: c.bow, look: c.look, arms: c.arms, loose: c.loose || 0, sink: this.sink, trim: this.deep && !this.air ? clamp(.11 - .22 * this.fore - .42 * this.dive, -.38, .24) : 0 };
+    const c = this.cmd; return { t: this.t, x: this.x, y: this.y, z: this.z, vx: this.vx, vz: this.vz, psi: this.psi, tilt: this.tilt, fore: this.fore, pitch: this.pitch, leg: this.Y - this.y, side: this.side / (G * Math.cos(this.slope)), load: this.load, air: this.air ? 1 : 0, fell: this.fell, fallT: this.fallT, along: this.along, slip: this.slip, rate: this.rate, open: c.open, bow: c.bow, look: c.look, arms: c.arms, loose: c.loose || 0, sink: this.sink, trim: this.deep && !this.air ? this.ahead * clamp(.11 - .22 * this.fore * this.ahead - .42 * this.dive, -.38, .24) : 0, dive: this.dive };
   }
 }
 

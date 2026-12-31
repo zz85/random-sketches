@@ -22,7 +22,8 @@ export const ROLLS = (x, z) => { const s = z - 7; if (s < 0 || s > 27) return 0;
 
 /** Moguls: rows of bumps, every second row shifted, so that a turn fits round each one. */
 export const MOGUL = { wide: 2, long: 4.8, high: .46, from: 5 };
-export const MOGULS = (x, z) => { const m = MOGUL, s = z - m.from, k = Math.max(0, Math.min(1, s / 2.5 + 1)); return k * k * (3 - 2 * k) * m.high * .5 * (1 + Math.cos(Math.PI * (x + m.wide / 2) / m.wide) * Math.cos(Math.PI * s / m.long)); };
+const rise = (k) => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
+export const MOGULS = (x, z) => { const m = MOGUL, s = z - m.from; return rise(s / 2.5 + 1) * rise((11 - abs(x)) / 2) * m.high * .5 * (1 + Math.cos(Math.PI * (x + m.wide / 2) / m.wide) * Math.cos(Math.PI * s / m.long)); };
 
 const across = (side) => -side * 90 * D;                        // the heading with the board across and this edge up the hill
 

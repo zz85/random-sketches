@@ -2,7 +2,7 @@
 // frame of the slope (see ride.js); only sky and mountains stand upright.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { BOARD, nose, toes } from './ride.js';
+import { BOARD, KICK, kicker, nose, toes } from './ride.js';
 import { Rider, board, Q, SOLE } from './rider.js';
 import REST from './rest.js';
 
@@ -71,11 +71,23 @@ export class Stage {
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(xs.length * zs.length * 3), 3)); for (let i = 0; i < zs.length - 1; i++) for (let j = 0; j < xs.length - 1; j++) { const a = i * xs.length + j, b = a + xs.length; idx.push(a, b, a + 1, a + 1, b, b + 1); } g.setIndex(idx); return this.grids[step] = { g, xs };
   }
   /** Height of the snow, with the untouched snow beside the run. */
-  high(x, z) { const a = Math.abs(x), k = smooth(PISTE - .4, PISTE + 5, a), w = 2 * Math.PI / STEP; return (this.shape ? this.shape(x, z) * (1 - smooth(PISTE - 2, PISTE, a)) : 0) + k * (.55 + .28 * Math.sin(x * .7 + Math.sin(z * w * 2)) + .22 * Math.sin(z * w * 5 + x * .4)) + smooth(20, 90, a) * 5; }
+  high(x, z) { return this.jumps ? Math.max(this.bed(x, z), kicker(this.jumps, x, z)[0]) : this.bed(x, z); }
+  /** The same without kickers, which are bodies of their own: the net of the snow is too coarse for a sharp edge. */
+  bed(x, z) { const a = Math.abs(x), k = smooth(PISTE - .4, PISTE + 5, a), w = 2 * Math.PI / STEP; return (this.shape ? this.shape(x, z) * (1 - smooth(PISTE - 2, PISTE, a)) : 0) + k * (.55 + .28 * Math.sin(x * .7 + Math.sin(z * w * 2)) + .22 * Math.sin(z * w * 5 + x * .4)) + smooth(20, 90, a) * 5; }
   lay(base) {
-    this.base = base; const p = this.ground.geometry.attributes.position.array; let i = 0; for (const z of this.zs) for (const x of this.net.xs) { p[i++] = x; p[i++] = this.high(x, z + base); p[i++] = z + base; } this.ground.geometry.attributes.position.needsUpdate = true; this.ground.geometry.computeVertexNormals();
+    this.base = base; const p = this.ground.geometry.attributes.position.array; let i = 0; for (const z of this.zs) for (const x of this.net.xs) { p[i++] = x; p[i++] = this.bed(x, z + base); p[i++] = z + base; } this.ground.geometry.attributes.position.needsUpdate = true; this.ground.geometry.computeVertexNormals();
     const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), n = this.wood.count; for (let k = 0; k < n; k++) { const row = Math.floor(rnd(k) * (LONG / STEP)), s = this.spot[k], z = base + row * STEP + s.z; e.set(-this.slope, s.turn, 0, 'XYZ'); q.setFromEuler(e); M.compose(new THREE.Vector3(s.x, this.high(s.x, z) - .25, z), q, new THREE.Vector3(s.w, s.h, s.w)); this.wood.setMatrixAt(k, M); } this.wood.instanceMatrix.needsUpdate = true;
     for (let k = 0; k < this.poles.count; k++) { const side = k % 2 ? 1 : -1, z = base + Math.floor(k / 2) * 14 - base % 14, x = side * (PISTE + .3); q.setFromEuler(e.set(-this.slope, 0, 0)); M.compose(new THREE.Vector3(x, this.high(x, z), z), q, new THREE.Vector3(1, 1, 1)); this.poles.setMatrixAt(k, M); } this.poles.instanceMatrix.needsUpdate = true;
+  }
+  /** Kickers: a ramp of packed snow with a blue line on the lip. */
+  ramps(list) {
+    for (const o of this.kicks || []) { this.hill.remove(o); o.geometry.dispose(); } this.kicks = []; this.jumps = list; if (!list) return; this.packed ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .85, side: THREE.DoubleSide });
+    for (const k of list) {
+      const pos = [], col = [], idx = [], X = [-KICK - .5, -KICK, -KICK * .5, 0, KICK * .5, KICK, KICK + .5], N = 16, put = (x, y, z, c) => { pos.push(x, y, z); col.push(...c); };
+      for (let i = 0; i <= N; i++) for (const x of X) { const z = k.at - k.long * (1 - i / N); put(x, kicker(list, x, z - 1e-6)[0] + .004, z, i > N - 1 ? [.03, .16, .55] : [.80, .86, .94]); } for (const x of X) for (const down of [0, 1]) put(x, down ? -.02 : kicker(list, x, k.at - 1e-6)[0] + .004, k.at + down * .12, [.62, .72, .86]);
+      const M = X.length; for (let i = 0; i < N; i++) for (let j = 0; j < M - 1; j++) { const a = i * M + j, b = a + M; idx.push(a, b, a + 1, a + 1, b, b + 1); } const o = (N + 1) * M; for (let j = 0; j < M - 1; j++) { const a = o + 2 * j; idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals(); const m = new THREE.Mesh(g, this.packed); m.castShadow = m.receiveShadow = true; this.kicks.push(m); this.hill.add(m);
+    }
   }
   trees() {
     const pos = [], col = [], idx = [], green = new THREE.Color('#3c6158'), dark = new THREE.Color('#1c3f3c'), white = new THREE.Color('#f1f6fb'), bark = new THREE.Color('#3a2c25'), put = (x, y, z, c) => { pos.push(x, y, z); col.push(c.r, c.g, c.b); return pos.length / 3 - 1; };
@@ -127,17 +139,17 @@ export class Stage {
   }
   /** In deep snow the board leaves a trench: wall, floor, wall. It is drawn over the snow and puts its own depth there, so what stands in it shows. */
   trench() {
-    const N = this.most + 12, g = new THREE.BufferGeometry(), idx = []; for (const k of ['position', 'color', 'normal']) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(N * 18), 3).setUsage(THREE.DynamicDrawUsage)); for (let i = 0; i < N - 1; i++) for (let j = 0; j < 5; j++) { const a = 6 * i + j, b = a + 6; idx.push(a, a + 1, b, a + 1, b + 1, b); } g.setIndex(idx);
+    const N = this.most + 12, g = new THREE.BufferGeometry(), idx = []; for (const k of ['position', 'color', 'normal']) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(N * 18), 3).setUsage(THREE.DynamicDrawUsage)); for (let i = 0; i < N - 1; i++) for (let j = 0; j < 5; j++) { const a = 6 * i + j, b = a + 6; idx.push(a, b, a + 1, a + 1, b, b + 1); } g.setIndex(idx);
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, depthFunc: THREE.AlwaysDepth }); this.ditch = new THREE.Mesh(g, m); this.ditch.frustumCulled = false; this.ditch.receiveShadow = true; this.ditch.renderOrder = -1; this.ditch.visible = false; this.hill.add(this.ditch);
   }
   /** One cut through the trench. ahead: metres in front of the middle of the board. */
   cut(i, f, ahead = 0) {
-    const { position: P, color: K, normal: V } = this.ditch.geometry.attributes, n = nose(f.psi), T = toes(f.psi), v = Math.hypot(f.vx, f.vz), d = v > .3 ? [f.vx / v, f.vz / v] : this.dir || n, q = [d[1], -d[0]]; this.dir = d; const L = BOARD.long / 2 - .06, half = Math.max(.06, L * Math.abs(n[0] * q[0] + n[1] * q[1]) + BOARD.half * Math.cos(f.tilt) * Math.abs(T[0] * q[0] + T[1] * q[1])) * (ahead ? Math.max(.3, Math.sqrt(Math.max(0, 1 - (ahead / .86) ** 2))) : 1) + .015;
-    const cross = T[0] * q[0] + T[1] * q[1], X = f.x + d[0] * ahead, Z = f.z + d[1] * ahead, nosed = Math.sin(f.trim || 0), nd = n[0] * d[0] + n[1] * d[1], nq = n[0] * q[0] + n[1] * q[1], deep = (k) => Math.min(-.004, f.y - .035 - .03 * (ahead ? 0 : 1) + (ahead * nd + k * nq) * nosed + Math.tan(Math.min(.7, Math.abs(f.tilt))) * Math.max(0, BOARD.half - Math.sign(f.tilt) * k * cross) * .8), lo = [deep(-half), deep(half)], wall = (y) => .02 + Math.min(.16, -y * .55);
-    [[-half - wall(lo[0]) - .05, 0, 1.02, 0], [-half - wall(lo[0]), -.012, .97, .55], [-half, lo[0], .74, .5], [half, lo[1], .74, -.5], [half + wall(lo[1]), -.012, .97, -.55], [half + wall(lo[1]) + .05, 0, 1.02, 0]].forEach(([k, y, c, s], j) => { const a = 6 * i + j, l = Math.hypot(1, s); P.setXYZ(a, X + q[0] * k, y + .002, Z + q[1] * k); K.setXYZ(a, .84 * c ** 1.5, .885 * c ** 1.2, Math.min(1, .94 * c ** .8)); V.setXYZ(a, q[0] * s / l, 1 / l, q[1] * s / l); });
+    const { position: P, color: K, normal: V } = this.ditch.geometry.attributes, n = nose(f.psi), T = toes(f.psi), v = Math.hypot(f.vx, f.vz), d = v > .3 ? [f.vx / v, f.vz / v] : this.dir || n, q = [d[1], -d[0]]; this.dir = d; const L = BOARD.long / 2 - .06, half = Math.max(.06, L * Math.abs(n[0] * q[0] + n[1] * q[1]) + BOARD.half * Math.cos(f.tilt) * Math.abs(T[0] * q[0] + T[1] * q[1])) * (ahead ? Math.max(.06, Math.sqrt(Math.max(0, 1 - (ahead / .86) ** 2))) : 1) + .015;
+    const cross = T[0] * q[0] + T[1] * q[1], X = f.x + d[0] * ahead, Z = f.z + d[1] * ahead, top = this.high(X, Z), nosed = Math.sin(f.trim || 0), nd = n[0] * d[0] + n[1] * d[1], nq = n[0] * q[0] + n[1] * q[1], deep = (k) => Math.min(-.004, f.y - this.high(f.x, f.z) - .035 - .03 * (ahead ? 0 : 1) + (ahead * nd + k * nq) * nosed + Math.tan(Math.min(.7, Math.abs(f.tilt))) * Math.max(0, BOARD.half - Math.sign(f.tilt) * k * cross) * .8), lo = [deep(-half), deep(half)], wall = (y) => .02 + Math.min(.16, -y * .55);
+    [[-half - wall(lo[0]) - .05, 0, 1.02, 0], [-half - wall(lo[0]), -.012, .97, .55], [-half, lo[0], .74, .5], [half, lo[1], .74, -.5], [half + wall(lo[1]), -.012, .97, -.55], [half + wall(lo[1]) + .05, 0, 1.02, 0]].forEach(([k, y, c, s], j) => { const a = 6 * i + j, l = Math.hypot(1, s); P.setXYZ(a, X + q[0] * k, top + y + .002, Z + q[1] * k); K.setXYZ(a, .84 * c ** 1.5, .885 * c ** 1.2, Math.min(1, .94 * c ** .8)); V.setXYZ(a, q[0] * s / l, 1 / l, q[1] * s / l); });
   }
   setTrack(frames, from = 0) {
-    this.trail.visible = !this.deep; this.ditch.visible = !!this.deep; if (this.deep) return this.dug = -1;
+    this.trail.visible = !this.deep; this.ditch.visible = !!this.deep; if (this.deep) { this.dug = Math.min(this.dug ?? 0, from); return; }
     const P = this.trail.geometry.attributes.position, K = this.trail.geometry.attributes.mark, n = Math.min(frames.length, this.most); for (let i = from; i < n; i++) this.mark(i, frames[i]); P.needsUpdate = K.needsUpdate = true;
   }
   mark(i, f) {
@@ -150,7 +162,7 @@ export class Stage {
   /** Snow thrown up by the edge. Each flake follows from the moment it left, so it also works backwards. */
   blow(frames, time) {
     const P = this.dust.geometry.attributes.position, K = this.dust.geometry.attributes.puff, last = Math.min(frames.length - 1, Math.floor((time - frames[0].t) * 60)); let n = 0; for (let b = 0; b < 48 && last - b >= 0; b++) {
-      const f = frames[last - b], age = time - f.t; let w = Math.abs(f.slip) * Math.min(1, Math.abs(f.tilt) / .15) * f.load + .12 * Math.abs(f.along) * Math.min(1, Math.max(0, Math.abs(f.tilt) - .3) / .3); if (f.fell && f.fallT < .7) w = Math.max(w, 3.5 * (1 - f.fallT / .7)); const deep = this.deep ? 1 : 0, dive = deep * Math.max(0, -f.trim) * 9; if (deep) w = (.22 * Math.abs(f.along) + .5 * w + dive) * Math.min(1, Math.hypot(f.vx, f.vz) / 2.5); if (f.air) w = 0; if (age < 0 || w < .35) continue; const N = nose(f.psi), T = toes(f.psi), e = Math.sign(f.tilt || 1), id = Math.round(f.t * 60); for (let j = 0; j < 11 && n < this.puffs; j++) {
+      const f = frames[last - b], age = time - f.t; let w = Math.abs(f.slip) * Math.min(1, Math.abs(f.tilt) / .15) * f.load + .12 * Math.abs(f.along) * Math.min(1, Math.max(0, Math.abs(f.tilt) - .3) / .3); if (f.fell && f.fallT < .7) w = Math.max(w, 3.5 * (1 - f.fallT / .7)); const deep = this.deep ? 1 : 0, dive = deep * f.dive * 3.5; if (deep) w = (.22 * Math.abs(f.along) + .5 * w + dive) * Math.min(1, Math.hypot(f.vx, f.vz) / 2.5); if (f.air) w = 0; if (age < 0 || w < .35) continue; const N = nose(f.psi), T = toes(f.psi), e = Math.sign(f.tilt || 1), id = Math.round(f.t * 60); for (let j = 0; j < 11 && n < this.puffs; j++) {
         const a = rnd(id * 13 + j), c = rnd(id * 7 + j * 3 + 1), h = rnd(id * 5 + j * 11 + 2); if (c > w * .5) continue; const u = (a - .5 + deep * .25 * Math.min(1, dive)) * BOARD.edge, up = (.35 + 1.0 * h) * Math.min(2.2, .5 + .32 * w), k = .75 + .5 * c, x = f.x + N[0] * u + T[0] * e * .12 + f.vx * k * age, z = f.z + N[1] * u + T[1] * e * .12 + f.vz * k * age, y = f.y + (f.sink || 0) + .02 + up * age - 4.4 * age * age; if (y < this.high(x, z) - .02) continue; P.setXYZ(n, x, y, z); K.setXY(n, (.022 + .10 * age + .02 * a) * (1 + deep * .9), (.55 - .15 * deep) * Math.max(0, 1 - age / .8)); n++; }
     } this.dust.geometry.setDrawRange(0, n); P.needsUpdate = K.needsUpdate = true;
   }
@@ -160,10 +172,10 @@ export class Stage {
   }
 
   /** Prepares a hill. ground: the shape of the snow. mirror: goofy. */
-  setHill({ slope, ground = null, mirror = false, deep = 0, fine = 0 }) { this.net = this.grid(fine || 2.2); this.ground.geometry = this.net.g; this.deep = deep; this.fresh.value = deep ? 1 : 0; this.slope = slope * Math.PI / 180; this.shape = ground; this.roll.value = ground ? 1 : 0; this.hill.rotation.x = this.slope; this.hill.scale.x = mirror ? -1 : 1; this.hill.updateMatrixWorld(true); this.base = null; this.first = true; this.dir = null; }
+  setHill({ slope, ground = null, mirror = false, deep = 0, fine = 0, endless = false, jumps = null }) { this.ramps(jumps); this.endless = endless; this.net = this.grid(fine || 2.2); this.ground.geometry = this.net.g; this.deep = deep; this.fresh.value = deep ? 1 : 0; this.slope = slope * Math.PI / 180; this.shape = ground || null; this.roll.value = ground ? 1 : 0; this.hill.rotation.x = this.slope; this.hill.scale.x = mirror ? -1 : 1; this.hill.updateMatrixWorld(true); this.base = null; this.first = true; this.dir = null; }
   /** Shows a moment. frames: the ride so far, for track and spray. */
   show(f, frames, time, count = null) {
-    const { rider, rig } = this; this.f = f; const h = 1.1 * .5, n = nose(f.psi), g0 = this.shape; f = { ...f, rise: g0 && !f.air ? Math.atan2(g0(f.x + n[0] * h, f.z + n[1] * h) - g0(f.x - n[0] * h, f.z - n[1] * h), 2 * h) : 0 };
+    const { rider, rig } = this; this.f = f; const h = 1.1 * .5, n = nose(f.psi), slant = this.jumps ? kicker(this.jumps, f.x, f.z)[1] : 0, g0 = this.jumps ? null : this.endless ? (x, z) => this.high(x, z) : this.shape; f = { ...f, rise: g0 && !f.air ? Math.atan2(g0(f.x + n[0] * h, f.z + n[1] * h) - g0(f.x - n[0] * h, f.z - n[1] * h), 2 * h) : slant && !f.air ? Math.atan(slant) * n[1] : 0 };
     if (g0 && !f.air) { const T = toes(f.psi), k = .16; f.bank = Math.atan2(g0(f.x + T[0] * k, f.z + T[1] * k) - g0(f.x - T[0] * k, f.z - T[1] * k), 2 * k); }
     rider.set(f); const v = Math.hypot(f.vx, f.vz), back = f.along < -.4, N = nose(f.psi), head = rider.at(Q.head), go = v > .5 ? [f.vx / v, f.vz / v] : [N[0] * (back ? -1 : 1) * .5 + 0, N[1] * (back ? -1 : 1) * .5 + .5], lead = 1 - Math.min(1, f.look), far = V3([f.x + (go[0] * 6 + (back ? -N[0] : N[0]) * 3) * lead, .7 * lead + f.y, f.z + (go[1] * 6 + (back ? -N[1] : N[1]) * 3) * lead + .4]); if (f.fell) far.set(head[0] + go[0], f.y - .3, head[2] + go[1]); this.far2 = far;
     rig.set({ J: rider.J, Rp: rider.Rp, R1: rider.R1, R2: rider.R2, Rc: rider.Rc, clav: rider.clav, hand: rider.hand, foot: rider.foot }, ['none', 'none'], [far.x, far.y, far.z], this.first ? 1 : .22); this.tex.needsUpdate = true;
@@ -175,15 +187,16 @@ export class Stage {
     this.trail.geometry.setDrawRange(0, Math.max(0, (count ?? Math.min(this.most, Math.floor((time - frames[0].t) * 60))) - 1) * 6); this.blow(frames, time); if (this.deep) this.dig(f, frames, time);
   }
   dig(f, frames, time) {
-    const n = Math.max(1, Math.min(this.most, Math.floor((time - frames[0].t) * 60))); this.dir = null; for (let i = 0; i < n; i++) this.cut(i, frames[i]); for (let k = 0; k < 12; k++) this.cut(n + k, f, k * .074 + .001);
-    const g = this.ditch.geometry; g.setDrawRange(0, (n + 11) * 30); for (const k in g.attributes) g.attributes[k].needsUpdate = true;
+    const n = Math.max(1, Math.min(this.most, Math.floor((time - frames[0].t) * 60))); const from = Math.min(this.dug, n); this.dirs ||= []; let [dir, last] = from ? this.dirs[from - 1] : [null, null]; this.dir = dir; const hold = (q) => (last && Math.hypot(q.vx, q.vz) < 2 ? { ...last, x: q.x, z: q.z, y: Math.min(last.y, q.y), trim: q.trim } : last = q);   // almost standing: the trench keeps its direction
+    for (let i = from; i < n; i++) { this.cut(i, hold(frames[i])); this.dirs[i] = [this.dir, last]; } f = hold(f); this.dug = n; for (let k = 0; k < 12; k++) this.cut(n + k, f, k * .074 + .001);
+    const g = this.ditch.geometry; g.setDrawRange(0, (n + 11) * 30); for (const k in g.attributes) { const a = g.attributes[k]; a.addUpdateRange(from * 18, (n + 12 - from) * 18); a.needsUpdate = true; }
   }
   aim([az, el, d], cut) { this.goal = { az: az * Math.PI / 180, el: el * Math.PI / 180, d }; this.mine = false; if (cut) this.first = true; }
 
   draw(dt) {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight, f = this.f; if (!w || !h || !f) return; const ratio = Math.min(devicePixelRatio, this.poor ? 1 : 2), key = `${w}x${h}x${ratio}`, cam = this.camera; if (key !== this.size) { this.size = key; this.renderer.setPixelRatio(ratio); this.renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); this.first = true; }
     const under = this.under || 0, over = this.over || 0; const left = this.left || 0; if (under || over || left) cam.setViewOffset(w, h, -left / 2, (under - over) / 2, w, h); else if (cam.view?.enabled) cam.clearViewOffset(); const tall = Math.max(1, .86 * h / Math.max(1, h - under - over), .72 * h / w);
-    const base = Math.floor((f.z - 75) / STEP) * STEP; if (base !== this.base && !(this.shape && this.base !== null)) this.lay(base);
+    const base = Math.floor((f.z - 75) / STEP) * STEP; if (base !== this.base && !(this.shape && !this.endless && this.base !== null)) this.lay(base);
     const W = (v) => this.hill.localToWorld(v), e = this.first ? 1 : 1 - Math.exp(-dt * 9), before = this.centre.clone(), m0 = this.rider.com, to = W(new THREE.Vector3((f.x + m0[0]) / 2, f.y + (f.fell ? .5 : .82), (f.z + m0[2]) / 2)); this.centre.lerp(to, e); if (this.centre.distanceTo(to) > 1.2) this.centre.sub(to).setLength(1.2).add(to);
     this.sun.target.position.copy(this.centre); this.sun.position.copy(this.centre).add(new THREE.Vector3(-11, 9.5, 7.5)); this.far.position.copy(this.centre).y -= 10; this.dust.material.uniforms.high.value = h * ratio / (2 * Math.tan(cam.fov * Math.PI / 360)); for (const m of this.headParts) m.visible = !this.eyes;
     if (this.eyes) {
