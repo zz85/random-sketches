@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Magic Ring</title>
+<meta name="description" content="Design a crochet toy or a picture square, see every stitch of it in 3D, and get the pattern to make it.">
+<meta name="theme-color" content="#f7cfc9">
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="../pwa/install.js"></script>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.187.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.187.0/examples/jsm/" } }</script>
+</head>
+<body>
+<header>
+  <h1>Magic Ring</h1>
+  <button id="designs">Designs</button>
+  <input id="name" aria-label="Name of the design" maxlength="60" spellcheck="false">
+  <div class="end"><button id="undo" aria-label="Undo">↶</button><button id="redo" aria-label="Redo">↷</button><button id="share">Share</button></div>
+</header>
+<main>
+  <canvas id="view" aria-label="Your design in crochet. Drag to turn it."></canvas>
+  <p id="hint"></p><p id="where" aria-live="off"></p>
+</main>
+<aside>
+  <div id="tabs" role="tablist"></div>
+  <div id="panel"></div>
+</aside>
+<dialog id="library" aria-label="Designs"></dialog>
+<p id="toast" role="status"></p>
+<article id="paper"></article>
+<script type="module" src="app.js"></script>
+</body>
+</html>
