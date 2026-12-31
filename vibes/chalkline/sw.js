@@ -4,8 +4,8 @@
  * files are only ever replaced as a set: VERSION holds a hash of them, `node --test` says when it is
  * out of date, and `node tools/version.mjs` writes the new one.
  */
-const VERSION = 'chalkline-fe7073bd';
-const SHELL = ['./', './index.html', './style.css', './app.js', './stage.js', './rig.js', './body.js', './rest.js', './holds.js', './solve.js', './plan.js', './player.js', './worker.js', './moves.js', './routes.js',
+const VERSION = 'chalkline-24711e42';
+const SHELL = ['./', './index.html', './style.css', './app.js', './stage.js', './rig.js', './body.js', './rest.js', './holds.js', './solve.js', './plan.js', './player.js', './worker.js', './detect.js', './moves.js', './routes.js',
   './data/body.json', './data/body.bin', './data/you.webp', './data/eye.webp', './data/brow.webp',
   './font/barlow-400.woff2', './font/barlow-500.woff2', './font/barlow-600.woff2', './font/condensed-600.woff2', './font/condensed-700.woff2',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];

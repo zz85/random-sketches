@@ -1,6 +1,8 @@
 import { Planner } from './plan.js';
+import { detect } from './detect.js';
 let P = null, for_ = '';
-onmessage = ({ data: { id, type, route, stances, ask, limit } }) => {
+onmessage = ({ data: { id, type, route, stances, ask, limit, image } }) => {
+  if (type === 'detect') { try { postMessage({ id, out: detect(image.data, image.width, image.height).map((p) => ({ x: p.x / image.width, y: p.y / image.height, w: p.w / image.width, h: p.h / image.height, colour: p.colour, long: p.long, tilt: p.tilt })) }); } catch (e) { postMessage({ id, error: e.message }); } return; }
   const k = JSON.stringify(route); if (k !== for_) { P = new Planner(route); for_ = k; }
   try {
     let out; if (type === 'search') { out = P.search({ limit, tell: (s, looked) => postMessage({ id, tell: s, looked }) }); if (out.stances) out.keys = P.act(out.stances); }
