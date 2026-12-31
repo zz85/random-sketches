@@ -187,7 +187,8 @@ if __name__ == '__main__':
     src, work, todo = sys.argv[1], Path(sys.argv[2]), sys.argv[3:] or list(CHAINS); torch.set_num_threads(int(__import__('os').environ.get('THREADS', 10))); b = Body(work / 'body.npz')
     edges = [s for s in gm.load(src) if len(s['pos']) > 1]
     for name in todo:
-        c = CHAINS[name]; X, marks = chain(edges, c['edges'], c['you']); 
+        c = CHAINS[name]; X, marks = chain(edges, c['edges'], c['you'])
+        if c.get('mirror'): X = np.array([gm.variants(p)[0, 1] for p in X])
         if 'like' in c: other, i, j = c['like']; o = CHAINS[other]; e, R, t = gm.fit(X[i], chain(edges, o['edges'], o['you'])[0][j]); assert e < .06, e; X = X @ R.T + t
         t = np.arange(len(X)); fine = np.linspace(0, len(X) - 1, (len(X) - 1) * SUB + 1); Y = PchipInterpolator(t, X, axis=0)(fine); print(name, len(X), 'poses of the map,', len(Y), 'solved; edges start at', marks, flush=True)
-        R, P, info = solve(b, Y, int(__import__('os').environ.get('ITERS', 900))); np.savez(work / f'motion_{name}.npz', q=quat(R).astype(np.float32), p=P.astype(np.float32), R=R.astype(np.float32), Y=Y, marks=np.array(marks) * SUB, pen=info['pen']); print(name, 'off', round(info['off'] * 100, 1), 'cm, deepest', (info['pen'].max() * 100).round(1), 'cm, limits', round(np.degrees(info['limits']), 1), flush=True)
+        R, P, info = solve(b, Y, int(__import__('os').environ.get('ITERS', c.get('iters', 900)))); np.savez(work / f'motion_{name}.npz', q=quat(R).astype(np.float32), p=P.astype(np.float32), R=R.astype(np.float32), Y=Y, marks=np.array(marks) * SUB, pen=info['pen']); print(name, 'off', round(info['off'] * 100, 1), 'cm, deepest', (info['pen'].max() * 100).round(1), 'cm, limits', round(np.degrees(info['limits']), 1), flush=True)

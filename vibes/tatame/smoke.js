@@ -32,7 +32,7 @@ const run = {
   round: () => page(desk, 9363, '#round', async (p) => {
     const pick = (right) => p.evaluate(`(() => { const R = __t.S.round, q = import('./lessons.js').then(({ ROUND }) => { const a = ROUND.stops[R.i].answers, want = ${right} ? a[0][0] : a[1][0]; [...document.querySelectorAll('.answers button')].find((b) => b.firstChild.textContent === want).click(); return R.i; }); return q; })()`);
     await pick(false); check(await p.evaluate('__t.S.round.i === 0 && !!document.querySelector(".wrong small")'), 'a wrong answer says why and waits'); await p.shot('round');
-    for (let i = 0; i < 9; i++) { await waitFor(() => p.evaluate(`__t.S.round.i === ${i} && !__t.S.round.go`), 60000); await pick(true); await p.evaluate('__t.S.speed = 12'); } await waitFor(() => p.evaluate('__t.S.round.over'), 60000); check(await p.evaluate('__t.saved.round') === 8, 'eight of nine after one mistake');
+    for (let i = 0; i < 12; i++) { await waitFor(() => p.evaluate(`__t.S.round.i === ${i} && !__t.S.round.go`), 60000); await pick(true); await p.evaluate('__t.S.speed = 12'); } await waitFor(() => p.evaluate('__t.S.round.over'), 60000); check(await p.evaluate('__t.saved.round') === 11, 'eleven of twelve after one mistake');
   }),
   phone: () => Promise.all([['phone', 390, 844], ['small', 320, 568], ['side', 844, 390]].map(([name, width, height], k) => page({ width, height, dpr: name === 'phone' ? 2 : 1, mobile: true }, 9380 + k, '#retain/4', async (p) => {
     // Every button is inside the screen, on top, and big enough for a thumb.
