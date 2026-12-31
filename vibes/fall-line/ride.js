@@ -16,8 +16,8 @@ const LEG = .87, LEGMAX = 1.05;                                  // height of th
 export const REST = { edge: 0, fore: 0, leg: 0, absorb: 0, stiff: 380, steer: 0, spin: 0, pitch: 0, open: .35, bow: 0, look: 0, arms: 0 };
 
 export class Ride {
-  constructor({ slope = 12, ground = () => 0, speed = 0, ...at } = {}) {
-    this.slope = slope * RAD; this.ground = ground;
+  constructor({ slope = 12, ground = () => 0, speed = 0, deep = 0, ...at } = {}) {
+    this.slope = slope * RAD; this.ground = ground; this.deep = deep; this.sink = deep * .3; this.dive = 0;   // deep: metres of soft snow
     Object.assign(this, { t: 0, x: 0, z: 0, vx: 0, vz: 0, psi: 0, rate: 0, tilt: 0, fore: 0, pitch: 0, leg: LEG, vy: 0, air: false, airTime: 0, side: 0, load: 1, fell: 0, fallT: 0, risk: 0, tip: 0, ...at });
     if (speed) { const n = nose(this.psi); this.vx = n[0] * speed; this.vz = n[1] * speed; } this.y = ground(this.x, this.z); this.Y = this.y + LEG; this.cmd = { ...REST };
   }
@@ -27,11 +27,15 @@ export class Ride {
   get slip() { const t = toes(this.psi); return this.vx * t[0] + this.vz * t[1]; }
 
   step(c, dt = DT) {
-    this.t += dt; this.cmd = c; const gn = G * Math.cos(this.slope), gs = G * Math.sin(this.slope), h = this.ground(this.x, this.z);
+    this.t += dt; this.cmd = c; const gn = G * Math.cos(this.slope), gs = G * Math.sin(this.slope), top = this.ground(this.x, this.z);
+    if (this.deep) {   // speed carries the board up, weight in front pushes the nose under
+      const v = this.speed, front = Math.max(0, this.fore - .1) * 1.5 * Math.min(1, v / 2); this.dive += (front - this.dive) * Math.min(1, dt / .45); this.sink += (this.deep * clamp(1.05 - v / 11, .42, 1) + .05 * (Math.min(2, this.load) - 1) + .12 * this.dive - this.sink) * Math.min(1, dt / .35);
+    }
+    const h = top - this.sink;
     if (this.fell) return this.slide(dt, gs, gn, h);
     this.tilt += (c.edge - this.tilt) * Math.min(1, dt / .07); this.fore += (c.fore - this.fore) * Math.min(1, dt / .09); this.pitch += (c.pitch - this.pitch) * Math.min(1, dt / .06);
     // legs: a spring between board and body, which can only push
-    const want = clamp(LEG + c.leg - c.absorb * h, .42, LEGMAX + .02), v0 = this.vb || 0;
+    const want = clamp(LEG + c.leg - c.absorb * top, .42, LEGMAX + .02), v0 = this.vb || 0;
     if (!this.air) {
       const vb = (h - this.y) / dt; this.y = h; const rel = this.vy - vb - clamp((want - (this.want ?? want)) / dt, -3, 3), ext = this.Y - h, push = clamp(gn + c.stiff * (want - ext) - 2 * .8 * Math.sqrt(c.stiff) * rel, 0, 5.5 * G);
       this.vy += (push - gn) * dt; this.Y += this.vy * dt; this.load = push / gn; this.vb = vb; this.want = want; if (this.Y - h > LEGMAX) { this.air = true; this.airTime = 0; this.up = this.y; }
@@ -44,20 +48,20 @@ export class Ride {
     if (this.air) r = c.spin;
     else {
       const side = s * on * u / (BOARD.radius * Math.cos(Math.min(a, 1.05)));                                    // the curved edge runs on its circle
-      const fall = 2.5 * this.fore * Math.sin(this.psi) * Math.sin(this.slope) / .21 / (1 + (a / .30) ** 2) * Math.min(1, .55 + .45 / (.3 + Math.abs(u) / 3));   // the weighted end drops down the hill
-      const tail = s * on * Math.max(0, this.fore * Math.sign(u || 1)) * 1.7 * Math.max(0, Math.cos(this.psi) * Math.sign(u || 1)) * Math.sign(u || 1);   // weight in front: the light tail slides out
+      const lead = this.fore + (this.deep ? .3 : 0), fall = 2.5 * lead * Math.sin(this.psi) * Math.sin(this.slope) / .21 / (1 + (a / .30) ** 2) * Math.min(1, .55 + .45 / (.3 + Math.abs(u) / 3));   // the weighted end drops down the hill
+      const tail = s * on * Math.max(0, lead * Math.sign(u || 1)) * 1.7 * Math.max(0, Math.cos(this.psi) * Math.sign(u || 1)) * Math.sign(u || 1);   // weight in front: the light tail slides out
       r = side + fall + tail + s * on * c.steer + c.spin;
     }
     this.rate += (r - this.rate) * Math.min(1, dt / (this.air ? .10 : .14)); this.psi = turnTo(this.psi - this.rate * dt);
     // sliding
     if (!this.air) {
       const N = this.load * gn; this.vz += gs * dt; const n = nose(this.psi), T = toes(this.psi); let al = this.vx * n[0] + this.vz * n[1], w = this.vx * T[0] + this.vz * T[1];
-      const most = grip(this.tilt, Math.abs(w)) * N * dt, f = -Math.sign(w) * Math.min(Math.abs(w), most); w += f; this.side += (f / dt - this.side) * Math.min(1, dt / .05);
-      const drag = (.03 * N + .0052 * al * al + .10 * Math.abs(f / dt)) * dt; al -= Math.sign(al) * Math.min(Math.abs(al), drag); this.vx = n[0] * al + T[0] * w; this.vz = n[1] * al + T[1] * w;
+      const most = (this.deep ? .3 + Math.tan(Math.min(Math.abs(this.tilt), 1.1)) : grip(this.tilt, Math.abs(w))) * N * dt, f = -Math.sign(w) * Math.min(Math.abs(w), most); w += f; this.side += (f / dt - this.side) * Math.min(1, dt / .05);
+      const drag = ((.03 + (this.deep ? .16 * this.sink / this.deep + .75 * this.dive : 0)) * N + .0052 * al * al + .10 * Math.abs(f / dt)) * dt; al -= Math.sign(al) * Math.min(Math.abs(al), drag); this.vx = n[0] * al + T[0] * w; this.vz = n[1] * al + T[1] * w;
       // the edge on the downhill side digs in
-      const wrong = Math.abs(w) > Math.max(1, .2 * Math.abs(al)) && this.tilt * Math.sign(w) > (Math.abs(w) > 2 ? -.03 : .03); this.risk = wrong ? this.risk + dt : 0; 
+      const wrong = !this.deep && Math.abs(w) > Math.max(1, .2 * Math.abs(al)) && this.tilt * Math.sign(w) > (Math.abs(w) > 2 ? -.03 : .03); this.risk = wrong ? this.risk + dt : 0; 
       // hardly moving, on the edge that points down the hill: nothing holds the body, it tips over
-      const over = this.tilt * T[1] > .1 && Math.abs(T[1]) > .5 && this.speed < 1.2; this.tip = over ? this.tip + dt : 0; if (this.risk > .05 || this.tip > .4) { this.fell = this.risk > .05 ? Math.sign(w) : Math.sign(this.tilt); this.fallT = 0; this.fallLean = Math.atan2(this.side, gn); }
+      const over = !this.deep && this.tilt * T[1] > .1 && Math.abs(T[1]) > .5 && this.speed < 1.2; this.tip = over ? this.tip + dt : 0; if (this.risk > .05 || this.tip > .4) { this.fell = this.risk > .05 ? Math.sign(w) : Math.sign(this.tilt); this.fallT = 0; this.fallLean = Math.atan2(this.side, gn); }
     } else { this.side *= 1 - Math.min(1, dt / .12); this.vz += gs * dt; }
     this.x += this.vx * dt; this.z += this.vz * dt; return this;
   }
@@ -68,7 +72,7 @@ export class Ride {
   }
   /** Numbers of this moment, for the body, the camera and the track. */
   frame() {
-    const c = this.cmd; return { t: this.t, x: this.x, y: this.y, z: this.z, vx: this.vx, vz: this.vz, psi: this.psi, tilt: this.tilt, fore: this.fore, pitch: this.pitch, leg: this.Y - this.y, side: this.side / (G * Math.cos(this.slope)), load: this.load, air: this.air ? 1 : 0, fell: this.fell, fallT: this.fallT, along: this.along, slip: this.slip, rate: this.rate, open: c.open, bow: c.bow, look: c.look, arms: c.arms, loose: c.loose || 0 };
+    const c = this.cmd; return { t: this.t, x: this.x, y: this.y, z: this.z, vx: this.vx, vz: this.vz, psi: this.psi, tilt: this.tilt, fore: this.fore, pitch: this.pitch, leg: this.Y - this.y, side: this.side / (G * Math.cos(this.slope)), load: this.load, air: this.air ? 1 : 0, fell: this.fell, fallT: this.fallT, along: this.along, slip: this.slip, rate: this.rate, open: c.open, bow: c.bow, look: c.look, arms: c.arms, loose: c.loose || 0, sink: this.sink, trim: this.deep && !this.air ? clamp(.11 - .22 * this.fore - .42 * this.dive, -.38, .24) : 0 };
   }
 }
 

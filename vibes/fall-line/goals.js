@@ -5,7 +5,7 @@ export const START = { heel: { psi: 90 * D, start: [-.5, 0] }, run: { psi: 62 * 
 /** x: -1 heels .. 1 toes, y: -1 back foot .. 1 front foot. */
 export const drive = (x, y, ride) => { const edge = Math.sign(x) * (Math.abs(x) * 20 + x * x * 27) * D, back = ride.along < -.5; return { ...REST, edge, fore: y, steer: back ? -.3 : .3, leg: .06 - Math.abs(edge) * .24, open: back ? -.4 : .45 }; };
 /** The side of the board that would catch now: 1 toes, -1 heels, 0 neither. */
-export const danger = (f) => (f.air || Math.abs(f.slip) < .75 ? 0 : Math.sign(f.slip));
+export const danger = (f) => (f.air || f.sink || Math.abs(f.slip) < .75 ? 0 : Math.sign(f.slip));
 
 /** Counts turns: from pointing across the hill, through straight down, to across on the other side. */
 export class Tally {

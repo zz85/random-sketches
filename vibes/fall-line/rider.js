@@ -19,8 +19,9 @@ const axes = (up, front) => { const y = unit(up), z = unit(sub(front, mul(y, dot
 
 /** Where the board is: middle, nose, toes, up. */
 export function board(f) {
-  let n = [Math.sin(f.psi), 0, Math.cos(f.psi)]; const t0 = [-Math.cos(f.psi), 0, Math.sin(f.psi)], y = [0, 1, 0]; const p = f.pitch + (f.rise || 0); n = add(mul(n, Math.cos(p)), mul(y, Math.sin(p))); const u0 = unit(cross(t0, n)), up0 = u0[1] < 0 ? mul(u0, -1) : u0;
-  const c = Math.cos(f.tilt), s = Math.sin(f.tilt), t = add(mul(t0, c), mul(up0, -s)), up = add(mul(up0, c), mul(t0, s)); return { p: [f.x, f.y + BOARD.half * Math.abs(s) + DECK + Math.max(0, Math.sin(f.pitch)) * .62, f.z], n, t, up, flatN: [Math.sin(f.psi), 0, Math.cos(f.psi)], flatT: t0 };
+  let n = [Math.sin(f.psi), 0, Math.cos(f.psi)]; const t0 = [-Math.cos(f.psi), 0, Math.sin(f.psi)], y = [0, 1, 0]; const p = f.pitch + (f.rise || 0) + (f.trim || 0); n = add(mul(n, Math.cos(p)), mul(y, Math.sin(p))); const u0 = unit(cross(t0, n)), up0 = u0[1] < 0 ? mul(u0, -1) : u0;
+  const roll = f.tilt - (f.bank || 0), c = Math.cos(roll), s = Math.sin(roll), t = add(mul(t0, c), mul(up0, -s)), up = add(mul(up0, c), mul(t0, s));   // bank: the snow itself leans
+  return { p: [f.x, f.y + BOARD.half * Math.abs(Math.sin(f.tilt)) + DECK + Math.max(0, Math.sin(f.pitch)) * .62, f.z], n, t, up, flatN: [Math.sin(f.psi), 0, Math.cos(f.psi)], flatT: t0 };
 }
 
 export class Rider {

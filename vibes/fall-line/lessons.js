@@ -20,6 +20,10 @@ const same = (parts, step) => parts.map((p) => ({ ...p, step })), flat = (o = {}
 /** Rolls of snow across the slope. */
 export const ROLLS = (x, z) => { const s = z - 7; if (s < 0 || s > 27) return 0; return .19 * (1 - Math.cos(s / 5.4 * 2 * Math.PI)); };
 
+/** Moguls: rows of bumps, every second row shifted, so that a turn fits round each one. */
+export const MOGUL = { wide: 2, long: 4.8, high: .46, from: 5 };
+export const MOGULS = (x, z) => { const m = MOGUL, s = z - m.from, k = Math.max(0, Math.min(1, s / 2.5 + 1)); return k * k * (3 - 2 * k) * m.high * .5 * (1 + Math.cos(Math.PI * (x + m.wide / 2) / m.wide) * Math.cos(Math.PI * s / m.long)); };
+
 const across = (side) => -side * 90 * D;                        // the heading with the board across and this edge up the hill
 
 export const LESSONS = [
@@ -137,6 +141,27 @@ export const LESSONS = [
     good: { set: { speed: 4.6 }, parts: [{ step: 0, do: flat({ leg: -.02, fore: .1 }), until: (r) => r.z > 7 }, { step: 1, ease: .1, do: flat({ leg: .13, absorb: .92, fore: .05 }), until: (r) => r.z > 18.2 }, { step: 2, ease: .1, do: flat({ leg: .13, absorb: .92, fore: .05 }), until: (r) => r.z > 33 }, { step: 2, do: flat({ leg: -.02 }), until: wait(.7) }] },
     wrong: { set: { speed: 4.6 }, parts: [{ step: 0, do: flat({ leg: .1, fore: 0 }), until: (r) => r.z > 7 }, { step: 1, ease: .1, do: flat({ leg: .12, fore: -.1, stiff: 1500, arms: .6 }), until: (r) => r.z > 34 }] } },
 
+  { id: 'powder', name: 'Powder', level: 'blue', group: 'Level up', slope: 16, deep: .34, view: [36, 15, 6],
+    why: 'Deep snow has no hard ground to put an edge on. The whole base carries you, like a boat that starts to plane.',
+    steps: [
+      { title: 'Speed keeps you up', cue: 'Point the board down and let it run before the first turn. Slow means sinking. Stay on open, patrolled runs: beyond the ropes deep snow can slide, and there are holes around trees.', feel: 'The board rises and goes quiet.' },
+      { title: 'Nose up, weight a touch back', cue: 'Press a little more on the back foot, just until the nose shows. Stay over the board, do not sit on the tail.', feel: 'Back thigh working, front foot light.' },
+      { title: 'Both feet tilt together', cue: 'Roll the whole board slowly from side to side and wait for it. Wide, round turns down the hill, no kick with the back foot.', feel: 'Pushing against a pillow, not a rail.' },
+      { title: 'Bounce from turn to turn', cue: 'Sink into the snow in the turn. It pushes back, and as you float up you roll over to the other side.', feel: 'Slow trampoline: heavy, light, heavy, light.' }],
+    bad: { title: 'Weight in front, as on a groomer', text: 'On hard snow a loaded front foot starts the turn. Here it pushes the nose under. The board dives, the snow piles up in front of you, and you stop up to the knees.', short: 'Weight in front, so the nose dives' },
+    good: { set: { speed: 4, start: { fore: -.3 } }, parts: [{ step: 0, do: { fore: -.28, leg: -.04 }, until: wait(1.5) }, { step: 1, ease: .5, do: { fore: -.42, leg: -.02 }, until: wait(1.3) }, ...[0, 1, 2, 3, 4].flatMap((i) => { const s = i % 2 ? TOE : HEEL, st = i < 2 ? 2 : 3, b = i < 2 ? 1 : 1.5; return [{ step: st, ease: .6, do: { edge: s * 26 * D, fore: -.26, leg: .07 * b }, until: wait(.5) }, { step: st, ease: .6, do: { edge: s * 33 * D, fore: -.3, leg: -.12 * b }, until: (r, t) => -s * r.psi > 30 * D || t > 3 }]; })] },
+    wrong: { set: { speed: 5, start: { fore: -.2 } }, parts: [{ step: 0, do: { fore: -.2, leg: -.03 }, until: wait(1) }, { step: 0, ease: .5, do: { edge: -12 * D, fore: .6, leg: .02, bow: .25 }, until: (r, t) => r.speed < .15 || t > 5 }, { step: 0, ease: .5, do: { edge: 0, fore: .35, leg: .04, bow: .4, look: 1 }, until: wait(1.3) }] } },
+
+  { id: 'moguls', name: 'Moguls', level: 'black', group: 'Level up', slope: 15, ground: MOGULS, fine: .4, view: [22, 22, 7],
+    why: 'The bumps are where others turned. Use them: each one lifts you, and that is the moment to turn. Do the rollers and the short turns first.',
+    steps: [
+      { title: 'Look two bumps ahead', cue: 'Slow down before the first one and pick a line. Plan the next turn while you still make this one.', feel: 'Eyes far, knees ready.' },
+      { title: 'Turn on the top', cue: 'On the crest only the middle of the board touches the snow. Let the knees come up, weight over the front foot, and turn the legs.', feel: 'The board swings round as if on a pin.' },
+      { title: 'Slip down the back of it', cue: 'Stretch the legs and scrape down the far side with the new edge. This is where you brake.', feel: 'Steady scraping, feet reaching for the hollow.' },
+      { title: 'Absorb and turn again', cue: 'As the next bump comes, bend before it hits you. One bump, one turn, hands always in front.', feel: 'Head level, legs like springs.' }],
+    bad: { title: 'Stiff legs, straight over the tops', text: 'Without turns nothing brakes, and without bent knees the bump kicks you into the air. You come down crooked on the next one, and the edge catches.', short: 'Stiff and straight, thrown off the bump' },
+    good: { set: { psi: -84 * D, x: 1, z: 1, start: { edge: 20 * D } }, parts: [] }, wrong: { set: { psi: 0, speed: 4.5, x: -1 }, parts: [] } },
+
   { id: 'switch', name: 'Riding switch', level: 'blue', group: 'Level up', slope: 11, view: [16, 22, 7.5],
     why: 'Backwards is a second first day, but a short one. It evens out your legs, and you need it to land a 180.',
     steps: [
@@ -168,11 +193,31 @@ export const LESSONS = [
     bad: { title: 'Jumping without the shoulders', text: 'Only the legs try to turn the board, so it stops halfway. You land with the board across the hill and flat, and the downhill edge catches.', short: 'Shoulders did not turn, landed sideways' },
     good: { set: { speed: 3.2 }, parts: [{ step: 0, do: flat({ leg: -.05, edge: -2 * D }), until: wait(.9) }, { step: 0, ease: .4, do: { edge: -4 * D, leg: -.26, open: -.35, bow: .1 }, until: wait(.75) }, { step: 1, ease: .3, do: { leg: .2, open: 1.05, stiff: 330, spin: -1.8, edge: -3 * D, fore: -.3, pitch: .12 }, until: (r, t) => r.air || t > .7 }, { step: 2, ease: .1, do: { leg: -.22, open: .7, spin: -9.2 }, until: (r, t) => abs(r.psi) > 116 * D || !r.air }, { step: 2, ease: .1, do: { leg: -.08, open: 0, spin: 0 }, until: (r, t) => !r.air || t > .6 }, { step: 3, ease: .2, do: { leg: -.22, stiff: 160, open: -.35 }, until: wait(.45) }, { step: 3, ease: .4, do: (r) => ({ edge: 0, fore: -.35, leg: -.06, open: -.4 }), until: wait(1.5) }] },
     wrong: { set: { speed: 3.2 }, parts: [{ step: 0, do: flat({ leg: -.03 }), until: wait(.9) }, { step: 0, ease: .4, do: { leg: -.22, open: .1 }, until: wait(.6) }, { step: 1, ease: .32, do: { leg: .2, open: -.1, stiff: 300 }, until: (r, t) => r.air || t > .7 }, { step: 2, ease: .1, do: { leg: -.12, open: -.5, spin: -3.6 }, until: (r, t) => !r.air || t > .9 }, { step: 3, ease: .3, do: { leg: -.1, open: -.3 }, until: wait(1.5) }] } },
+
+  { id: 'backspin', name: 'Backside 180', level: 'black', group: 'Off the snow', slope: 9, view: [-36, 10, 6],
+    why: 'The other way round: your back turns to the valley, and you land switch without seeing much of it. The frontside 180 comes first.',
+    steps: [
+      { title: 'Wind up on the toes', cue: 'Glide slowly with a little pressure on the toes. Sink, and open the shoulders towards the nose and the valley.', feel: 'Balls of the feet, and a twist in the waist.' },
+      { title: 'Unwind and jump', cue: 'Swing the front arm and shoulder across, back up the hill, and jump off the toes. The head goes along.', feel: 'Front hand passes your knees.' },
+      { title: 'Knees up, eyes on the snow', cue: 'Pull the knees up and look at the snow under you. You do not see the landing first, so trust half a turn and no more.', feel: 'Compact, turning slowly.' },
+      { title: 'Land switch, stay low', cue: 'Touch down with the tail pointing straight down the hill, flat and soft. Only then look over the new front shoulder.', feel: 'Both feet together, chest still facing sideways.' }],
+    bad: { title: 'Looking back at the take-off', text: 'The head stays behind to see what happens, and the body stops with it. The board lands across the hill, the heel edge is on the downhill side, and you fall on your back.', short: 'Head stayed behind, landed with the back downhill' },
+    good: { set: { speed: 3.2 }, parts: [{ step: 0, do: flat({ leg: -.05, edge: 2 * D }), until: wait(.9) }, { step: 0, ease: .4, do: { edge: 4 * D, leg: -.26, open: .95, bow: .1 }, until: wait(.75) }, { step: 1, ease: .3, do: { leg: .2, open: -.45, stiff: 330, spin: 1.8, edge: 3 * D, fore: -.3, pitch: .12 }, until: (r, t) => r.air || t > .7 }, { step: 2, ease: .1, do: { leg: -.22, open: -.3, spin: 9.2, look: .8 }, until: (r, t) => abs(r.psi) > 116 * D || !r.air }, { step: 2, ease: .1, do: { leg: -.08, open: 0, spin: 0, look: .8 }, until: (r, t) => !r.air || t > .6 }, { step: 3, ease: .2, do: { leg: -.22, stiff: 160, open: -.2, look: .5 }, until: wait(.45) }, { step: 3, ease: .4, do: { edge: 0, fore: -.35, leg: -.06, open: -.4 }, until: wait(1.5) }] },
+    wrong: { set: { speed: 3.2 }, parts: [{ step: 0, do: flat({ leg: -.03 }), until: wait(.9) }, { step: 0, ease: .4, do: { leg: -.22, open: .5 }, until: wait(.6) }, { step: 1, ease: .32, do: { leg: .2, open: .6, stiff: 300 }, until: (r, t) => r.air || t > .7 }, { step: 2, ease: .1, do: { leg: -.12, open: .9, spin: 3.6 }, until: (r, t) => !r.air || t > .9 }, { step: 3, ease: .3, do: { leg: -.1, open: .3 }, until: wait(1.5) }] } },
 ];
+// Moguls are ridden bump by bump: a turn starts when its crest comes.
+{ const m = LESSONS.find((l) => l.id === 'moguls'), soft = { absorb: .88, leg: .08, stiff: 420 }, crest = (n) => MOGUL.from + n * MOGUL.long;
+  // on the way to the next crest: far enough across to meet it
+  const reach = (s, n) => (r) => { const need = (MOGUL.wide / 2 * (n % 2 ? 1 : -1) - .4 - r.x) * -s, want = Math.max(44, Math.min(80, 66 - 26 * need)); return { ...soft, edge: s * Math.max(9, Math.min(32, 17 + 5 * Math.max(0, Math.min(1.5, need)) + (r.speed - 2.8) * 9)) * D, fore: .1, spin: s * Math.max(-1.6, Math.min(1.2, (s * r.psi / D + want) * .05)), open: .75 }; };
+  m.good.parts = [{ step: 0, do: slip(TOE, 1.2, { open: .75, leg: -.05 }), until: wait(1.4) }, { step: 0, do: reach(TOE, 0), until: (r, t) => r.z > crest(0) - .9 || t > 9 }, ...[0, 1, 2, 3, 4, 5].flatMap((n) => { const s = n % 2 ? TOE : HEEL; return [
+    { step: n ? 3 : 1, ease: .16, do: (r) => ({ ...soft, edge: fade(s)(r), fore: 1, spin: s * 2.2, open: .75 }), until: (r, t) => s * r.psi < 26 * D || t > 2.5 },
+    { step: n ? 3 : 1, ease: .18, do: { ...soft, edge: s * 30 * D, fore: .6, spin: s * 2.2, open: .75 }, until: (r, t) => -s * r.psi > 34 * D || t > 2 },
+    { step: n ? 3 : 2, ease: .22, do: reach(s, n + 1), until: (r, t) => r.z > crest(n + 1) - .9 || t > 5 }]; })];
+  m.wrong.parts = [{ step: 0, do: flat({ leg: .08, stiff: 900 }), until: (r) => r.z > crest(0) - 1 }, { step: 0, ease: .3, do: (r) => ({ leg: .13, stiff: 1500, fore: -.25, arms: .7, open: .2, edge: -2 * D, spin: r.air ? 2.6 : 0 }), until: (r) => r.z > 60 }]; }
 export const lesson = (id) => LESSONS.find((l) => l.id === id);
 /** Runs both ways of a lesson. steps: [from, to] of every step in seconds. */
 const done = new Map();
 export function ridden(l, way = 'good') {
-  const key = l.id + way; if (done.has(key)) return done.get(key); const { set, parts } = l[way], run = smooth(pilot({ slope: l.slope, ground: l.ground, ...set }, parts)), xs = run.frames.map((f) => f.x), mid = (Math.min(...xs) + Math.max(...xs)) / 2; run.steps = []; if (!l.ground) for (const f of run.frames) f.x -= mid;   // in the middle of the run
+  const key = l.id + way; if (done.has(key)) return done.get(key); const { set, parts } = l[way], run = smooth(pilot({ slope: l.slope, ground: l.ground, deep: l.deep, ...set }, parts)), xs = run.frames.map((f) => f.x), mid = (Math.min(...xs) + Math.max(...xs)) / 2; run.steps = []; if (!l.ground) for (const f of run.frames) f.x -= mid;   // in the middle of the run
   let from = run.frames[0].t; run.marks.forEach((m, i) => { const s = parts[i].step, n = parts[i + 1]?.step; if (n !== s || i === run.marks.length - 1) { run.steps[s] = [from, m]; from = m; } }); run.length = run.frames.at(-1).t; done.set(key, run); return run;
 }
