@@ -40,7 +40,7 @@ export const systemVoices = {
       const list = this.voices(lang);
       const v = list.find((x) => x.voiceURI === voice) || list[0] || null;
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = v?.lang || (lang === 'es' ? 'es-ES' : 'en-US');
+      u.lang = v?.lang || ({ es: 'es-ES', fa: 'fa-IR' }[lang] || 'en-US');
       if (v) u.voice = v;
       u.rate = rate;
       // Chrome now and then never fires the end of an utterance: don't let one line hold the queue

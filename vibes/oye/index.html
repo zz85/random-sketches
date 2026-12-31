@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Oye — live Spanish to English captions</title>
-<meta name="description" content="Live English captions for Spanish speech and songs, from the microphone, a browser tab or a file. Voxtral Realtime and OPUS-MT, or Granite Speech, run on this device with Transformers.js and WebGPU.">
+<meta name="description" content="Live English captions for Spanish speech and songs, and Persian speech, from the microphone, a browser tab or a file. Voxtral Realtime and OPUS-MT, or Granite Speech, run on this device with Transformers.js and WebGPU.">
 <meta name="theme-color" content="#101114">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -46,6 +46,8 @@
     <div class="menu">
       <button id="moreBtn" title="Engines" aria-haspopup="true" aria-expanded="false">⋯</button>
       <div id="moreMenu" class="popover" hidden>
+        <div class="head">Language</div>
+        <label class="engine" id="langRow"><span class="name"><select id="langSel" aria-label="Language to translate"><option value="es">Spanish ⇄ English</option><option value="fa">Persian → English</option></select></span><span class="what">Persian has its own speech model and translator: a 3.7 GB download the first time. <a href="speed.html">Test their speed on this device</a>.</span></label>
         <div class="head">Engines</div>
         <div id="engines"></div>
         <div class="head">Translation</div>
@@ -72,7 +74,7 @@
 <main id="panes"></main>
 
 <form id="typeForm" autocomplete="off">
-  <input id="typeBox" type="text" placeholder="Type in English or Spanish to translate it" enterkeyhint="send" spellcheck="true" aria-label="Text to translate">
+  <input id="typeBox" type="text" dir="auto" placeholder="Type in English or Spanish to translate it" enterkeyhint="send" spellcheck="true" aria-label="Text to translate">
   <button type="submit" class="primary">Translate</button>
 </form>
 

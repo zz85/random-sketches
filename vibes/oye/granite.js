@@ -31,11 +31,11 @@ const withKeywords = (p, kw) => (kw ? `${p.replace(/\.$/, '')}. Keywords: ${kw}`
 
 /** Cuts a growing AudioBuffer16k into pieces [a, b) of absolute samples. */
 export class Chunker {
-  constructor(audio) { this.audio = audio; this.at = 0; this.scan = 0; this.quiet = 0; this.level = 0.02; this.frames = []; }
+  constructor(audio, { min = MIN_S, max = MAX_S } = {}) { this.audio = audio; this.min = min; this.max = max; this.at = 0; this.scan = 0; this.quiet = 0; this.level = 0.02; this.frames = []; }
 
   /** The next whole piece, or null until there is one. */
   next() {
-    const a = this.audio, minN = MIN_S * SR, maxN = MAX_S * SR;
+    const a = this.audio, minN = this.min * SR, maxN = this.max * SR;
     while (this.scan + FRAME <= a.length) {
       const f = a.slice(this.scan, this.scan + FRAME);
       let s = 0; for (let i = 0; i < FRAME; i++) s += f[i] * f[i];

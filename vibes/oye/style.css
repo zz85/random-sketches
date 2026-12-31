@@ -84,6 +84,13 @@ body[data-align="center"] .line .es time { order: 3; }
 body[data-align="center"] .line .es time { margin: 0; align-self: center; opacity: 0; transition: opacity 0.15s; }
 body[data-align="center"] .line:hover .es time { opacity: 0.7; }
 body.no-es[data-align="center"] .line .es { display: none; }
+/* Persian runs right to left inside a line laid out left to right */
+body[data-align="left"] .live .es { text-align: left; }
+.line[data-from="fa"] .es span, html[data-dir="fa-en"] .live .es { line-height: 1.7; }
+#langRow { grid-template-columns: 1fr; margin-bottom: 12px; cursor: default; }
+#langRow .what { grid-column: 1; }
+#langSel { width: 100%; font: inherit; color: var(--fg); background: #1b1e24; border: 1px solid #333843; border-radius: 6px; padding: 5px 6px; }
+.popover a { color: var(--accent); }
 .divider { height: 0; border-top: 1px dashed #3a3f4a; margin: 14px 0; }
 .live { padding: 8px 18px 14px; border-top: 1px solid var(--line); background: var(--panel); min-height: calc(var(--en) * 1.25 + var(--es) * 1.4 + 30px); }
 .pane:not(.running) .live { display: none; }

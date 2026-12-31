@@ -45,6 +45,12 @@ export function detect(text) {
   return { lang, es, en };
 }
 
+/** Whether a text is written in the Arabic script, which here means Persian. */
+export function isPersian(text) {
+  const letters = String(text || '').match(/\p{L}/gu) || [];
+  return letters.length > 0 && letters.filter((c) => /\p{Script=Arabic}/u.test(c)).length > letters.length / 2;
+}
+
 /** Keeps the last language heard, so a short or unclear line takes it. */
 export class LangTracker {
   constructor(start = 'es') { this.last = start; }

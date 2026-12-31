@@ -16,6 +16,9 @@ export const MODELS = {
     '2b': { id: 'onnx-community/Qwen3.5-2B-ONNX', revision: '315216e893038beefcc6eba41ac168913dd0d879', size: '1.4 GB', name: 'Qwen3.5 2B' },
     '0.8b': { id: 'onnx-community/Qwen3.5-0.8B-Text-ONNX', revision: '25cdf33f386b487a25f3d743e86442517bdb77ff', size: '470 MB', name: 'Qwen3.5 0.8B' },
   },
+  // Persian: Whisper large-v3-turbo tuned for Persian (givia, CC-BY-4.0), and Google's TranslateGemma (Gemma licence)
+  persian: { id: 'mehrshadjavid/whisper-large-v3-turbo-persian-ONNX', revision: 'dc9d1b9e980401d0c45ff6fed1b65e97f8c26f4f' },
+  gemma: { id: 'onnx-community/translategemma-text-4b-it-ONNX', revision: 'f7874a1ac60758872a4f78aac0df95b17b776994' },
   granite: { id: 'ibm-granite/granite-speech-5.0-2b-ONNX', revision: 'a9cf1d13d045d65813b4bc80bde8fdd62db4c35c' },
 };
 

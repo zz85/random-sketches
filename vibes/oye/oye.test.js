@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Segmenter } from './segment.js';
 import { AudioBuffer16k } from './voxtral.js';
+import { Joiner, cleanPiece, runPersian, HOLD_S } from './persian.js';
+import { cleanGemma } from './gemma.js';
 
 const feed = (seg, text, step = 3, t = 0) => {
   const out = [];
@@ -134,7 +136,7 @@ test('the resampler takes the device rate to 44.1 kHz: a tone stays the same ton
   assert.ok(err < 1e-3, `max error ${err}`);
 });
 
-import { detect, LangTracker } from './lang.js';
+import { detect, isPersian, LangTracker } from './lang.js';
 
 test('the language of a line, from its words and marks', () => {
   const es = ['Fue miembro de la prolífica familia Parra.', 'y divulgadora de la música popular en su país.', '¿Quién no conoce sus canciones?',
@@ -171,4 +173,55 @@ test('the LLM prompt holds the context and the line, and a bad reply keeps the d
   assert.equal(clean('Fue miembro de la familia Parra.', d, 'es'), d);    // copied, not translated
   assert.equal(clean('', d, 'es'), d);
   assert.equal(clean('Violeta Parra was a Chilean artist, and she was a member of the Parra family.', d, 'es', 'Violeta Parra was a Chilean artist.'), d);   // ran the line before in
+});
+
+// ---------- Persian ----------
+
+test('Persian pieces join into fuller lines: fragments with what follows, whole sentences alone', () => {
+  const j = new Joiner();
+  assert.deepEqual(j.push({ text: 'موسیقی را نردبان روح می‌دونه.', t: 0, dur: 3 }).map((l) => l.text), ['موسیقی را نردبان روح می‌دونه.']);
+  assert.deepEqual(j.push({ text: 'هر جا پول باشه،', t: 3, dur: 2.5 }), []);
+  assert.deepEqual(j.push({ text: 'خطر آلودگی هست.', t: 5.5, dur: 2.5 }), [{ text: 'هر جا پول باشه، خطر آلودگی هست.', t: 3, dur: 5 }]);
+  // too far apart to belong together
+  j.push({ text: 'تنها', t: 10, dur: 2 });
+  assert.deepEqual(j.push({ text: 'رفته‌ام', t: 20, dur: 2 }).map((l) => l.text), ['تنها']);
+  assert.deepEqual(j.tick(22 + HOLD_S - 0.1), []);
+  assert.deepEqual(j.tick(22 + HOLD_S).map((l) => l.text), ['رفته‌ام']);
+  assert.deepEqual(j.flush(), []);
+});
+
+test('what Whisper writes over music is dropped, real words that look like it are not', () => {
+  for (const s of ['میدیگر برمیدید.', 'میدیو', 'میدیویی که برمیدید.', 'میشنگر', '...', '']) assert.equal(cleanPiece(s), '');
+  assert.equal(cleanPiece('از جمله روانشناسی پذیرفته شد میشنگاه.'), 'از جمله روانشناسی پذیرفته شد');
+  for (const s of ['میدید چی شد؟', 'میدیم به شما', 'مدیر رفت.', 'من مرد تنهای شبم']) assert.equal(cleanPiece(s), s);
+});
+
+test('a run reads every piece, holds a fragment no longer than HOLD_S, and ends with the last words', async () => {
+  const audio = new AudioBuffer16k();
+  const burst = (s) => Float32Array.from({ length: s * 16000 }, (_, i) => 0.2 * Math.sin(i / 5));
+  audio.push(burst(3)); audio.push(new Float32Array(16000));
+  const said = [], held = [], texts = ['سلام', 'خداحافظ'];
+  let waits = 0;
+  await runPersian({
+    read: async () => texts.shift() ?? '', audio, shouldStop: () => false, onLine: (l) => said.push(l.text), onHeld: (t) => held.push(t),
+    wait: async () => {
+      waits++;
+      if (waits === 1) assert.deepEqual([said, held], [[], ['سلام']]);
+      if (waits <= 6) audio.push(new Float32Array(16000));
+      else if (waits === 7) { assert.deepEqual(said, ['سلام']); audio.push(burst(3)); audio.ended = true; }
+    },
+  });
+  assert.deepEqual(said, ['سلام', 'خداحافظ']);
+});
+
+test('a TranslateGemma reply is one line without quotes, and an essay is none', () => {
+  assert.equal(cleanGemma('“Don\'t you take music classes?”\n'), 'Don\'t you take music classes?');
+  assert.equal(cleanGemma('Okay.\n\nLet\'s consider the context. Here are a few translations:'), '');
+  assert.equal(cleanGemma('Okay.'), 'Okay.');
+  assert.equal(cleanGemma(''), '');
+});
+
+test('Persian is told by its script', () => {
+  assert.ok(isPersian('سلام Oye'));
+  assert.ok(!isPersian('hola, ¿qué tal?') && !isPersian('') && !isPersian('123'));
 });

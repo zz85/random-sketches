@@ -1,7 +1,7 @@
 // Runs the real models in Node on the CPU over a WAV file, through the same code the browser runs
 // (voxtral.js, segment.js), with the audio fed at `--speed` times real time (0 = as fast as it can).
 //   npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2
-//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite] [--dir auto|es-en|en-es] [--separate [--source file44.wav]] [--rewrite [--rewrite-model 2b|0.8b]]
+//   node tools/check_node.mjs file.wav [--speed 0] [--engine voxtral|granite|persian] [--dir auto|es-en|en-es] [--separate [--source file44.wav]] [--rewrite [--rewrite-model 2b|0.8b]]
 // --separate takes the vocals out of the music first (separator.js, as the page's "Vocals only"),
 // from the 44.1 kHz stereo source of the same audio: --source, else file44.wav beside file.wav.
 // That needs onnxruntime-node too (npm i --prefix /tmp/oye-node onnxruntime-node); see tools/separate.mjs.
@@ -16,6 +16,8 @@ import { Segmenter } from '../segment.js';
 import { LangTracker } from '../lang.js';
 import { messages, clean } from '../rewrite.js';
 import { runGranite } from '../granite.js';
+import { runPersian, whisperReader } from '../persian.js';
+import { gemmaMessages, gemmaTokens, cleanGemma } from '../gemma.js';
 import { MODELS } from '../assets.js';
 import { readWav } from './wav.mjs';
 
@@ -136,6 +138,22 @@ if (engine === 'granite') {
   });
   const took = (Date.now() - feedStart) / 1000;
   console.log(`\ntranscribed ${(samples.length / SR).toFixed(1)} s of audio in ${took.toFixed(1)} s (${((samples.length / SR) / took).toFixed(2)}x real time), max lag ${maxLag.toFixed(2)} s`);
+}
+
+if (engine === 'persian') {
+  const m = MODELS.persian, o = { revision: m.revision }, cpu = { device: 'cpu', session_options };
+  const model = await T.WhisperForConditionalGeneration.from_pretrained(m.id, { ...o, ...cpu, dtype: { encoder_model: 'q4', decoder_model_merged: 'q4' } });
+  const read = whisperReader({ model, processor: await T.AutoProcessor.from_pretrained(m.id, o), tokenizer: await T.AutoTokenizer.from_pretrained(m.id, o) });
+  const gemma = await T.pipeline('text-generation', MODELS.gemma.id, { revision: MODELS.gemma.revision, dtype: 'q4', ...cpu });
+  console.log(`loaded in ${now().toFixed(1)} s`);
+  const audio = new AudioBuffer16k(), feedStart = feed(audio);
+  await runPersian({ read, audio, shouldStop: () => false, onLine: (l) => lines.push(l), onPiece: (p) => { if (!p.text) console.log(`-- ${p.t.toFixed(1)} s: no words`); } });
+  for (const l of lines) {
+    const out = await gemma(gemmaMessages(l.text), { max_new_tokens: gemmaTokens(l.text), do_sample: false });
+    l.en = cleanGemma(out[0].generated_text.at(-1).content);
+    console.log(`[${l.t.toFixed(1).padStart(5)}s +${l.dur.toFixed(1)}s] ${l.text}\n          ${l.en || '–'}`);
+  }
+  console.log(`\n${(samples.length / SR).toFixed(1)} s of audio in ${((Date.now() - feedStart) / 1000).toFixed(1)} s`);
 }
 
 fs.writeFileSync(path.join('/tmp', `oye-${engine}-${path.basename(file, '.wav')}${separated ? '-sep' : ''}.json`), JSON.stringify(lines, null, 1));

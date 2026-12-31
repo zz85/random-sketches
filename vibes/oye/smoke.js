@@ -45,7 +45,7 @@ wav(short, 5);   // the separator runs on one WASM thread here, many times slowe
 wav(mic, 30, 48000);
 
 (async () => {
-  await new Promise((r) => server.listen(PORT, r));
+  await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
   const b = await launch({ port: 9371, width: 1100, height: 760, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${mic}`] });
   const errors = [];
   const collect = () => {

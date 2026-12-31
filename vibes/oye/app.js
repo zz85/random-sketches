@@ -12,12 +12,16 @@
  *            each to English itself, then writes its Spanish; slower to show, but one model, and
  *            it takes keywords (names, words of the lyrics) to listen for.
  *
+ *   persian  Whisper tuned for Persian reads pieces of a few seconds (persian.js), joined into
+ *            fuller lines that TranslateGemma (gemma-worker.js) translates. Picked by the language
+ *            in the ⋯ menu, which swaps the Spanish engines for it.
+ *
  * "Vocals only" puts the vocal separator (separator-worker.js) between the source and the engines:
  * the source then sends stereo at its own rate, and the engines get the separated 16 kHz vocals.
  */
 import { startSource } from './audio.js';
 import { Segmenter } from './segment.js';
-import { detect, LangTracker } from './lang.js';
+import { detect, isPersian, LangTracker } from './lang.js';
 import { SEPARATOR, MODELS } from './assets.js';
 import { Speaker, systemVoices, supertonicVoices } from './speak.js';
 import { TTS } from './assets.js';
@@ -25,11 +29,15 @@ import { TTS } from './assets.js';
 const ENGINES = {
   voxtral: {
     name: 'Voxtral Realtime + OPUS-MT', what: 'The default. Streams words as they are spoken, about half a second behind; a small translator translates each line.',
-    size: '2.9 GB', worker: './voxtral-worker.js', stream: true,
+    size: '2.9 GB', worker: './voxtral-worker.js', translates: true,
   },
   granite: {
     name: 'Granite Speech 5.0', what: 'For comparison. Reads a few seconds at a time and translates each piece itself: lines show 3 to 10 s after they are said. Takes keywords to listen for.',
-    size: '1.7 GB', worker: './granite-worker.js', stream: false,
+    size: '1.7 GB', worker: './granite-worker.js',
+  },
+  persian: {
+    name: 'Whisper Persian + TranslateGemma', what: 'Reads a few seconds at a time, joins them into fuller lines and translates each. Better on speech than on songs.',
+    size: '3.7 GB', worker: './persian-worker.js', translates: true, lang: 'fa',
   },
 };
 
@@ -43,9 +51,10 @@ const params = new URLSearchParams(location.search);
 
 // auto: each line's language is read from its text (lang.js) and it is translated into the other;
 // es-en: Spanish heard, English shown; en-es the other way
-const LANGS = { es: { name: 'español', code: 'ES' }, en: { name: 'English', code: 'EN' } };
-const DIRS = ['auto', 'es-en', 'en-es'];
-const other = (l) => (l === 'es' ? 'en' : 'es');
+const LANGS = { es: { name: 'español', code: 'ES' }, en: { name: 'English', code: 'EN' }, fa: { name: 'فارسی', code: 'FA' } };
+const DIRS = ['auto', 'es-en', 'en-es', 'fa-en'];
+const persian = (d = dir) => d === 'fa-en';
+const other = (l) => (l === 'en' ? 'es' : 'en');
 let dir = DIRS.includes(params.get('dir')) ? params.get('dir') : (DIRS.includes(localStorage.getItem('oye-dir')) ? localStorage.getItem('oye-dir') : 'auto');
 const pairsFor = (d) => (d === 'auto' ? ['es-en', 'en-es'] : [d]);
 /** The language a line is in: read from it in auto, else the fixed one. */
@@ -66,11 +75,16 @@ const panes = new Map();   // engine key -> pane
 
 function loadTranslator() {
   if (translatorReady) return translatorReady;
-  translator = new Worker(params.get('translator') || './translate-worker.js', { type: 'module' });
+  const fa = persian(), files = new Map();
+  translator = new Worker(fa ? params.get('gemmaWorker') || './gemma-worker.js' : params.get('translator') || './translate-worker.js', { type: 'module' });
   translatorReady = new Promise((resolve, reject) => {
     translator.onmessage = (e) => {
       const m = e.data;
-      if (m.type === 'ready') { for (const k of m.pairs || []) loadedPairs.add(k); resolve(); }
+      if (m.type === 'progress' && fa) {
+        files.set(m.file, [m.loaded, m.total]);
+        let l = 0, t = 0; for (const [a, b] of files.values()) { l += a; t += b; }
+        say(`Loading TranslateGemma: ${fmtBytes(l)} of ${fmtBytes(t)}. It is kept on this device.`);
+      } else if (m.type === 'ready') { for (const k of m.pairs || []) loadedPairs.add(k); resolve(); }
       else if (m.type === 'error') { reject(new Error(m.message)); say(`Translator: ${m.message}`, 'error'); }
       else if (m.type === 'translation') { const cb = translations.get(m.id); translations.delete(m.id); cb?.(m.en, m); }
     };
@@ -101,7 +115,7 @@ const rewriteModel = () => (MODELS.rewrite[$('#rewriteModel').value] ? $('#rewri
 const showRewriteSize = () => { $('#rewriteRow .size').textContent = MODELS.rewrite[rewriteModel()].size; };
 const rewrites = new Map();   // job id -> callback
 function loadRewriter() {
-  if (rewriter) return;
+  if (rewriter || persian()) return;   // TranslateGemma does better on Persian than Qwen does
   rewriter = new Worker(params.get('rewriteWorker') || './rewrite-worker.js', { type: 'module' });
   const files = new Map();
   rewriter.onmessage = (e) => {
@@ -128,7 +142,7 @@ function dropRewriter() {
  * `done()` is called once the line's translation is final; false where there is no second pass.
  */
 function refine(row, text, draft, from, done) {
-  if (!rewriterReady) return false;
+  if (!rewriterReady || from === 'fa') return false;
   const context = [];
   for (let r = row.previousElementSibling; r && context.length < 4; r = r.previousElementSibling) {
     if (!r.classList.contains('line')) break;   // a divider: another run, another talk
@@ -238,7 +252,7 @@ function makePane(key) {
   const def = ENGINES[key];
   const el = document.createElement('section');
   el.className = 'pane';
-  el.innerHTML = `<h2><span class="name"></span><span class="meta"></span></h2><div class="lines"></div><div class="live"><div class="en"></div><div class="es"></div></div>`;
+  el.innerHTML = `<h2><span class="name"></span><span class="meta"></span></h2><div class="lines"></div><div class="live"><div class="en"></div><div class="es" dir="auto"></div></div>`;
   el.querySelector('.name').textContent = def.name;
   $('#panes').append(el);
   const pane = {
@@ -258,7 +272,7 @@ function addLine(pane, es, t, en = null, from = lineLang(pane, es, true)) {
   const row = document.createElement('div');
   row.className = 'line';
   row.dataset.from = from; row.dataset.to = other(from);
-  row.innerHTML = `<div class="en"></div><div class="es"><time></time><b class="tag"></b><span></span></div>`;
+  row.innerHTML = `<div class="en"></div><div class="es"><time></time><b class="tag"></b><span dir="auto"></span></div>`;
   row.querySelector('.tag').textContent = LANGS[from].code;
   row.querySelector('time').textContent = fmtTime(t);
   row.dataset.t = String(t);
@@ -284,9 +298,11 @@ function commitLines(pane, list) {
   for (const l of list) {
     const from = lineLang(pane, l.text);
     const enEl = addLine(pane, l.text, l.t, null, from);
+    if (l.dur) enEl.parentElement.dataset.dur = String(l.dur);
     translate(l.text, false, (en) => {
-      enEl.textContent = en; enEl.classList.remove('pending');
+      enEl.textContent = en || '–'; enEl.classList.remove('pending');
       const row = enEl.parentElement;
+      if (!en) return;   // a fragment the translator could make nothing of
       if (!refine(row, l.text, en, from, () => finished(pane, row))) finished(pane, row);
     }, from);
   }
@@ -326,7 +342,9 @@ function loadEngine(key) {
       } else if (m.type === 'text') {
         commitLines(pane, pane.seg.push(m.text, m.t, now()));
         maybeDraft(pane);
-      } else if (m.type === 'line') {
+      } else if (m.type === 'said') commitLines(pane, [m]);
+      else if (m.type === 'held') setLive(pane, m.text, '');
+      else if (m.type === 'line') {
         // Granite: a piece's English, then the same piece again with its Spanish
         let row = pane.byKey?.get(m.key);
         if (!row) {
@@ -553,11 +571,15 @@ function showDir() {
     : 'Which way to translate (d to change)';
   $('#srcLabel').textContent = dir === 'auto' ? 'Said' : LANGS[a].code;
   document.documentElement.dataset.dir = dir;
+  $('#langSel').value = persian() ? 'fa' : 'es';
+  $('#rewriteOpt').disabled = persian();
+  $('#typeBox').placeholder = persian() ? 'Type in Persian to translate it' : 'Type in English or Spanish to translate it';
 }
 
 /** Changes the direction: automatic, es-en or en-es. The translator loads any pair it lacks; Granite takes it at its next start. */
 async function setDir(d) {
   if (d === dir || source || !DIRS.includes(d)) return;
+  if (persian() !== persian(d)) return setLanguage(d);
   dir = d;
   localStorage.setItem('oye-dir', dir);
   showDir();
@@ -566,10 +588,29 @@ async function setDir(d) {
     try { await addPairs(); say(''); } catch { /* said already */ }
   }
 }
-const nextDir = () => DIRS[(DIRS.indexOf(dir) + 1) % DIRS.length];
+// Persian goes one way, and its models are a big download: the button opens the menu instead
+const ES_DIRS = DIRS.filter((d) => !persian(d));
+const turnDir = (e) => { if (persian()) { e?.stopPropagation?.(); setMenuOpen(true); } else setDir(ES_DIRS[(ES_DIRS.indexOf(dir) + 1) % ES_DIRS.length]); };
+
+/** Between Spanish and Persian: each has its own engines and translator, and a GPU has no room for both. */
+function setLanguage(d) {
+  const busy = source || [...panes.values()].some((p) => p.running);
+  const lines = [...panes.values()].some((p) => p.count);
+  if (busy || (lines && !confirm('Changing the language clears the captions. Go on?'))) { showDir(); return; }
+  speaker.stop();
+  for (const k of [...panes.keys()]) dropEngine(k);
+  dropRewriter();
+  dir = d;
+  localStorage.setItem('oye-dir', dir);
+  showDir();
+  buildMenu();
+  if ($('#rewriteOpt').checked) loadRewriter();
+  for (const k of active()) bringUp(k);
+}
 
 function setRunning(on) {
   $('#dirBtn').disabled = on;
+  $('#langSel').disabled = on || [...panes.values()].some((p) => p.running);
   // the separator is in or out for a whole run: locked until every engine has finished
   $('#vocals').disabled = on || [...panes.values()].some((p) => p.running) || !!sep.running;
   setEngineToggles();
@@ -724,18 +765,23 @@ if (vocalsOnly) loadSeparator().catch(() => {});
 
 // ---------- engines menu ----------
 
-let wanted = new Set((params.get('engines') || localStorage.getItem('oye-engines') || 'voxtral').split(',').filter((k) => ENGINES[k]));
+let wanted = new Set((params.get('engines') || localStorage.getItem('oye-engines') || 'voxtral').split(',').filter((k) => ENGINES[k] && !ENGINES[k].lang));
+/** The engines in use: Persian has one, Spanish those ticked in the menu. */
+const active = () => (persian() ? ['persian'] : [...wanted]);
 function saveWanted() { localStorage.setItem('oye-engines', [...wanted].join(',')); }
 
 function buildMenu() {
   const box = $('#engines');
+  box.replaceChildren();
   for (const [key, def] of Object.entries(ENGINES)) {
+    if (!!def.lang !== persian()) continue;
     const row = document.createElement('label');
     row.className = 'engine';
     row.innerHTML = '<input type="checkbox"><span class="name"></span><span class="size"></span><span class="what"></span>';
     const cb = row.querySelector('input');
     cb.value = key;
-    cb.checked = wanted.has(key);
+    cb.checked = active().includes(key);
+    cb.hidden = persian();   // the only one: nothing to choose
     row.querySelector('.name').textContent = def.name;
     row.querySelector('.size').textContent = def.size;
     row.querySelector('.what').textContent = def.what;
@@ -764,11 +810,11 @@ addEventListener('click', (e) => { if (!e.target.closest('.menu')) setMenuOpen(f
 
 async function bringUp(key) {
   const jobs = [loadEngine(key).then(enableSources)];
-  if (ENGINES[key].stream) jobs.push(loadTranslator());
+  if (ENGINES[key].translates) jobs.push(loadTranslator());
   say(`Loading ${ENGINES[key].name}. The first time downloads ${ENGINES[key].size}; after that it loads from this device.`);
   const res = await Promise.allSettled(jobs);
   // 'Ready' once every engine asked for is up, so a comparison starts with both
-  const all = [...wanted].every((k) => panes.get(k)?.ready) && (!translator || await translatorReady.then(() => true, () => false));
+  const all = active().every((k) => panes.get(k)?.ready) && (!translator || await translatorReady.then(() => true, () => false));
   if (res.every((r) => r.status === 'fulfilled') && all && !source) say('Ready. Pick a source: the microphone, a tab playing a video or song, or a file.');
 }
 
@@ -780,7 +826,10 @@ function dropEngine(key) {
   panes.delete(key);
   updateLayout();
   enableSources();
-  if (![...panes.values()].some((q) => ENGINES[q.key].stream) && translator) { translator.terminate(); translator = null; translatorReady = null; }
+  if (![...panes.values()].some((q) => ENGINES[q.key].translates) && translator) {
+    translator.terminate(); translator = null; translatorReady = null;
+    loadedPairs.clear(); translations.clear();
+  }
 }
 
 $('#rewriteModel').value = localStorage.getItem('oye-rewrite-model') || '2b';
@@ -808,7 +857,8 @@ $('#micBtn').addEventListener('click', () => start('mic'));
 $('#tabBtn').addEventListener('click', () => start('tab'));
 $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) start('file', f); });
 $('#stopBtn').addEventListener('click', stop);
-$('#dirBtn').addEventListener('click', () => setDir(nextDir()));
+$('#dirBtn').addEventListener('click', turnDir);
+$('#langSel').addEventListener('change', (e) => setDir(e.target.value === 'fa' ? 'fa-en' : 'auto'));
 $('#keywords').addEventListener('change', (e) => { for (const p of panes.values()) if (p.key === 'granite' && p.ready) p.worker.postMessage({ type: 'keywords', keywords: e.target.value }); });
 function setSaveOpen(open) { $('#saveMenu').hidden = !open; $('#saveBtn').setAttribute('aria-expanded', String(open)); if (open) onScreen($('#saveMenu')); }
 $('#saveBtn').addEventListener('click', (e) => { e.stopPropagation(); setMenuOpen(false); setSaveOpen($('#saveMenu').hidden); });
@@ -833,6 +883,7 @@ $('#panes').addEventListener('click', (e) => {
   const el = en || said;
   if (!el || el.classList.contains('pending') || !el.textContent.trim() || el.textContent === '…') return;
   const row = el.closest('.line');
+  if (said && row.dataset.from === 'fa' && (speakEngine !== 'system' || !systemVoices.voices('fa').length)) { say('There is no Persian voice to read this with.'); return; }
   speaker.stop();
   speaker.say(el.textContent, en ? row.dataset.to : row.dataset.from, { row, part: en ? 'tr' : 'said' });
 });
@@ -845,7 +896,8 @@ async function translateTyped(text) {
   if (!text || !pane) { if (!pane) say('Load an engine first: its column holds the lines.'); return false; }
   // a typed line is in whatever language it is written in; where that can't be told, the
   // listener's language (the one translations are shown in), English in automatic
-  const from = detect(text).lang || (dir === 'auto' ? 'en' : dir.split('-')[1]);
+  if (persian() !== isPersian(text)) { say(persian() ? 'Persian is translated to English only: type in Persian.' : 'To translate Persian, pick it as the language in the ⋯ menu.'); return false; }
+  const from = persian() ? 'fa' : detect(text).lang || (dir === 'auto' ? 'en' : dir.split('-')[1]);
   const pair = `${from}-${other(from)}`;
   try {
     await loadTranslator();
@@ -857,7 +909,8 @@ async function translateTyped(text) {
   row.querySelector('time').textContent = '✎';
   scrollDown(pane);
   translate(text, false, (tr) => {
-    enEl.textContent = tr; enEl.classList.remove('pending');
+    enEl.textContent = tr || '–'; enEl.classList.remove('pending');
+    if (!tr) return;
     if (!refine(row, text, tr, from, () => finished(pane, row))) finished(pane, row);
   }, from);
   return true;
@@ -901,7 +954,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'm' && !$('#micBtn').disabled && !source) start('mic');
   else if (e.key === 't' && !$('#tabBtn').disabled && !source) start('tab');
   else if (e.key === 'f' && !$('#file').disabled && !source) $('#file').click();
-  else if (e.key === 'd' && !source) setDir(nextDir());
+  else if (e.key === 'd' && !source) { e.preventDefault(); turnDir(); }
   else if (e.key === 'r') setSpeak(!speaker.on);
   else if (e.key === 'Escape') { setMenuOpen(false); setSaveOpen(false); }
 });
@@ -918,7 +971,7 @@ setInterval(() => {
 showDir();
 buildMenu();
 if (!navigator.gpu && !params.has('nogpucheck')) say('This browser has no WebGPU, which the speech models need. Use Chrome or Edge on a desktop, or Safari 26.', 'error');
-else for (const k of wanted) bringUp(k);
+else for (const k of active()) bringUp(k);
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js');
 
 // for the smoke test

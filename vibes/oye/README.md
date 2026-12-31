@@ -61,6 +61,35 @@ on 17, which took the line before's. Voxtral hears either language as it is; OPU
 loaded in automatic. Granite, in automatic, transcribes a piece first and then asks for its
 translation into the other language, so its lines show what was said before the translation.
 
+## Persian
+
+**Persian → English** is a language in the ⋯ menu (or `?dir=fa-en`). Neither Voxtral nor Granite knows Persian, so
+it has its own pair, 3.7 GB the first time, which takes the place of the Spanish engines on the GPU:
+
+- [Whisper large-v3-turbo Persian](https://huggingface.co/mehrshadjavid/whisper-large-v3-turbo-persian-ONNX) (CC-BY-4.0,
+  after [givia's fine-tune](https://huggingface.co/givia/whisper-large-v3-turbo-persian)) reads pieces of 4 to 12 s, cut
+  at pauses (`persian.js`).
+- [TranslateGemma 4B](https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX) (Gemma licence) translates
+  each line (`gemma.js`).
+
+A piece is often half a sentence, which the translator gets wrong or writes an essay about, so pieces are joined into
+fuller lines first; a fragment waits at most 6 s for the rest. Over music without words this Whisper writes a nonsense
+phrase ("میدیگر برمیدید"), which is dropped. There is no English → Persian, no context-aware pass, and no Persian voice of our own.
+
+`speed.html` plays a minute of Persian through both models at normal speed and times how late each line shows on this device.
+
+Measured in Node on the CPU:
+
+| Words wrong | Persian Whisper | stock turbo |
+|---|---|---|
+| 58 read sentences (FLEURS) | 11.3% | 24.1% |
+| 60 casual lines (Neyshekar, which the fine-tune saw other clips of) | 7.3% | 30.2% |
+
+Piece length matters, since a cut costs Whisper the words around it. Characters wrong on a minute of read sentences and
+on 20 casual lines: 10.5% and 4.2% with pieces of 2.5 to 9 s, 7.1% and 3.8% with 4 to 12 s, 5.0% and 3.0% with 6 to 14 s, which is later still.
+Of 30 casual lines, by eye, TranslateGemma got about 5 wrong, NLLB 600M (non-commercial) about 9, Qwen3.5 2B about 12 and 0.8B most.
+A solo song's main lines came through; a choir's didn't, with Vocals only or without.
+
 ## Use
 
 Open `index.html` from a server (`npx serve ..` from `vibes/`). Then pick a source:
@@ -106,14 +135,16 @@ Turn it off to caption someone talking over the reading, and use headphones.
   - Why 128 frames: the model was trained on 256. On a test mix (spoken Spanish over the song's 9 s instrumental intro), the vocals' SI-SDR was 17.5 dB at 64 frames, 18.1 at 128, 18.3 at 256; on CPU the separator ran at 1.70x, 2.36x and 2.70x real time; and the delay is 1.2 s, 2.65 s and 5.6 s. 256 is too late for captions, and 64 costs 40% more work for 1.4 s less delay. The same check confirms the channel layout: swapping the middle two channels gives 14.6 dB, conjugating gives 13.0, and the bins upside down -4.8 (the mix itself is -6.1).
 - `voxtral.js`: streaming sessions, after Mistral's [WebGPU demo](https://huggingface.co/spaces/mistralai/Voxtral-Mini-4B-Realtime-WebGPU). Transformers.js keeps every token in the encoder and decoder caches, so a session ends at a quiet chunk after 20 s, or at 45 s, and is fed 17 tokens of silence so the words still inside the model's 480 ms delay come out; the next session starts on the next sample. A character split over two tokens is held back until it decodes. If the GPU falls behind, chunks of up to 2 s are read at once to catch up.
 - `granite.js`: the piece cutter and the two prompts (IBM's "translate the speech to English with proper punctuation and capitalization." and "The speech is in Spanish. Transcribe it exactly; do not translate. ..."), with at most ~10 tokens per second of audio and no repeated 5-gram, since over music Granite can repeat one word until the limit.
-- `voxtral-worker.js`, `granite-worker.js`, `translate-worker.js`: one worker each. The page sends every audio piece to each running engine.
+- `persian.js`, `gemma.js`: Persian (above): the run over the pieces with the `Joiner`, and TranslateGemma's request and reply. `gemma-worker.js` takes the messages of `translate-worker.js`.
+- `voxtral-worker.js`, `granite-worker.js`, `translate-worker.js`, `persian-worker.js`, `gemma-worker.js`: one worker each. The page sends every audio piece to each running engine.
 - `sw.js`: the shell is precached, Transformers.js and ONNX Runtime Web (1.31.1, for the separator) from jsDelivr are kept cache-first at their pinned versions, and so is the separator's model from Hugging Face at its pinned revision; Transformers.js keeps the speech models (pinned to commits in `assets.js`) in its own cache. It works offline after the first run.
 
 ## Checks
 
-- `node --test oye.test.js` (12): the line cutter, the audio buffer, and the separator's DFT, STFT round trip, seamless streaming with an identity model, exact output length, and resampling.
+- `node --test oye.test.js` (20): the line cutter, the audio buffer, and the separator's DFT, STFT round trip, seamless streaming with an identity model, exact output length, and resampling; the Persian joiner, run and reply tidying.
+- `node smoke_persian.js`: the language switch, Persian captions and `speed.html` in headless Chrome (20 checks), with stand-ins for both models.
 - `node smoke.js`: the page in headless Chrome over CDP (37 checks). There is no GPU there, so the speech models are `tools/fake-*-worker.js`, which send the real workers' messages; the worklet, line cutting, the real OPUS-MT translator, both columns, keywords, the phone layout, the real vocal separator on WASM (a file played through it still gets every word) and the offline reload are all real.
-- `node tools/check_node.mjs file.wav [--engine voxtral|granite] [--speed 0.4] [--keywords "a, b"] [--separate [--source file44.wav]]`: the real models on the CPU in Node, through the same `voxtral.js` / `granite.js`, after `npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2 onnxruntime-node`. `--speed` feeds the file at that multiple of real time, as a live source would; `--separate` puts the separator in front, from the 44.1 kHz stereo source of the same audio (`file44.wav` unless `--source` names it). `THREADS=20` limits each model's threads, for runs side by side (each Voxtral run peaks at 22 GB).
+- `node tools/check_node.mjs file.wav [--engine voxtral|granite|persian] [--speed 0.4] [--keywords "a, b"] [--separate [--source file44.wav]]`: the real models on the CPU in Node, through the same `voxtral.js` / `granite.js`, after `npm i --prefix /tmp/oye-node @huggingface/transformers@4.3.2 onnxruntime-node`. `--speed` feeds the file at that multiple of real time, as a live source would; `--separate` puts the separator in front, from the 44.1 kHz stereo source of the same audio (`file44.wav` unless `--source` names it). `THREADS=20` limits each model's threads, for runs side by side (each Voxtral run peaks at 22 GB).
 - `node tools/separate.mjs song44.wav [--frames 128] [--model fp16|fp32] [--threads 4]`: the separator alone in Node (onnxruntime-node), through the streaming `Separator`, to a 16 kHz vocals WAV, with its real-time factor. On a 64-core CPU, 128 frames, fp16: 2.36x real time (the model 70%, the JavaScript STFT and resampling 30%), 1.38x on 4 threads; fp32 is no faster. On the song, the 9 s instrumental intro comes out 57 dB below the mix (-75 dBFS), the singing 7 to 9 dB below it.
 
 On a 64-core CPU, Voxtral `q4` ran at 0.6x real time and Granite at 1.1 to 1.7x. On three 90 s clips

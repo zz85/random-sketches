@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oye — Persian speed test</title>
+<meta name="theme-color" content="#101114">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<style>
+html, body { height: auto; }
+main { width: min(760px, 100%); margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 6px; }
+p { color: var(--muted); margin: 6px 0; }
+a { color: var(--accent); }
+.go { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0 8px; }
+#state { min-height: 1.4em; color: var(--fg); font-variant-numeric: tabular-nums; }
+#state.error { color: var(--red); }
+#verdict { font-size: 20px; font-weight: 650; color: var(--fg); margin: 20px 0 8px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+td, th { text-align: left; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: top; }
+#summary td { text-align: right; padding-right: 0; white-space: nowrap; }
+#lines { margin-top: 22px; }
+#lines th { color: var(--muted); font-size: 12px; }
+#lines td.n { white-space: nowrap; }
+#lines .fa { color: var(--muted); display: block; text-align: left; line-height: 1.7; }
+.small { font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Persian speed test</h1>
+  <p>Plays about a minute of Persian through the speech model and the translator at normal speed, as a microphone would, and times how late each line shows. The sound isn't audible.</p>
+  <p>The first run downloads 3.7 GB, kept on this device and shared with <a href="./?dir=fa-en">Oye</a>. Close other tabs that use the GPU, and keep this one in front.</p>
+  <div class="go">
+    <button id="run" class="primary">Run the test</button>
+    <label class="btn">Use my own recording<input id="file" type="file" accept="audio/*,video/*" hidden></label>
+    <button id="copy" hidden>Copy results</button>
+  </div>
+  <div id="state" aria-live="polite"></div>
+  <div id="verdict"></div>
+  <table id="summary"></table>
+  <table id="lines"></table>
+  <p class="small">Sample: five sentences from <a href="https://huggingface.co/datasets/google/fleurs">FLEURS</a> (Google, CC BY 4.0), joined and levelled.</p>
+</main>
+<script type="module" src="speed.js"></script>
+</body>
+</html>
