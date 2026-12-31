@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knit One</title>
+<meta name="description" content="Learn to knit with yarn you can look at from every side: slip knot, cast on, knit, purl and bind off, your own swatch, and a row counter for your first scarf.">
+<meta name="theme-color" content="#aebfd9">
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="../pwa/install.js"></script>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.187.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.187.0/examples/jsm/" } }</script>
+</head>
+<body>
+<nav id="menu" aria-label="Contents">
+  <header><h1>Knit One</h1><button id="shut" class="plain" aria-label="Close the list">×</button></header>
+  <div id="list"></div>
+  <fieldset id="look"><legend>Yarn</legend><div id="wools"></div>
+    <label><input type="checkbox" id="two"> A new colour for each row</label>
+    <label><input type="checkbox" id="lefty"> I am left-handed</label>
+    <label><input type="checkbox" id="voice"> Read the steps aloud</label></fieldset>
+  <p id="offline" role="status"></p>
+  <button id="install" data-pwa-install style="display:none">Install the app</button>
+</nav>
+<main>
+  <canvas id="view" aria-label="Knitting on two needles. Drag to look at it from another side."></canvas>
+  <svg id="guide" aria-hidden="true"><path id="trail"/><path id="gone"/><circle id="goal" r="9"/></svg>
+  <button id="grip" hidden aria-label="Drag along the line, or press the right arrow key"></button>
+  <div id="top"><button id="open">Lessons</button><div><h2 id="name"></h2><p id="does"></p></div></div>
+  <div id="views" role="group" aria-label="View"><button data-view="front">Front</button><button data-view="top">Above</button><button data-view="side">Side</button><button data-view="back">Behind</button></div>
+  <section id="card" aria-live="polite"></section>
+  <p id="wait" role="status">Winding the yarn…</p>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
