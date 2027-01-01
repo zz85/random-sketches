@@ -1,0 +1,5 @@
+# filled-in copies hold passwords, firmware backups may too
+arduino/acebott_car/secrets.h
+micropython/my_*.py
+*.bin
+__pycache__/
