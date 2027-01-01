@@ -1,6 +1,7 @@
 # Logs
 
 31 Dec 2026
+- Magic Ring: granny squares (a blanket of open or solid squares with seams and a border, arranged by drawing or by a button) and taller stitches (half double and double crochet, for each part of a toy or a picture). `node --test` 16 tests, `node smoke.js` has new parts, `granny` and `tall`
 - Magic Ring (new): a designer for crochet. Outlines become rounds of single crochet, and the 3D shape is built from those counts, stitch by stitch. Toys with parts, faces and colours, picture squares also from a photo, the pattern in US or UK terms, print, link, and crochet along. Six examples. Works offline. `node --test` 13 tests, `node smoke.js` (toy, edit, flat, along, phone, offline)
 - Knit One (new): learn to knit in 3D. Seven lessons from the slip knot to binding off; cast on, knit, purl and bind off are also yours to do, by dragging the needle or the yarn; a free swatch with six patterns, "Find the mistake", and a scarf calculator with a row counter. Loops really go through loops, and the yarn is pushed out of the needles and out of itself in every frame. Left-handed view, works offline. `node --test` 18 tests, `node smoke.js` (learn, drag, swatch, mistakes, scarf, lefty, phone, offline)
 - Chalkline: finds the holds in a photo of your own wall and sorts them by colour, in about 0.3 s on the device. One tap on your problem's colour takes its holds and guesses start and top; a tap on a found hold snaps to it. `node --test` 23 tests, `node smoke.js` has a new part, `photo`

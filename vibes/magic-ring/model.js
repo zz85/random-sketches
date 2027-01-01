@@ -10,7 +10,7 @@ export const FORMS = {
   cup: { name: 'Half ball', open: true, pts: [[0, 0], [2.7, .8], [3.8, 3.6]] },
   disc: { name: 'Flat circle', open: true, pts: [[0, 0], [3, .3], [5.7, .6]] },
 };
-const P = (id, name, pts, color, more = {}) => ({ id, name, pts, open: true, color, paint: null, flat: 0, on: null, at: [1, 0], lean: 0, swing: 0, spin: 0, sink: 0, copies: 1, ...more });
+const P = (id, name, pts, color, more = {}) => ({ id, name, pts, open: true, color, paint: null, flat: 0, on: null, at: [1, 0], lean: 0, swing: 0, spin: 0, sink: 0, copies: 1, st: 'sc', ...more });
 const M = (kind, on, at, more = {}) => ({ kind, on, at, gap: 8, size: 9, color: 0, ...more });
 const inks = (...a) => a.map((x) => { const [hex, ...n] = x.split(' '); return { hex, name: n.join(' ') }; });
 const toy = (name, colors, pieces, marks, yarn = 'worsted') => ({ v: 1, kind: 'toy', name, yarn, cm: YARNS.find((y) => y.id === yarn).cm, colors, pieces, marks });
@@ -41,23 +41,32 @@ export const SAMPLES = {
   mushroom: () => { const cap = P('cap', 'Cap', [[0, 0], [5.4, 1.9], [9.2, 6.6], [7.6, 9.2], [2.9, 9.6]], 1, { on: 'stem' }); return toy('Mushroom', inks('#f4e6cf Oat', '#cf3b32 Poppy', '#fffaf2 White', '#2f2426 Black', '#6f9150 Moss'), [cap, P('stem', 'Stem', [[0, 0], [4, .5], [4.4, 3.4], [3.4, 7], [3, 10]], 0), P('spot', 'Spot', [[0, 0], [1.9, .5]], 2, { on: 'cap', at: [.47, .5], copies: 5, sink: -.1 }), P('dot', 'Top spot', [[0, 0], [1.9, .5]], 2, { on: 'cap', at: [0, 0], sink: .1 }), P('grass', 'Grass', [[0, 0], [4, .3], [6.6, .5]], 4, { on: 'stem', at: [0, 0], sink: .3 })], [M('eyes', 'stem', [.62, 0], { gap: 3.6, size: 7 }), M('smile', 'stem', [.53, 0], { gap: 1.8, color: 3 })], 'dk'); },
   strawberry: () => { // two leaves, a red berry and its seeds, on a mustard cloth
     const w = 31, h = 34, cells = Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => { const u = Math.abs(x - 15), v = y - 4, half = v < 0 || v > 20 ? -1 : 11.5 * Math.sin(Math.min(1, (v + 2.2) / 17) * Math.PI / 2) * (v > 17 ? 1 - (v - 17) * .13 : 1); if (y < 2 || y > h - 3 || x < 2 || x > w - 3) return 4; if ((v >= 18 && v <= 22 && u <= 10 - Math.abs(v - 20) * 2.2 && (u % 5 < 3.4 || v > 19)) || (u < 1 && v > 20 && v < 26)) return 2; if (u <= half) return (v % 5 === 2 && (x + (v % 10 === 2 ? 0 : 3)) % 6 === 3) ? 3 : 1; return 0; }));
-    return { v: 1, kind: 'flat', name: 'Strawberry square', yarn: 'worsted', cm: .58, colors: inks('#f2c14e Mustard', '#d1332e Berry', '#4c7a45 Leaf', '#fbe9c6 Seed', '#fff6e6 Cream'), cells };
+    return { v: 1, kind: 'flat', st: 'sc', name: 'Strawberry square', yarn: 'worsted', cm: .58, colors: inks('#f2c14e Mustard', '#d1332e Berry', '#4c7a45 Leaf', '#fbe9c6 Seed', '#fff6e6 Cream'), cells };
   },
 };
-SAMPLES.hat = () => toy('Striped hat', inks('#24596b Lagoon', '#f2c14e Mustard', '#f5ead8 Cream'), [P('hat', 'Hat', [[0, 0], [8, 1.4], [13.4, 7], [15.3, 14.5], [15.3, 26]], 0, { hang: true, paint: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 1, 1, 2, 2, 0, 0, 0, 1, 0, 0, 0, 2, 2, 1, 1, 2, 2, 0, 0, 0] })], []);
+SAMPLES.hat = () => toy('Striped hat', inks('#24596b Lagoon', '#f2c14e Mustard', '#f5ead8 Cream'), [P('hat', 'Hat', [[0, 0], [8, 1.4], [13.4, 7], [15.3, 14.5], [15.3, 26]], 0, { hang: true, st: 'hdc', paint: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 2, 0, 0, 0, 1, 0, 0, 0, 2, 1, 1, 2, 0, 0, 0] })], []);
+SAMPLES.granny = () => ({ v: 1, kind: 'granny', name: 'Granny blanket', yarn: 'dk', cm: .5, colors: inks('#fbf0dc Cream', '#e0ac34 Mustard', '#e8685a Coral', '#1f9c8f Teal', '#e79aa6 Rose', '#5a2a4d Plum'), rounds: 4, join: 0, border: [0, 5, 2],
+  squares: [{ name: 'Sunny', style: 'classic', rings: [1, 2, 4, 0] }, { name: 'Sea', style: 'classic', rings: [4, 3, 1, 0] }, { name: 'Plum', style: 'classic', rings: [1, 4, 5, 0] }, { name: 'Tile', style: 'solid', rings: [2, 1, 3, 0] }],
+  grid: [[0, 1, 2, 3], [2, 3, 0, 1], [1, 0, 3, 2], [3, 2, 1, 0], [0, 1, 2, 3]] });
+export const quilt = () => ({ ...SAMPLES.granny(), name: 'New blanket', squares: [{ name: 'Square A', style: 'classic', rings: [1, 2, 3, 0] }], grid: Array.from({ length: 3 }, () => [0, 0, 0]), border: [0] });
 export const blank = () => toy('New toy', inks('#e8685a Coral', '#f5ead8 Cream', '#2f2426 Black'), [P('p1', 'Body', FORMS.ball.pts.map((p) => p.map((v) => v * 1.4)), 0, { open: false })], []);
-export const cloth = (cols = 30, rows = 30) => ({ v: 1, kind: 'flat', name: 'New square', yarn: 'worsted', cm: .58, colors: inks('#f5ead8 Cream', '#24596b Lagoon', '#e8685a Coral', '#f2c14e Mustard'), cells: Array.from({ length: rows }, () => Array(cols).fill(0)) });
+export const cloth = (cols = 30, rows = 30) => ({ v: 1, kind: 'flat', st: 'sc', name: 'New square', yarn: 'worsted', cm: .58, colors: inks('#f5ead8 Cream', '#24596b Lagoon', '#e8685a Coral', '#f2c14e Mustard'), cells: Array.from({ length: rows }, () => Array(cols).fill(0)) });
 
 const num = (v, a, b, d) => (Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d), str = (v, d, n = 40) => (typeof v === 'string' && v.trim() ? v.slice(0, n) : d), arr = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
 /** Any data into a design that is safe to use: numbers in range, no loops, known kinds only. Throws when there is nothing to use. */
 export function clean(d) {
-  if (!d || typeof d !== 'object' || !['toy', 'flat'].includes(d.kind)) throw new Error('This is not a Magic Ring design.');
+  if (!d || typeof d !== 'object' || !['toy', 'flat', 'granny'].includes(d.kind)) throw new Error('This is not a Magic Ring design.');
   const colors = arr(d.colors, 16).map((c, i) => ({ hex: /^#[0-9a-f]{6}$/i.test(c?.hex) ? c.hex : '#cccccc', name: str(c?.name, `Colour ${i + 1}`, 24) })); if (!colors.length) colors.push({ hex: '#e8685a', name: 'Coral' });
   const ink = (v) => (Number.isInteger(v) && v >= 0 && v < colors.length ? v : 0), out = { v: 1, kind: d.kind, name: str(d.name, 'Untitled', 60), yarn: YARNS.some((y) => y.id === d.yarn) ? d.yarn : 'worsted', cm: num(d.cm, .15, 3, .58), colors };
-  if (d.kind === 'flat') { const rows = arr(d.cells, 120), n = num(rows[0]?.length, 2, 120, 0); if (!n || rows.length < 2) throw new Error('This design has no stitches.'); out.cells = rows.map((r) => Array.from({ length: n }, (_, i) => ink(r?.[i]))); return out; }
+  const tall = (v) => (['sc', 'hdc', 'dc'].includes(v) ? v : 'sc');
+  if (d.kind === 'granny') {
+    out.rounds = Math.round(num(d.rounds, 2, 8, 4)); out.join = ink(d.join); out.border = arr(d.border, 8).map(ink); out.squares = arr(d.squares, 8).map((s, i) => ({ name: str(s?.name, `Square ${i + 1}`, 24), style: s?.style === 'solid' ? 'solid' : 'classic', rings: Array.from({ length: Math.max(out.rounds, Math.min(8, arr(s?.rings, 8).length)) }, (_, k) => ink(s?.rings?.[k])) })); if (!out.squares.length) throw new Error('This blanket has no squares.');
+    const rows = arr(d.grid, 12), n = num(rows[0]?.length, 1, 12, 0); if (!n) throw new Error('This blanket has no squares.'); out.grid = rows.map((r) => Array.from({ length: n }, (_, c) => (Number.isInteger(r?.[c]) && r[c] >= 0 && r[c] < out.squares.length ? r[c] : 0))); return out;
+  }
+  if (d.kind === 'flat') { out.st = tall(d.st); const rows = arr(d.cells, 120), n = num(rows[0]?.length, 2, 120, 0); if (!n || rows.length < 2) throw new Error('This design has no stitches.'); out.cells = rows.map((r) => Array.from({ length: n }, (_, i) => ink(r?.[i]))); return out; }
   const ids = new Set(); out.pieces = arr(d.pieces, 24).filter((p) => p && typeof p === 'object').map((p, i) => {
     let id = str(p.id, `p${i}`, 20); while (ids.has(id)) id += '_'; ids.add(id); let z = 0; const pts = arr(p.pts, 16).filter(Array.isArray).map(([r, y]) => [num(r, 0, 38, 1), (z = Math.max(z, num(y, 0, 110, z)))]); if (pts.length < 2 || z < .1) pts.splice(0, 99, ...FORMS.ball.pts.map((q) => [...q])); pts[0] = [0, 0];
-    return { id, name: str(p.name, 'Piece', 30), pts, open: !!p.open, color: ink(p.color), paint: Array.isArray(p.paint) ? arr(p.paint, 120).map((r) => (Array.isArray(r) ? r.slice(0, 240).map(ink) : r == null ? null : ink(r))) : null, flat: num(p.flat, 0, 1, 0), on: typeof p.on === 'string' ? p.on : null, at: [num(p.at?.[0], 0, 1, 1), num(p.at?.[1], -7, 7, 0)], lean: num(p.lean, -3, 3, 0), swing: num(p.swing, -3, 3, 0), spin: num(p.spin, -3.2, 3.2, 0), sink: num(p.sink, -8, 8, 0), copies: Math.round(num(p.copies, 1, 10, 1)), ...(p.hang ? { hang: true } : {}) };
+    return { id, name: str(p.name, 'Piece', 30), st: tall(p.st), pts, open: !!p.open, color: ink(p.color), paint: Array.isArray(p.paint) ? arr(p.paint, 120).map((r) => (Array.isArray(r) ? r.slice(0, 240).map(ink) : r == null ? null : ink(r))) : null, flat: num(p.flat, 0, 1, 0), on: typeof p.on === 'string' ? p.on : null, at: [num(p.at?.[0], 0, 1, 1), num(p.at?.[1], -7, 7, 0)], lean: num(p.lean, -3, 3, 0), swing: num(p.swing, -3, 3, 0), spin: num(p.spin, -3.2, 3.2, 0), sink: num(p.sink, -8, 8, 0), copies: Math.round(num(p.copies, 1, 10, 1)), ...(p.hang ? { hang: true } : {}) };
   });
   if (!out.pieces.length) throw new Error('This design has no pieces.');
   const by = new Map(out.pieces.map((p) => [p.id, p])); for (const p of out.pieces) { const seen = new Set([p.id]); let q = p; while (q.on) { if (!by.has(q.on) || seen.has(q.on)) { q.on = null; break; } seen.add(q.on); q = by.get(q.on); } }

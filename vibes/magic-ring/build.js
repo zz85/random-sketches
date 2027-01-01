@@ -1,5 +1,5 @@
 // Puts the pieces together: where each one sits, and every copy of it. A frame is { x, y, z, p }: three axes and a place.
-import { rounds, fit } from './pattern.js';
+import { rounds, fit, YARN } from './pattern.js';
 const TAU = Math.PI * 2;
 export const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], mul = (a, k) => a.map((v) => v * k), len = (a) => Math.hypot(...a), unit = (a) => mul(a, 1 / (len(a) || 1));
 export const turn = (v, axis, a) => { const c = Math.cos(a), s = Math.sin(a); return add(add(mul(v, c), cross(axis, v), s), axis, dot(axis, v) * (1 - c)); };
@@ -10,7 +10,7 @@ const back = (f) => ({ x: [f.x[0], f.y[0], f.z[0]], y: [f.x[1], f.y[1], f.z[1]],
 
 /** One piece on its own: rounds, colours, its true shape. */
 export function shape(piece) {
-  const r = rounds(piece.pts, piece.open), colors = fit(piece.paint, r.counts, piece.color), b = (1 - .88 * (piece.flat || 0)), a = Math.sqrt(2 - b * b);
+  const r = rounds(piece.pts, piece.open, piece.st), colors = fit(piece.paint, r.counts, piece.color), b = (1 - .88 * (piece.flat || 0)), a = Math.sqrt(2 - b * b);
   // where along the round each angle is: on a flattened piece the stitches still have one width
   const arc = [0]; for (let i = 1; i <= 96; i++) { const x = Math.PI - TAU * (i - .5) / 96; arc.push(arc[i - 1] + Math.hypot(a * Math.cos(x), b * Math.sin(x))); }
   return { arc: arc.map((v) => v / arc[96]), piece, ...r, colors, N: r.counts.length, wide: a, thin: b, y0: piece.on ? r.rings.at(-1)[1] : 0 };
@@ -18,8 +18,8 @@ export function shape(piece) {
 /** The angle of a place on the round (0 to 1, from the centre back, the way a right-handed person works), and back. */
 export function angle(s, f) { f -= Math.floor(f); let i = 1; while (i < 96 && s.arc[i] < f) i++; return Math.PI - TAU * (i - 1 + (f - s.arc[i - 1]) / (s.arc[i] - s.arc[i - 1])) / 96; }
 export function along(s, a) { let x = (Math.PI - a) / TAU; x = (x - Math.floor(x)) * 96; const i = Math.min(95, Math.floor(x)); return s.arc[i] + (s.arc[i + 1] - s.arc[i]) * (x - i); }
-/** The middle of stitch j of round i, in rounds from the start: the work climbs in a spiral, so there is no step where a round begins. */
-export function height(s, i, j) { const k = Math.min(1, i / 3, s.piece.open ? 1 : (s.N - 1 - i) / 3); return i + .5 + k * ((j + .5) / s.counts[i] - .5); }
+/** The middle of stitch j of round i, in rounds from the start: the work climbs in a spiral, so there is no step where a round begins. Double crochet is closed round by round. */
+export function height(s, i, j) { const k = s.piece.st === 'dc' ? 0 : Math.min(1, i / 3, s.piece.open ? 1 : (s.N - 1 - i) / 3); return i + .5 + k * ((j + .5) / s.counts[i] - .5); }
 /** The stitch at a place { t, a }. */
 export function stitch(s, t, a) { const f = along(s, a), at = (i) => { const j = Math.min(s.counts[i] - 1, Math.floor(f * s.counts[i])); return { i, j, d: Math.abs(height(s, i, j) - t) }; }, c = Math.min(s.N - 1, Math.floor(t)); return [c - 1, c, c + 1].filter((i) => i >= 0 && i < s.N).map(at).reduce((x, y) => (y.d < x.d ? y : x)); }
 /** Radius and height at t rounds from the start. */
@@ -67,5 +67,5 @@ function mark(m, s) {
   return { spots: Array.from({ length: 13 }, (_, i) => { const u = i / 6 - 1; return on(u * m.gap / 2, m.gap * .28 * (u * u - .5)); }) };
 }
 export const stitches = (s) => s.counts.reduce((a, b) => a + b, 0);
-/** Stitches by colour, over all copies. */
-export function tally(doc, built) { const n = doc.colors.map(() => 0); if (doc.kind === 'flat') doc.cells.forEach((r) => r.forEach((c) => n[c]++)); else for (const s of built.list) for (const r of s.colors) for (const c of r) n[c] += s.copies.length; return n; }
+/** Yarn by colour, over all copies, in stitch widths. */
+export function tally(doc, built) { const n = doc.colors.map(() => 0); if (doc.kind === 'flat') doc.cells.forEach((r) => r.forEach((c) => n[c] += YARN[doc.st])); else for (const s of built.list) for (const r of s.colors) for (const c of r) n[c] += s.copies.length * YARN[s.piece.st]; return n; }
