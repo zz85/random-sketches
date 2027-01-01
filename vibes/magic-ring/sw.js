@@ -4,8 +4,8 @@
  * files are only ever replaced as a set: VERSION holds a hash of them, `node --test` says when it is
  * out of date, and `node tools/version.mjs` writes the new one.
  */
-const VERSION = 'magic-ring-8f6bb66f';
-const SHELL = ['./', './index.html', './style.css', './app.js', './stage.js', './build.js', './pattern.js', './granny.js', './model.js', './words.js', './photo.js', './font/albert-sans.woff2', './font/shrikhand.woff2',
+const VERSION = 'magic-ring-0c3feec5';
+const SHELL = ['./', './index.html', './style.css', './app.js', './stage.js', './build.js', './pattern.js', './granny.js', './model.js', './words.js', './studio.html', './filet.css', './filet.js', './filet-app.js', './photo.js', './font/albert-sans.woff2', './font/shrikhand.woff2',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 const SHARED = '../pwa/install.js';                       // belongs to all apps here: stored, and refreshed whenever there is a connection
 const BASE = 'https://unpkg.com/three@0.187.0/';

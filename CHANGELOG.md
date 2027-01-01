@@ -1,5 +1,8 @@
 # Logs
 
+1 Jan 2027
+- Magic Ring: "Simple filet" is the first page now, one grid: tap squares, up to 12 yarn colours, drop in motifs or a name, fill the grid with repeats, see it as yarn, read and tick off the rows, share a picture. The 3D studio is at `studio.html`; old links still open. `node --test` 19 tests, `node smoke.js filet`
+
 31 Dec 2026
 - Magic Ring: granny squares (a blanket of open or solid squares with seams and a border, arranged by drawing or by a button) and taller stitches (half double and double crochet, for each part of a toy or a picture). `node --test` 16 tests, `node smoke.js` has new parts, `granny` and `tall`
 - Magic Ring (new): a designer for crochet. Outlines become rounds of single crochet, and the 3D shape is built from those counts, stitch by stitch. Toys with parts, faces and colours, picture squares also from a photo, the pattern in US or UK terms, print, link, and crochet along. Six examples. Works offline. `node --test` 13 tests, `node smoke.js` (toy, edit, flat, along, phone, offline)

@@ -79,7 +79,9 @@ export function clean(d) {
 const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
 /** A design as text for the part of a link after #, which is never sent to a server. */
 export async function pack(d) { const b = await pipe(new TextEncoder().encode(JSON.stringify(d, (k, v) => (typeof v === 'number' ? +v.toFixed(3) : v))), new CompressionStream('deflate-raw')); let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
-export async function unpack(t) {
+/** What a link holds, not checked yet. */
+export async function inflate(t) {
   if (t.length > 200000) throw new Error('This link is too long.'); const b = Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-  const r = new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), dec = new TextDecoder(); let s = ''; for (;;) { const { done, value } = await r.read(); if (done) break; s += dec.decode(value, { stream: true }); if (s.length > 2e6) { r.cancel(); throw new Error('This link is too big.'); } } return clean(JSON.parse(s));
+  const r = new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), dec = new TextDecoder(); let s = ''; for (;;) { const { done, value } = await r.read(); if (done) break; s += dec.decode(value, { stream: true }); if (s.length > 2e6) { r.cancel(); throw new Error('This link is too big.'); } } return JSON.parse(s);
 }
+export const unpack = async (t) => clean(await inflate(t));

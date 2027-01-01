@@ -1,5 +1,13 @@
 # Magic Ring
 
+Two pages: **Simple filet** (`index.html`), one grid and one pen, and the **3D studio** (`studio.html`) for toys, pictures and granny squares.
+
+## Simple filet
+
+Tap squares filled or open, drop in a motif (13, a name in letters, or your own designs), repeat it over the grid, mirror, undo. Up to 12 yarn colours; the open squares take the one used most, or one you choose. Shows the chart or the net as yarn. The rows are written as squares or stitch by stitch and can be ticked off. Share a picture, a link or a print. Up to 100 x 100 squares; two fingers zoom. `filet.js` has the motifs and the rows, `filet-app.js` the page; neither needs three.js.
+
+## 3D studio
+
 Design a crochet toy or a picture square, see every stitch of it in 3D, and get the pattern to make it.
 
 - **Toys**: drag the outline of each part; the app turns it into rounds of single crochet with increases and decreases. Drag parts around on each other, in pairs or all around. Eyes, nose, smile.
@@ -21,7 +29,7 @@ Designs are kept in the browser. Works offline after the first visit.
 
 ## Tests
 
-`node --test` works every written round of the example toys stitch by stitch and checks the counts. `node smoke.js [toy] [edit] [flat] [granny] [tall] [along] [phone] [offline]` drives the real page; the parts can run at the same time. After a change to a stored file, run `node tools/version.mjs`.
+`node --test` works every written round of the example toys stitch by stitch and checks the counts. `node smoke.js [toy] [edit] [flat] [granny] [tall] [filet] [along] [phone] [offline]` drives the real page; the parts can run at the same time. After a change to a stored file, run `node tools/version.mjs`.
 
 Not tested against a real crocheted piece: the size, the yarn length and the way the stuffing evens out the shape are calculated.
 

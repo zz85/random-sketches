@@ -1,13 +1,14 @@
 {
   "name": "Magic Ring: design your crochet",
   "short_name": "Magic Ring",
-  "description": "Shape a crochet toy or paint a picture square, see every stitch, and get the pattern. Works offline.",
+  "description": "Draw a filet pattern on a grid, or shape a toy in 3D, and get the pattern. Works offline.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f7cfc9",
   "theme_color": "#f7cfc9",
   "categories": ["lifestyle", "design"],
+  "shortcuts": [{ "name": "3D studio", "url": "./studio.html" }],
   "icons": [
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
